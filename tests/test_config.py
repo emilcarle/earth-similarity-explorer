@@ -9,11 +9,14 @@ from pydantic import ValidationError
 from earth_similarity_explorer.config import AreaConfig, load_area_config
 from earth_similarity_explorer.settings import LAST_EMBEDDING_YEAR
 
-VALID_CONFIG: dict[str, str | int] = {
+VALID_CONFIG: dict[str, object] = {
     "id": "test-area",
     "name": "Test area",
     "year": 2024,
-    "boundary": "data/geometries/test-area.geojson",
+    "boundary": "data/boundaries/test-area/boundary.geojson",
+    "evaluation_classes": {
+        "solar parks": "data/evaluation_classes/test-area/solar-parks.geojson"
+    },
 }
 
 
@@ -34,7 +37,7 @@ def test_valid_config_loads(tmp_path: Path) -> None:
 
     assert config.id == "test-area"
     assert config.year == 2024
-    assert config.boundary == Path("data/geometries/test-area.geojson")
+    assert config.boundary == Path("data/boundaries/test-area/boundary.geojson")
 
 
 @pytest.mark.parametrize(
@@ -44,8 +47,20 @@ def test_valid_config_loads(tmp_path: Path) -> None:
         ("year", LAST_EMBEDDING_YEAR + 1),
         ("year", "2024"),
         ("yaer", 2024),
+        ("evaluation_classes", {}),
+        ("evaluation_classes", {"Solar_Parks": "solar-parks.geojson"}),
+        # Every area shares one grid baseline
+        ("overrides", {"grid": {"cell_size_m": 50}}),
     ],
-    ids=["id-format", "year-out-of-range", "year-as-string", "unknown-key"],
+    ids=[
+        "id-format",
+        "year-out-of-range",
+        "year-as-string",
+        "unknown-key",
+        "no-classes",
+        "class-name-format",
+        "override-of-shared-section",
+    ],
 )
 def test_invalid_config_fails(tmp_path: Path, field: str, value: object) -> None:
     """An invalid config fails to load and produces a ValidationError."""
@@ -53,8 +68,8 @@ def test_invalid_config_fails(tmp_path: Path, field: str, value: object) -> None
         load_area_config(
             config_yaml_path=write_config(directory=tmp_path, **{field: value})
         )
-    # Check that there is exactly one error, on the changed field
-    assert [error["loc"] for error in exc_info.value.errors()] == [(field,)]
+    # Check that there is exactly one error, on the changed field or inside it
+    assert [error["loc"][0] for error in exc_info.value.errors()] == [field]
 
 
 def test_file_name_must_match_id(tmp_path: Path) -> None:

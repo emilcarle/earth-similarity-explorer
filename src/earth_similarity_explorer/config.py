@@ -1,7 +1,7 @@
 """Study area configuration and validation."""
 
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
@@ -13,10 +13,26 @@ from earth_similarity_explorer.settings import (
 )
 
 
-class AreaConfig(BaseModel):
-    """The definition of a study area with id, name, target embedding year and boundary.
+class ParamOverrides(BaseModel):
+    """Values of params.yaml that differ for one area, by section and key.
 
-    The boundary path is relative to the repository root and not checked here.
+    Only the codebook sections can differ, so every area shares one export tile grid
+    and one grid baseline. The values are validated after merging, by load_params.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    scan: dict[str, Any] = {}
+    sample: dict[str, Any] = {}
+    sweep: dict[str, Any] = {}
+    evaluation: dict[str, Any] = {}
+
+
+class AreaConfig(BaseModel):
+    """The definition of a study area with id, name, year, boundary and evaluation classes.
+
+    The paths of the boundary and the class polygons are relative to the repository
+    root and not checked here.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
@@ -27,6 +43,12 @@ class AreaConfig(BaseModel):
     name: str = Field(min_length=1, max_length=AREA_NAME_MAX_LENGTH)
     year: int = Field(strict=True, ge=FIRST_EMBEDDING_YEAR, le=LAST_EMBEDDING_YEAR)
     boundary: Path
+    # The GeoJSON file of each class's polygons. Class names are lowercase words, since
+    # they become labels in reports and MLflow
+    evaluation_classes: dict[
+        Annotated[str, Field(pattern=r"^[a-z]+( [a-z]+)*$")], Path
+    ] = Field(min_length=1)
+    overrides: ParamOverrides = ParamOverrides()
 
 
 def load_area_config(config_yaml_path: Path) -> AreaConfig:

@@ -1,16 +1,45 @@
 # Tuned pipeline parameters. DVC tracks each key, so a change reruns only the stages
 # that use it. Loaded and validated by earth_similarity_explorer/params.py.
 
-# Areas that `dvc repro` builds. Each needs a config in areas/<id>.yaml
-areas:
+# Areas
+areas:  # Areas that `dvc repro` builds, each with a config in areas/<id>.yaml
   - schlehdorf
   - upper-bavaria
 
-# The export of the embeddings from Earth Engine in square tiles on a grid anchored
-# at (0, 0). Whole grid cells of every size to try must fit into a tile
+# Export of the embeddings from Earth Engine
 export:
-  tile_size_m: 20000
+  tile_size_m: 20000  # Side of the square export tiles on a grid anchored at (0, 0), a multiple of the grid cell size
 
-# The grid baseline of square cells with mean embeddings
+# Grid baseline
 grid:
-  cell_size_m: 100
+  cell_size_m: 100  # Side of the square grid cells with mean embeddings
+
+# Rarity scan
+scan:
+  evaluation_pixels: 1000000  # Random pixels held out of all training, for the evaluation
+  pilot_pixels: 1000000       # Random other pixels that the scan codebook is trained on
+  codes: 8192                 # Codes of the scan codebook, whose nearest code gives every pixel its rarity
+  iterations: 20              # k-means iterations of the scan codebook
+
+# Training sample
+sample:
+  points_per_code: 50  # Sample pixels per stage-1 code, so a sample holds 50 times K1 pixels
+  alphas: [0, 0.5, 1]  # Exponents of the sample weight rarity^alpha, where 0 draws a uniform sample
+
+# Codebook sweep
+sweep:
+  stage1_bits: [12, 13, 14, 15, 16]  # Bits of the 24-bit pixel ID for stage 1 (2^b - 1 codes), the rest go to stage 2
+  iterations: 20                     # k-means iterations of both stages
+
+# Fidelity evaluation
+evaluation:
+  inward_buffer_m: 15                              # Distance of the class pixels from their polygon's edge
+  max_class_pixels: 100000                         # Most class pixels per class
+  max_queries_per_class: 300                       # Most queries per class
+  max_queries_per_polygon: 3                       # Most queries from one polygon
+  band_percentiles: [0, 50, 90, 99, 99.9, 100]     # Edges of the rarity bands as percentiles of the evaluation pixels' rarity
+  queries_per_band: 500                            # Evaluation pixels per band used as queries
+  shares_percent: [0.01, 0.05, 0.1, 0.5, 1, 2, 5]  # Highlight sizes in percent of the evaluation pixels
+  score_bins: 16384                                # Bins of the scores from -1 to 1, so tied codebook scores share a bin
+  bootstrap_resamples: 1000                        # Resamples of the queries for the confidence intervals
+  confidence: 0.95                                 # Level of the confidence intervals

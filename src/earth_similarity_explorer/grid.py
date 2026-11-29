@@ -10,17 +10,16 @@ from typing import Any
 
 import numpy as np
 import rasterio
-from rasterio.merge import merge
 from rasterio.transform import from_origin
 
 from earth_similarity_explorer.earth_engine import decode_int8
 from earth_similarity_explorer.params import load_params
+from earth_similarity_explorer.pixel_extraction import list_tile_dirs, read_tile
 from earth_similarity_explorer.settings import (
     EMBEDDING_BANDS,
     EMBEDDING_PIXEL_SIZE_M,
-    EMBEDDINGS_DIR,
-    GRID_FILE_SUFFIX,
-    GRID_SEGMENTATION_DIR,
+    GRID_RASTER_FILE,
+    GRIDS_DIR,
     PIXEL_COUNT_BAND,
 )
 
@@ -139,20 +138,14 @@ def main() -> None:
     area_id: str = parser.parse_args().area_id
     cell_size_m: int = load_params().grid.cell_size_m
 
-    # Find the finished tiles (a .partial folder is a tile still downloading)
-    tile_dirs: list[Path] = sorted(
-        path
-        for path in (EMBEDDINGS_DIR / area_id).iterdir()
-        if path.is_dir() and path.suffix != ".partial"
-    )
+    tile_dirs: list[Path] = list_tile_dirs(area_id=area_id)
     with rasterio.open(fp=next(tile_dirs[0].glob(pattern="*.tif"))) as source:
         crs: Any = source.crs
 
     # Average every tile on its own, since whole cells fill a tile
     tile_grids: list[tuple[np.ndarray, Any]] = []
     for tile_dir in tile_dirs:
-        # Read the tile as one raster (Earth Engine may split it into several files)
-        stored, transform = merge(sources=sorted(tile_dir.glob(pattern="*.tif")))
+        stored, transform = read_tile(tile_dir=tile_dir)
         tile_grids.append(
             create_grid_segmentation(
                 embeddings=decode_int8(stored=stored),
@@ -165,7 +158,7 @@ def main() -> None:
     grid, grid_transform = mosaic_tile_grids(
         tile_grids=tile_grids, cell_size_m=cell_size_m
     )
-    path: Path = GRID_SEGMENTATION_DIR / f"{area_id}{GRID_FILE_SUFFIX}.tif"
+    path: Path = GRIDS_DIR / area_id / GRID_RASTER_FILE
     write_grid(grid=grid, transform=grid_transform, crs=crs, path=path)
     print(f"Wrote {grid.shape[2]} × {grid.shape[1]} cells to {path}", flush=True)
 
