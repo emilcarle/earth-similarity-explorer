@@ -1,14 +1,44 @@
 """Pipeline parameters from params.yaml, and their validation."""
 
+from itertools import pairwise
 from pathlib import Path
-from typing import Any, Self
+from typing import Annotated, Any, Self
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
-from earth_similarity_explorer.settings import EMBEDDING_PIXEL_SIZE_M, PARAMS_PATH
+from earth_similarity_explorer.config import ParamOverrides
+from earth_similarity_explorer.settings import (
+    CODE_ID_BITS,
+    EMBEDDING_PIXEL_SIZE_M,
+    PARAMS_PATH,
+)
 
 
+# HELPER FUNCTIONS
+def check_increasing[T: float](values: list[T]) -> list[T]:
+    """Check that a list strictly increases, so it is sorted and has no duplicates."""
+    if any(a >= b for a, b in pairwise(values)):
+        raise ValueError("values must strictly increase")
+    return values
+
+
+# TYPES
+type PositiveInt = Annotated[int, Field(strict=True, gt=0)]
+# A non-empty, sorted list without duplicates, whose items have the type T
+type IncreasingList[T] = Annotated[
+    list[T], Field(min_length=1), AfterValidator(check_increasing)
+]
+
+
+# PARAMETER SECTIONS
 class ExportParams(BaseModel):
     """The export of the embeddings from Earth Engine in square tiles."""
 
@@ -27,6 +57,73 @@ class GridParams(BaseModel):
     cell_size_m: int = Field(strict=True, gt=0, multiple_of=EMBEDDING_PIXEL_SIZE_M)
 
 
+class ScanParams(BaseModel):
+    """The held-out evaluation pixels, the pilot and the rarity scan on the pilot."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    evaluation_pixels: PositiveInt
+    pilot_pixels: PositiveInt
+    codes: PositiveInt
+    iterations: PositiveInt
+
+
+class SampleParams(BaseModel):
+    """The training sample, drawn with the weight rarity to the power of alpha."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    points_per_code: PositiveInt
+    # 0 draws a uniform sample, and larger values lean towards rare pixels
+    alphas: IncreasingList[Annotated[float, Field(ge=0)]]
+
+
+class SweepParams(BaseModel):
+    """The two-stage codebooks to train, one per count of stage-1 bits and alpha."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    # Stage 2 gets the remaining bits of the pixel ID, so each stage keeps at least one
+    stage1_bits: IncreasingList[
+        Annotated[int, Field(strict=True, ge=1, lt=CODE_ID_BITS)]
+    ]
+    iterations: PositiveInt
+
+
+class EvaluationParams(BaseModel):
+    """The class queries, the rarity bands and the fidelity score."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    inward_buffer_m: int = Field(strict=True, ge=0)
+    max_class_pixels: PositiveInt
+    max_queries_per_class: PositiveInt
+    max_queries_per_polygon: PositiveInt
+    band_percentiles: IncreasingList[float]
+    queries_per_band: PositiveInt
+    shares_percent: IncreasingList[Annotated[float, Field(gt=0, le=100)]]
+    score_bins: PositiveInt
+    bootstrap_resamples: PositiveInt
+    confidence: float = Field(gt=0, lt=1)
+
+    @field_validator("band_percentiles")
+    @classmethod
+    def check_bands_cover_all_pixels(cls, value: list[float]) -> list[float]:
+        """Check that the band edges start at 0 and end at 100, so every pixel has a band."""
+        if value[0] != 0 or value[-1] != 100:
+            raise ValueError("band_percentiles must start at 0 and end at 100")
+        return value
+
+    @model_validator(mode="after")
+    def check_queries_per_polygon(self) -> Self:
+        """Check that one polygon cannot take more queries than its whole class."""
+        if self.max_queries_per_polygon > self.max_queries_per_class:
+            raise ValueError(
+                "max_queries_per_polygon must not exceed max_queries_per_class"
+            )
+        return self
+
+
 class Params(BaseModel):
     """All tuned parameters, one section per pipeline stage."""
 
@@ -35,6 +132,10 @@ class Params(BaseModel):
     areas: list[str] = Field(min_length=1)
     export: ExportParams
     grid: GridParams
+    scan: ScanParams
+    sample: SampleParams
+    sweep: SweepParams
+    evaluation: EvaluationParams
 
     @model_validator(mode="after")
     def check_cells_fit_into_tiles(self) -> Self:
@@ -46,7 +147,17 @@ class Params(BaseModel):
         return self
 
 
-def load_params(params_yaml_path: Path = PARAMS_PATH) -> Params:
-    """Read and validate params.yaml (by default the one in the project root)."""
+def load_params(
+    params_yaml_path: Path = PARAMS_PATH, overrides: ParamOverrides | None = None
+) -> Params:
+    """Read and validate params.yaml (by default the one in the project root).
+
+    With an area's overrides, their values replace those of params.yaml before
+    validation, so an override that breaks a rule fails like an invalid params.yaml.
+    """
     data: Any = yaml.safe_load(stream=params_yaml_path.read_text(encoding="utf-8"))
+    # Replace only the overridden keys and keep the rest of each section
+    if overrides is not None:
+        for section, values in overrides.model_dump().items():
+            data[section] = data[section] | values
     return Params.model_validate(obj=data)

@@ -13,10 +13,10 @@ import rasterio
 
 from earth_similarity_explorer.settings import (
     EMBEDDING_BANDS,
-    GRID_FILE_SUFFIX,
-    GRID_SEGMENTATION_DIR,
+    GRID_RASTER_FILE,
+    GRID_TABLE_FILE,
+    GRIDS_DIR,
     PIXEL_COUNT_BAND,
-    VECTORS_DIR,
 )
 
 
@@ -95,15 +95,15 @@ def main() -> None:
 
     # Read the grid cells and turn them into one table row each
     means, pixel_counts, x, y = read_grid_segmentation(
-        path=GRID_SEGMENTATION_DIR / f"{area_id}{GRID_FILE_SUFFIX}.tif"
+        path=GRIDS_DIR / area_id / GRID_RASTER_FILE
     )
     table: pd.DataFrame = build_vector_table(
         means=means, pixel_counts=pixel_counts, x=x, y=y
     )
 
     # Write the table as Parquet without pandas' index because segment_id numbers the rows
-    VECTORS_DIR.mkdir(parents=True, exist_ok=True)
-    path: Path = VECTORS_DIR / f"{area_id}{GRID_FILE_SUFFIX}.parquet"
+    path: Path = GRIDS_DIR / area_id / GRID_TABLE_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
     table.to_parquet(path=path, index=False)
     print(f"Wrote {len(table)} segments to {path}", flush=True)
 

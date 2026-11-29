@@ -14,7 +14,7 @@ stages:
         - src/earth_similarity_explorer/config.py
         - src/earth_similarity_explorer/params.py
         - areas/${item}.yaml
-        - data/geometries/${item}.geojson
+        - data/boundaries/${item}/boundary.geojson
       params:
         - export.tile_size_m
         - src/earth_similarity_explorer/settings.py:
@@ -37,6 +37,7 @@ stages:
       cmd: uv run python -m earth_similarity_explorer.grid ${item}
       deps:
         - src/earth_similarity_explorer/grid.py
+        - src/earth_similarity_explorer/pixel_extraction.py
         # For decode_int8
         - src/earth_similarity_explorer/earth_engine.py
         - src/earth_similarity_explorer/params.py
@@ -52,7 +53,7 @@ stages:
             - EXPORT_INT8_NODATA
             - PIXEL_COUNT_BAND
       outs:
-        - data/grid_segmentation/${item}_grid.tif
+        - data/grids/${item}/grid.tif
 
   vectors:
     foreach: ${areas}
@@ -62,6 +63,35 @@ stages:
       deps:
         - src/earth_similarity_explorer/vectors.py
         # The grid stage's output, so DVC runs grid first and vectors after it
-        - data/grid_segmentation/${item}_grid.tif
+        - data/grids/${item}/grid.tif
       outs:
-        - data/vectors/${item}_grid.parquet
+        - data/grids/${item}/grid.parquet
+
+  scan:
+    foreach: ${areas}
+    do:
+      desc: Hold out the evaluation pixels, scan every pixel's rarity and draw the sample pools
+      cmd: uv run python -m earth_similarity_explorer.scan ${item}
+      deps:
+        - src/earth_similarity_explorer/scan.py
+        - src/earth_similarity_explorer/pixel_extraction.py
+        - src/earth_similarity_explorer/kmeans.py
+        - src/earth_similarity_explorer/params.py
+        # For decode_int8
+        - src/earth_similarity_explorer/earth_engine.py
+        # For the area's overrides of the parameters
+        - areas/${item}.yaml
+        # The export stage's output, so DVC runs export first and scan after it
+        - data/embeddings/${item}
+      params:
+        - scan
+        - sample
+        # The largest split sets the size of the pools
+        - sweep.stage1_bits
+        - src/earth_similarity_explorer/settings.py:
+            - SCAN_SEED
+            - MIN_RARITY
+            - EXPORT_INT8_SCALE
+            - EXPORT_INT8_NODATA
+      outs:
+        - data/scan/${item}

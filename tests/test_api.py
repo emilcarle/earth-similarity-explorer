@@ -12,7 +12,7 @@ from httpx import Response
 from PIL import Image
 
 from earth_similarity_explorer import api
-from earth_similarity_explorer.settings import EMBEDDING_BANDS, GRID_FILE_SUFFIX
+from earth_similarity_explorer.settings import EMBEDDING_BANDS, GRID_TABLE_FILE
 from earth_similarity_explorer.vectors import build_vector_table
 
 
@@ -29,10 +29,11 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
         x=np.array(object=[50.0, 150.0, 250.0]),
         y=np.array(object=[50.0, 50.0, 50.0]),
     )
-    table.to_parquet(path=tmp_path / f"test{GRID_FILE_SUFFIX}.parquet", index=False)
+    (tmp_path / "test").mkdir()
+    table.to_parquet(path=tmp_path / "test" / GRID_TABLE_FILE, index=False)
 
-    # The lifespan loads the tables from tmp_path instead of data/vectors
-    monkeypatch.setattr(target=api, name="VECTORS_DIR", value=tmp_path)
+    # The lifespan loads the tables from tmp_path instead of data/grids
+    monkeypatch.setattr(target=api, name="GRIDS_DIR", value=tmp_path)
     # Entering the with block runs the lifespan, leaving it shuts the API down
     with TestClient(app=api.app) as test_client:
         yield test_client
