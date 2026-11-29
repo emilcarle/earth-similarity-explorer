@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pandas as pd
 from rasterio.merge import merge
 
 from earth_similarity_explorer.earth_engine import decode_int8
@@ -41,18 +42,27 @@ def read_tile(
     return merge(sources=sorted(tile_dir.glob(pattern="*.tif")), indexes=indexes)
 
 
-def tile_to_vectors(stored: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Return the unit vectors of a tile's not NODATA pixels and the mask of those pixels.
+def get_inside_mask(stored: np.ndarray) -> np.ndarray:
+    """Return the mask of a tile's pixels inside the area from its stored values.
+
+    Pixels outside the area hold the no-data value in every band, so stored values of
+    the first band alone are enough.
+    """
+    return stored[0] != EXPORT_INT8_NODATA
+
+
+def decode_tile(stored: np.ndarray) -> np.ndarray:
+    """Return the unit vectors of a tile's pixels inside the area.
 
     The vectors (pixels × bands, float32) are in row-major order, the order of the
     global pixel IDs inside the tile.
     """
-    # Pixels outside the area hold the no-data value in every band
-    inside_mask: np.ndarray = stored[0] != EXPORT_INT8_NODATA
-    vectors: np.ndarray = decode_int8(stored=stored[:, inside_mask].T)
+    vectors: np.ndarray = decode_int8(
+        stored=stored[:, get_inside_mask(stored=stored)].T
+    )
     # Rescale to unit length, since decoding rounds each value to float32
     vectors /= np.linalg.norm(x=vectors, axis=1, keepdims=True)
-    return vectors, inside_mask
+    return vectors
 
 
 def get_pixel_offsets(tile_dirs: list[Path]) -> np.ndarray:
@@ -60,9 +70,9 @@ def get_pixel_offsets(tile_dirs: list[Path]) -> np.ndarray:
 
     Tile i holds the pixel IDs offsets[i] to offsets[i + 1] - 1.
     """
-    # Count the pixels inside the area from the first band alone
+    # Count the pixels inside the area of every tile from its first band alone
     counts: list[int] = [
-        int((read_tile(tile_dir=tile_dir, indexes=[1])[0] != EXPORT_INT8_NODATA).sum())
+        int(get_inside_mask(stored=read_tile(tile_dir=tile_dir, indexes=[1])[0]).sum())
         for tile_dir in tile_dirs
     ]
     # Returns an array (eg. [0, 3, 5, 9]) with the starting cumsum value of each tile's first pixel.
@@ -89,11 +99,36 @@ def extract_pixels(
         )
         if start == stop:
             continue
-        tile_vectors, _ = tile_to_vectors(stored=read_tile(tile_dir=tile_dir)[0])
+        tile_vectors: np.ndarray = decode_tile(stored=read_tile(tile_dir=tile_dir)[0])
         # Subtract the tile's first ID to index its inside pixels
         local: np.ndarray = sorted_ids[start:stop] - offsets[tile]
         vectors[order[start:stop]] = tile_vectors[local]
     return vectors
+
+
+def add_vectors(
+    tables: list[pd.DataFrame], tile_dirs: list[Path], offsets: np.ndarray
+) -> list[pd.DataFrame]:
+    """Return the tables with the vector of each row's pixel_id added as columns A00 to A63.
+
+    The pixels of all tables are extracted together, in one pass over the tiles.
+    """
+    vectors: np.ndarray = extract_pixels(
+        pixel_ids=np.concatenate([table["pixel_id"].to_numpy() for table in tables]),
+        tile_dirs=tile_dirs,
+        offsets=offsets,
+    )
+    # Split the vectors into one block per table, in the order of the tables
+    blocks: list[np.ndarray] = np.split(
+        ary=vectors,
+        indices_or_sections=np.cumsum([len(table) for table in tables])[:-1],
+    )
+    return [
+        table.reset_index(drop=True).join(
+            other=pd.DataFrame(data=block, columns=EMBEDDING_BANDS)
+        )
+        for table, block in zip(tables, blocks, strict=True)
+    ]
 
 
 # DRAWING PIXELS FOR SAMPLING

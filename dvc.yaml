@@ -95,3 +95,36 @@ stages:
             - EXPORT_INT8_NODATA
       outs:
         - data/scan/${item}
+
+  benchmark:
+    foreach: ${areas}
+    do:
+      desc: Build the benchmark of class pixels, excluded evaluation pixels and queries that codebooks are scored on
+      cmd: uv run python -m earth_similarity_explorer.benchmark ${item}
+      deps:
+        - src/earth_similarity_explorer/benchmark.py
+        - src/earth_similarity_explorer/boundary.py
+        - src/earth_similarity_explorer/pixel_extraction.py
+        - src/earth_similarity_explorer/params.py
+        # For decode_int8
+        - src/earth_similarity_explorer/earth_engine.py
+        # For the boundary, the class files and the area's overrides of the parameters
+        - areas/${item}.yaml
+        - data/boundaries/${item}/boundary.geojson
+        - data/evaluation_classes/${item}
+        - data/embeddings/${item}
+        # The scan stage's evaluation pixels, so DVC runs scan first and benchmark after it
+        - data/scan/${item}/evaluation.parquet
+      params:
+        - evaluation.inward_buffer_m
+        - evaluation.max_class_pixels
+        - evaluation.max_queries_per_class
+        - evaluation.max_queries_per_polygon
+        - evaluation.band_percentiles
+        - evaluation.queries_per_band
+        - src/earth_similarity_explorer/settings.py:
+            - BENCHMARK_SEED
+            - EXPORT_INT8_SCALE
+            - EXPORT_INT8_NODATA
+      outs:
+        - data/benchmark/${item}

@@ -1,5 +1,6 @@
 """Study area configuration and validation."""
 
+import argparse
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -8,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from earth_similarity_explorer.settings import (
     AREA_NAME_MAX_LENGTH,
+    AREAS_DIR,
     FIRST_EMBEDDING_YEAR,
     LAST_EMBEDDING_YEAR,
 )
@@ -74,3 +76,15 @@ def load_area_config(config_yaml_path: Path) -> AreaConfig:
         )
 
     return config
+
+
+def load_area_from_command_line(
+    parser: argparse.ArgumentParser,
+) -> tuple[AreaConfig, argparse.Namespace]:
+    """Return the config of the area named on the command line, and all parsed arguments.
+
+    The parser comes from the stage, with its description and any options of its own.
+    """
+    parser.add_argument("area_id", help="id of an area config in areas/")
+    args: argparse.Namespace = parser.parse_args()
+    return load_area_config(config_yaml_path=AREAS_DIR / f"{args.area_id}.yaml"), args
