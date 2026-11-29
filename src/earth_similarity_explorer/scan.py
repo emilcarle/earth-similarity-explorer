@@ -12,21 +12,20 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from earth_similarity_explorer.config import AreaConfig, load_area_config
+from earth_similarity_explorer.config import load_area_from_command_line
 from earth_similarity_explorer.kmeans import find_nearest_codes, train_codes
 from earth_similarity_explorer.params import Params, load_params
 from earth_similarity_explorer.pixel_extraction import (
+    add_vectors,
+    decode_tile,
     draw_held_out,
     draw_pools,
     extract_pixels,
     get_pixel_offsets,
     list_tile_dirs,
     read_tile,
-    tile_to_vectors,
 )
 from earth_similarity_explorer.settings import (
-    AREAS_DIR,
-    EMBEDDING_BANDS,
     EVALUATION_PIXELS_FILE,
     POOL_FILE_PREFIX,
     SCAN_DIR,
@@ -41,7 +40,7 @@ def scan_rarity(tile_dirs: list[Path], scan_codes: np.ndarray) -> np.ndarray:
     """
     tile_ds: list[np.ndarray] = []
     for tile, tile_dir in enumerate(tile_dirs):
-        tile_vectors, _ = tile_to_vectors(stored=read_tile(tile_dir=tile_dir)[0])
+        tile_vectors: np.ndarray = decode_tile(stored=read_tile(tile_dir=tile_dir)[0])
         similarities, _ = find_nearest_codes(vectors=tile_vectors, codes=scan_codes)
         tile_ds.append(1 - similarities)
         print(f"Scanned tile {tile + 1} of {len(tile_dirs)}", flush=True)
@@ -54,41 +53,29 @@ def write_pixel_tables(
     tile_dirs: list[Path],
     offsets: np.ndarray,
 ) -> None:
-    """Write one Parquet table per path with its pixels' ID, rarity and vector.
-
-    The pixels of all tables are extracted in one pass over the tiles.
-    """
-    vectors: np.ndarray = extract_pixels(
-        pixel_ids=np.concatenate(list(tables.values())),
+    """Write one Parquet table per path with its pixels' ID, rarity and vector."""
+    tables_with_vectors: list[pd.DataFrame] = add_vectors(
+        tables=[
+            pd.DataFrame(data={"pixel_id": pixel_ids, "rarity": rarity[pixel_ids]})
+            for pixel_ids in tables.values()
+        ],
         tile_dirs=tile_dirs,
         offsets=offsets,
     )
-    start: int = 0
-    for path, pixel_ids in tables.items():
-        rows: slice = slice(start, start + len(pixel_ids))
-        table: pd.DataFrame = pd.DataFrame(
-            data={
-                "pixel_id": pixel_ids,
-                "rarity": rarity[pixel_ids],
-                **{band: vectors[rows, i] for i, band in enumerate(EMBEDDING_BANDS)},
-            }
-        )
+    for path, table in zip(tables, tables_with_vectors, strict=True):
         table.to_parquet(path=path, index=False)
-        start += len(pixel_ids)
 
 
 # SCAN STAGE
 def main() -> None:
     """Hold out the evaluation pixels, scan every pixel's rarity and draw the sample pools."""
-    # Read the area id from the command line, and the area's config and parameters
-    parser: argparse.ArgumentParser = argparse.ArgumentParser(
-        description="Scan the rarity of every pixel of one area and draw the sample pools."
+    # Read the area config from the command line, and the area's parameters
+    config, _ = load_area_from_command_line(
+        parser=argparse.ArgumentParser(
+            description="Scan the rarity of every pixel of one area and draw the sample pools."
+        )
     )
-    parser.add_argument("area_id", help="id of an area config in areas/")
-    area_id: str = parser.parse_args().area_id
-    config: AreaConfig = load_area_config(
-        config_yaml_path=AREAS_DIR / f"{area_id}.yaml"
-    )
+    area_id: str = config.id
     params: Params = load_params(overrides=config.overrides)
     rng: np.random.Generator = np.random.default_rng(seed=SCAN_SEED)
 

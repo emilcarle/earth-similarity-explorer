@@ -1,0 +1,119 @@
+"""Tests for the benchmark that codebooks are scored on."""
+
+import json
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+import shapely
+from rasterio.warp import transform_geom
+from shapely.geometry import mapping
+from shapely.geometry.base import BaseGeometry
+
+from earth_similarity_explorer.benchmark import (
+    draw_class_queries,
+    find_polygon_ids,
+    get_rarity_bands,
+    load_class_polygons,
+)
+
+CRS: str = "EPSG:32632"
+
+
+# TESTS
+def test_class_polygons_are_projected_and_shrunk(tmp_path: Path) -> None:
+    """Polygons come back in UTM metres, and shrinking keeps a square's centre and empties a thin strip."""
+    # A 100 m square and a 20 m wide strip in UTM, saved in longitude/latitude
+    square: BaseGeometry = shapely.box(
+        xmin=650_000, ymin=5_280_000, xmax=650_100, ymax=5_280_100
+    )
+    strip: BaseGeometry = shapely.box(
+        xmin=650_200, ymin=5_280_000, xmax=650_220, ymax=5_280_100
+    )
+    path: Path = tmp_path / "class.geojson"
+    path.write_text(
+        data=json.dumps(
+            obj={
+                "type": "FeatureCollection",
+                "features": [
+                    {"type": "Feature", "properties": {}, "geometry": geometry}
+                    for geometry in transform_geom(
+                        src_crs=CRS,
+                        dst_crs="EPSG:4326",
+                        geom=[mapping(ob=square), mapping(ob=strip)],
+                    )
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    polygons, shrunk_polygons = load_class_polygons(
+        path=path, crs=CRS, inward_buffer_m=15
+    )
+
+    # The round trip through longitude/latitude keeps the square to well under a millimetre
+    assert polygons[0].area == pytest.approx(expected=100 * 100, rel=1e-6)
+    assert polygons[1].area == pytest.approx(expected=20 * 100, rel=1e-6)
+    # 15 m off every side leaves a 70 m square, and a 20 m strip has nothing left
+    assert shrunk_polygons[0].area == pytest.approx(expected=70 * 70, rel=1e-6)
+    assert shrunk_polygons[1].is_empty
+
+
+def test_polygon_ids_follow_pixel_centres_and_skip_no_data(
+    two_tiles: list[Path],
+) -> None:
+    """Every pixel gets the ID of the polygon covering its centre or -1, and no-data pixels get no value."""
+    # Polygon 0 covers pixel 0 and the no-data pixel, polygon 1 pixel 4, polygon 2
+    # pixel 3, and polygon 3 shrank to nothing
+    polygons: list[BaseGeometry] = [
+        shapely.box(xmin=0, ymin=90, xmax=20, ymax=100),
+        shapely.box(xmin=28, ymin=90, xmax=40, ymax=100),
+        shapely.box(xmin=20, ymin=90, xmax=30, ymax=100),
+        shapely.Polygon(),
+    ]
+
+    polygon_ids: np.ndarray = find_polygon_ids(polygons=polygons, tile_dirs=two_tiles)
+
+    # One value per pixel ID 0 to 4, so the no-data pixel has none
+    np.testing.assert_array_equal(actual=polygon_ids, desired=[0, -1, -1, 2, 1])
+
+
+def test_class_queries_keep_both_limits() -> None:
+    """At most 3 queries come from one polygon and at most the class limit from all of them."""
+    # Polygons 0 and 1 have 10 pixels each, polygon 2 only 2
+    class_pixels: pd.DataFrame = pd.DataFrame(
+        data={"pixel_id": range(22), "polygon_id": [0] * 10 + [1] * 10 + [2] * 2}
+    )
+
+    limited: pd.DataFrame = draw_class_queries(
+        class_pixels=class_pixels,
+        max_queries_per_polygon=3,
+        max_queries_per_class=5,
+        rng=np.random.default_rng(seed=0),
+    )
+    unlimited: pd.DataFrame = draw_class_queries(
+        class_pixels=class_pixels,
+        max_queries_per_polygon=3,
+        max_queries_per_class=100,
+        rng=np.random.default_rng(seed=0),
+    )
+
+    assert len(limited) == 5
+    assert limited["polygon_id"].value_counts().max() <= 3
+    # Without the class limit every polygon gives 3 queries, or all its pixels if fewer
+    assert unlimited["polygon_id"].value_counts().sort_index().tolist() == [3, 3, 2]
+
+
+def test_rarity_bands_split_at_percentiles() -> None:
+    """Bands at the 50th and 90th percentile hold half, two fifths and a tenth of the pixels."""
+    rarity: np.ndarray = np.arange(100) / 100
+
+    bands: np.ndarray = get_rarity_bands(
+        rarity=rarity, band_percentiles=[0, 50, 90, 100]
+    )
+
+    names, counts = np.unique(ar=bands, return_counts=True)
+    assert names.tolist() == ["0-50", "50-90", "90-100"]
+    assert counts.tolist() == [50, 40, 10]

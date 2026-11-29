@@ -23,10 +23,9 @@ from earth_similarity_explorer.boundary import (
     define_utm_epsg,
     load_boundary,
 )
-from earth_similarity_explorer.config import AreaConfig, load_area_config
+from earth_similarity_explorer.config import load_area_from_command_line
 from earth_similarity_explorer.params import load_params
 from earth_similarity_explorer.settings import (
-    AREAS_DIR,
     DRIVE_EXPORT_FOLDER,
     DRIVE_FILES_URL,
     EMBEDDING_COLLECTION_ID,
@@ -267,24 +266,20 @@ def main() -> None:
     Tiles finished in an earlier run are skipped, so a failed run resumes and a rerun
     exports nothing. Delete the area's folder to export it again.
     """
-    # Read the area id from the command line
+    # Read the area config and the tile limit from the command line
     parser: argparse.ArgumentParser = argparse.ArgumentParser(
         description="Export the int8 embeddings of one area from Earth Engine."
     )
-    parser.add_argument("area_id", help="id of an area config in areas/")
     parser.add_argument(
         "--max-tiles",
         type=int,
         help="export at most this many new tiles in this run (default all)",
     )
-    args: argparse.Namespace = parser.parse_args()
-    area_id: str = args.area_id
+    config, args = load_area_from_command_line(parser=parser)
+    area_id: str = config.id
     max_tiles: int | None = args.max_tiles
 
-    # Load the area config and its boundary, find its UTM zone and its tiles
-    config: AreaConfig = load_area_config(
-        config_yaml_path=AREAS_DIR / f"{area_id}.yaml"
-    )
+    # Load the area's boundary, find its UTM zone and its tiles
     boundary: Polygon | MultiPolygon = load_boundary(path=config.boundary)
     crs: str = define_utm_epsg(boundary=boundary)
     tile_size_m: int = load_params().export.tile_size_m

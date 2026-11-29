@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 import rasterio
 
+from earth_similarity_explorer.config import load_area_from_command_line
 from earth_similarity_explorer.settings import (
     EMBEDDING_BANDS,
     GRID_RASTER_FILE,
@@ -86,12 +87,13 @@ def read_grid_segmentation(
 
 def main() -> None:
     """Write the vectors table of the area named on the command line."""
-    # Read the area id from the command line
-    parser: argparse.ArgumentParser = argparse.ArgumentParser(
-        description="Build the vectors table of one area's grid."
+    # Read the area config from the command line
+    config, _ = load_area_from_command_line(
+        parser=argparse.ArgumentParser(
+            description="Build the vectors table of one area's grid."
+        )
     )
-    parser.add_argument("area_id", help="id of an area config in areas/")
-    area_id: str = parser.parse_args().area_id
+    area_id: str = config.id
 
     # Read the grid cells and turn them into one table row each
     means, pixel_counts, x, y = read_grid_segmentation(

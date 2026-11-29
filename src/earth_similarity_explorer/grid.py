@@ -12,6 +12,7 @@ import numpy as np
 import rasterio
 from rasterio.transform import from_origin
 
+from earth_similarity_explorer.config import load_area_from_command_line
 from earth_similarity_explorer.earth_engine import decode_int8
 from earth_similarity_explorer.params import load_params
 from earth_similarity_explorer.pixel_extraction import list_tile_dirs, read_tile
@@ -130,12 +131,13 @@ def write_grid(grid: np.ndarray, transform: Any, crs: Any, path: Path) -> None:
 
 def main() -> None:
     """Write the grid of the area named on the command line from its exported embeddings."""
-    # Read the area id from the command line
-    parser: argparse.ArgumentParser = argparse.ArgumentParser(
-        description="Build the grid segmentation of mean embeddings for one area."
+    # Read the area config from the command line
+    config, _ = load_area_from_command_line(
+        parser=argparse.ArgumentParser(
+            description="Build the grid segmentation of mean embeddings for one area."
+        )
     )
-    parser.add_argument("area_id", help="id of an area config in areas/")
-    area_id: str = parser.parse_args().area_id
+    area_id: str = config.id
     cell_size_m: int = load_params().grid.cell_size_m
 
     tile_dirs: list[Path] = list_tile_dirs(area_id=area_id)

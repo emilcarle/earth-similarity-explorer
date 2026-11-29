@@ -27,6 +27,12 @@ EMBEDDINGS_DIR: Path = DATA_DIR / "embeddings"
 SCAN_DIR: Path = DATA_DIR / "scan"
 EVALUATION_PIXELS_FILE: str = "evaluation.parquet"
 POOL_FILE_PREFIX: str = "alpha_"
+# The benchmark stage writes one folder per area, with the class pixels, the evaluation
+# pixels excluded from each class's negatives and the queries
+BENCHMARK_DIR: Path = DATA_DIR / "benchmark"
+CLASS_PIXELS_FILE: str = "class_pixels.parquet"
+EXCLUDED_PIXELS_FILE: str = "excluded_evaluation_pixels.parquet"
+QUERIES_FILE: str = "queries.parquet"
 
 # The AlphaEarth annual embeddings in Earth Engine, and the years they cover.
 # Raise LAST_EMBEDDING_YEAR by hand when Google publishes a new year on this page
@@ -82,6 +88,9 @@ SCAN_SEED: int = 0
 # The rarity of a pixel is at least this value in the sample weight rarity^alpha. A pixel
 # identical to its scan code (rarity 0) would otherwise have weight 0 and never be drawn
 MIN_RARITY: float = 1e-4
+# The benchmark stage draws the class pixels, the queries and the halves with this seed,
+# so a rerun draws the same benchmark
+BENCHMARK_SEED: int = 0
 # Segment IDs are packed into 24 bits (R, G, B), and the largest value marks "no segment".
 # A codebook splits these bits between its stage-1 code and its stage-2 offset
 CODE_ID_BITS: int = 24
