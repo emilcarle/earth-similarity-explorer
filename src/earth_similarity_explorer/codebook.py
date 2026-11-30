@@ -173,13 +173,24 @@ def train_codebook(
 
 
 def find_pixel_codes(
-    vectors: np.ndarray, codebook: Codebook
+    vectors: np.ndarray, codebook: Codebook, stage1_graph: Any | None = None
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Return each pixel's stage-1 code and stage-2 code (two IDs per pixel), by exact search."""
-    # Find the most similar stage-1 code of every pixel
-    stage1_ids, _ = find_nearest_codes(
-        vectors=vectors, codes=codebook.stage1_codes, metric="cosine"
-    )
+    """Return each pixel's stage-1 code and stage-2 code (two IDs per pixel).
+
+    Stage 1 is searched exactly, or through an HNSW graph of the stage-1 codes if one is
+    given. Stage 2 is always searched exactly.
+    """
+    # Find the most similar stage-1 code of every pixel by comparing it with every code
+    if stage1_graph is None:
+        stage1_ids, _ = find_nearest_codes(
+            vectors=vectors, codes=codebook.stage1_codes, metric="cosine"
+        )
+    # Search the graph for the most similar stage-1 code (k = 1) of every pixel
+    else:
+        _, nearest_codes = stage1_graph.search(
+            x=np.ascontiguousarray(a=vectors, dtype=np.float32), k=1
+        )
+        stage1_ids = nearest_codes[:, 0]
     # Find the stage-2 code nearest to what that code's mean leaves unexplained
     stage2_ids, _ = find_nearest_codes(
         vectors=vectors - codebook.stage1_means[stage1_ids],

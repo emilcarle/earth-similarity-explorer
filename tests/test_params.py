@@ -59,6 +59,10 @@ def changed(section: str, **values: object) -> dict[str, Any]:
         # The ID tiles hold 24 bits
         changed(section="sweep", id_bits=25),
         changed(section="sweep", stage1_bits=[16, 12]),
+        # 17 stage-1 bits give IDs beyond the uint16 code raster
+        changed(section="sweep", stage1_bits=[12, 17]),
+        # 8 stage-1 bits leave 16 for stage 2, whose last ID is the no-data value
+        changed(section="sweep", stage1_bits=[8, 16]),
         changed(section="sample", alphas=[0, 0.5, 0.5]),
         changed(section="sample", alphas=[]),
         changed(section="sample", alphas=[-0.5, 0]),
@@ -78,6 +82,8 @@ def changed(section: str, **values: object) -> dict[str, Any]:
         "stage1-bits-fill-the-id",
         "id-exceeds-tiles",
         "bits-not-sorted",
+        "stage1-exceeds-code-raster",
+        "stage2-exceeds-code-raster",
         "duplicate-alpha",
         "no-alphas",
         "negative-alpha",
