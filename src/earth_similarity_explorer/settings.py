@@ -38,6 +38,9 @@ CLASS_LABELS_FILE: str = "class_labels.parquet"
 # answer to every query
 TRAINING_DIR: Path = DATA_DIR / "training"
 RUNS_FILE: str = "runs.csv"
+# Every run's k-means error at every iteration of both stages, to see where the training
+# stopped
+KMEANS_ERRORS_FILE: str = "kmeans_errors.csv"
 RUN_CODEBOOKS_DIR: str = "codebooks"
 CLASS_SCORES_FILE: str = "class_scores.parquet"
 BAND_SCORES_FILE: str = "band_scores.parquet"

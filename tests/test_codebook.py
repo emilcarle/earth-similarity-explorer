@@ -27,11 +27,21 @@ def test_spherical_kmeans_finds_the_clusters_with_a_fixed_seed() -> None:
     """Spherical k-means puts one unit code on each cluster, the same for the same seed."""
     vectors: np.ndarray = three_clusters()
 
-    codes: np.ndarray = train_codes(
-        vectors=vectors, code_count=3, iterations=10, seed=0, metric="cosine"
+    codes, _ = train_codes(
+        vectors=vectors,
+        code_count=3,
+        tolerance=0.001,
+        max_iterations=10,
+        seed=0,
+        metric="cosine",
     )
-    again: np.ndarray = train_codes(
-        vectors=vectors, code_count=3, iterations=10, seed=0, metric="cosine"
+    again, _ = train_codes(
+        vectors=vectors,
+        code_count=3,
+        tolerance=0.001,
+        max_iterations=10,
+        seed=0,
+        metric="cosine",
     )
 
     # Each axis has one code within 0.01 of it, in any order
@@ -41,6 +51,59 @@ def test_spherical_kmeans_finds_the_clusters_with_a_fixed_seed() -> None:
         actual=np.linalg.norm(x=codes, axis=1), desired=1, rtol=1e-6
     )
     np.testing.assert_array_equal(actual=codes, desired=again)
+
+
+def test_kmeans_stops_at_the_first_iteration_below_the_tolerance() -> None:
+    """k-means stops at the first iteration that lowers the error by less than the tolerance, or at the most iterations."""
+    # 1,000 random directions in 3D space, which 20 codes fit only over many iterations
+    rng: np.random.Generator = np.random.default_rng(seed=0)
+    vectors: np.ndarray = rng.normal(size=(1000, 3))
+    vectors /= np.linalg.norm(x=vectors, axis=1, keepdims=True)
+
+    _, errors = train_codes(
+        vectors=vectors,
+        code_count=20,
+        tolerance=0.01,
+        max_iterations=100,
+        seed=0,
+        metric="cosine",
+    )
+    _, capped_errors = train_codes(
+        vectors=vectors,
+        code_count=20,
+        tolerance=0.01,
+        max_iterations=3,
+        seed=0,
+        metric="cosine",
+    )
+
+    # Share of its error that each iteration removed
+    improvements: np.ndarray = 1 - errors[1:] / errors[:-1]
+    assert (improvements[:-1] >= 0.01).all()
+    assert improvements[-1] < 0.01
+    assert len(capped_errors) == 3
+
+
+def test_codebook_records_the_mean_error_of_every_iteration() -> None:
+    """Training records each stage's error at every iteration as a mean per sample pixel."""
+    sample: np.ndarray = three_clusters().astype(dtype=np.float32)
+
+    _, errors = train_codebook(
+        sample=sample,
+        stage1_code_count=3,
+        stage2_code_count=2,
+        tolerance=0.001,
+        max_iterations=10,
+        seed=0,
+    )
+
+    assert set(errors["stage"]) == {1, 2}
+    stage1: np.ndarray = errors.query("stage == 1")["error"].to_numpy()
+    stage2: np.ndarray = errors.query("stage == 2")["error"].to_numpy()
+    # A mean, not a sum over the 300 pixels, so a close fit ends near 0 in both stages
+    # (1 minus the cosine in stage 1, the squared distance in stage 2)
+    np.testing.assert_allclose(actual=stage1[-1], desired=0, atol=0.001)
+    np.testing.assert_allclose(actual=stage2[-1], desired=0, atol=0.001)
 
 
 def test_nearest_code_has_the_highest_inner_product() -> None:
@@ -90,8 +153,13 @@ def test_residuals_average_to_zero_for_every_stage1_code() -> None:
     )
     sample /= np.linalg.norm(x=sample, axis=1, keepdims=True)
 
-    codebook: Codebook = train_codebook(
-        sample=sample, stage1_code_count=3, stage2_code_count=2, iterations=10, seed=0
+    codebook, _ = train_codebook(
+        sample=sample,
+        stage1_code_count=3,
+        stage2_code_count=2,
+        tolerance=0.001,
+        max_iterations=10,
+        seed=0,
     )
 
     stage1_ids, _ = find_pixel_codes(vectors=sample, codebook=codebook)

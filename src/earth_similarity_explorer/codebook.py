@@ -42,6 +42,7 @@ from earth_similarity_explorer.settings import (
     CLASS_SCORES_FILE,
     EMBEDDING_BANDS,
     EVALUATION_PIXELS_FILE,
+    KMEANS_ERRORS_FILE,
     POOL_FILE_PREFIX,
     RUN_CODEBOOKS_DIR,
     RUNS_FILE,
@@ -55,19 +56,26 @@ from earth_similarity_explorer.settings import (
 def train_codes(
     vectors: np.ndarray,
     code_count: int,
-    iterations: int,
+    tolerance: float,
+    max_iterations: int,
     seed: int,
     metric: Literal["cosine", "euclidean"],
-) -> np.ndarray:
-    """Return the codes (code_count × dimensions, float32) of a seeded k-means on the vectors.
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return the codes (code_count × dimensions, float32) of a seeded k-means on the vectors, and its error at every iteration.
 
     With the cosine metric, every code is scaled to unit length after each iteration
     (spherical k-means), so that codes and vectors can be compared by direction.
+    The error is the mean distance of the vectors to their nearest code at the start of
+    each iteration, as 1 minus the cosine similarity (cosine) or as the squared distance
+    (euclidean). Training stops once an iteration lowers the error by less than the
+    tolerance (a share of the error before it), or after max_iterations.
     """
+    training_vectors: np.ndarray = np.ascontiguousarray(a=vectors, dtype=np.float32)
+    # Set up k-means to run one iteration per training call
     kmeans: Any = faiss.Kmeans(
         d=vectors.shape[1],
         k=code_count,
-        niter=iterations,
+        niter=1,
         seed=seed,
         spherical=metric == "cosine",
         # Train on every vector (FAISS would otherwise subsample to 256 per code)
@@ -75,8 +83,18 @@ def train_codes(
         # Silence the warning about few points per code, which only the fixture triggers
         min_points_per_centroid=1,
     )
-    kmeans.train(x=np.ascontiguousarray(a=vectors, dtype=np.float32))
-    return kmeans.centroids
+    errors: list[float] = []
+    for _ in range(max_iterations):
+        # Train one iteration from the current codes (none at first, so FAISS draws
+        # random vectors as the first codes)
+        kmeans.train(x=training_vectors, init_centroids=kmeans.centroids)
+        # Mean nearness of the vectors to the codes before this update (FAISS sums it)
+        nearness: float = float(kmeans.obj[0]) / len(vectors)
+        errors.append(1 - nearness if metric == "cosine" else nearness)
+        # Stop once the error fell by less than the tolerance since the last iteration
+        if len(errors) > 1 and errors[-1] > errors[-2] * (1 - tolerance):
+            break
+    return kmeans.centroids, np.array(object=errors)
 
 
 def find_nearest_codes(
@@ -138,15 +156,21 @@ def train_codebook(
     sample: np.ndarray,
     stage1_code_count: int,
     stage2_code_count: int,
-    iterations: int,
+    tolerance: float,
+    max_iterations: int,
     seed: int,
-) -> Codebook:
-    """Train a two-stage codebook on the sample pixels."""
+) -> tuple[Codebook, pd.DataFrame]:
+    """Train a two-stage codebook on the sample pixels.
+
+    Also returns the k-means error of both stages at every iteration, one row per stage
+    and iteration.
+    """
     # Train the stage-1 codes, which compare pixels by direction
-    stage1_codes: np.ndarray = train_codes(
+    stage1_codes, stage1_errors = train_codes(
         vectors=sample,
         code_count=stage1_code_count,
-        iterations=iterations,
+        tolerance=tolerance,
+        max_iterations=max_iterations,
         seed=seed,
         metric="cosine",
     )
@@ -158,18 +182,34 @@ def train_codebook(
         vectors=sample, code_ids=stage1_ids, codes=stage1_codes
     )
     # Train the stage-2 codes on the residuals (pixel minus its stage-1 mean)
-    stage2_codes: np.ndarray = train_codes(
+    stage2_codes, stage2_errors = train_codes(
         vectors=sample - stage1_means[stage1_ids],
         code_count=stage2_code_count,
-        iterations=iterations,
+        tolerance=tolerance,
+        max_iterations=max_iterations,
         seed=seed,
         metric="euclidean",
     )
-    return Codebook(
+    codebook: Codebook = Codebook(
         stage1_codes=stage1_codes,
         stage1_means=stage1_means,
         stage2_codes=stage2_codes,
     )
+    # One row per stage and iteration (counted from 1)
+    errors: pd.DataFrame = pd.concat(
+        objs=[
+            pd.DataFrame(
+                data={
+                    "stage": stage,
+                    "iteration": np.arange(1, len(stage_errors) + 1),
+                    "error": stage_errors,
+                }
+            )
+            for stage, stage_errors in [(1, stage1_errors), (2, stage2_errors)]
+        ],
+        ignore_index=True,
+    )
+    return codebook, errors
 
 
 def find_pixel_codes(
@@ -299,6 +339,7 @@ def main() -> None:
     runs: list[dict[str, Any]] = []
     class_scores: list[pd.DataFrame] = []
     band_scores: list[pd.DataFrame] = []
+    errors: list[pd.DataFrame] = []
     for alpha in params.sample.alphas:
         # Read the pool of sample pixels drawn with weight rarity^alpha
         pool: np.ndarray = pd.read_parquet(
@@ -315,13 +356,16 @@ def main() -> None:
             sample_size: int = params.sample.points_per_code * stage1_code_count
             # Train on the start of the pool, which is a sample of that size
             training_start: float = time.perf_counter()
-            codebook: Codebook = train_codebook(
+            codebook, run_errors = train_codebook(
                 sample=pool[:sample_size],
                 stage1_code_count=stage1_code_count,
                 stage2_code_count=stage2_code_count,
-                iterations=params.sweep.iterations,
+                tolerance=params.sweep.tolerance,
+                max_iterations=params.sweep.max_iterations,
                 seed=TRAINING_SEED,
             )
+            # Count the iterations each stage ran until it stopped
+            iterations_run: pd.Series = run_errors.groupby(by="stage").size()
             scoring_start: float = time.perf_counter()
             # Answer every query with the codebook
             run_class_scores, run_band_scores = score_codebook(
@@ -359,7 +403,10 @@ def main() -> None:
                     "vector_count": stage1_code_count + stage2_code_count,
                     "alpha": alpha,
                     "sample_pixels": sample_size,
-                    "iterations": params.sweep.iterations,
+                    "tolerance": params.sweep.tolerance,
+                    "max_iterations": params.sweep.max_iterations,
+                    "stage1_iterations": iterations_run[1],
+                    "stage2_iterations": iterations_run[2],
                     "seed": TRAINING_SEED,
                     **get_score_totals(model_scores=run_scores),
                     **{
@@ -380,14 +427,18 @@ def main() -> None:
             )
             class_scores.append(run_class_scores.assign(run=run_name))
             band_scores.append(run_band_scores.assign(run=run_name))
+            errors.append(run_errors.assign(run=run_name))
             print(
                 f"{run_name} ({stage1_bits} + {stage2_bits} bits): "
                 f"F {run_scores.fidelity:.3f}",
                 flush=True,
             )
 
-    # Write the runs and every run's answer to every query
+    # Write the runs, every run's k-means errors and every run's answer to every query
     pd.DataFrame(data=runs).to_csv(path_or_buf=out_dir / RUNS_FILE, index=False)
+    pd.concat(objs=errors, ignore_index=True)[
+        ["run", "stage", "iteration", "error"]
+    ].to_csv(path_or_buf=out_dir / KMEANS_ERRORS_FILE, index=False)
     pd.concat(objs=class_scores, ignore_index=True).to_parquet(
         path=out_dir / CLASS_SCORES_FILE, index=False
     )

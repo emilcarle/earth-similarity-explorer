@@ -146,6 +146,9 @@ stages:
         - data/training/${item}/codebooks
         - data/training/${item}/class_scores.parquet
         - data/training/${item}/band_scores.parquet
+        # Every run's k-means error per stage and iteration, kept in git like runs.csv
+        - data/training/${item}/kmeans_errors.csv:
+            cache: false
       plots:
         # One row per run with its settings and scores, F against the vectors per click
         - data/training/${item}/runs.csv:

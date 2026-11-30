@@ -33,6 +33,8 @@ def check_increasing[T: float](values: list[T]) -> list[T]:
 
 # TYPES
 type PositiveInt = Annotated[int, Field(strict=True, gt=0)]
+# The share of its error that a k-means iteration must remove for training to go on
+type Tolerance = Annotated[float, Field(gt=0, lt=1)]
 # A non-empty, sorted list without duplicates, whose items have the type T
 type IncreasingList[T] = Annotated[
     list[T], Field(min_length=1), AfterValidator(check_increasing)
@@ -66,7 +68,8 @@ class ScanParams(BaseModel):
     evaluation_pixels: PositiveInt
     pilot_pixels: PositiveInt
     codes: PositiveInt
-    iterations: PositiveInt
+    tolerance: Tolerance
+    max_iterations: PositiveInt
 
 
 class SampleParams(BaseModel):
@@ -89,7 +92,8 @@ class SweepParams(BaseModel):
     id_bits: int = Field(strict=True, ge=2, le=CODE_ID_BITS)
     # Stage 2 gets the remaining bits of the pixel ID
     stage1_bits: IncreasingList[Annotated[int, Field(strict=True, ge=1)]]
-    iterations: PositiveInt
+    tolerance: Tolerance
+    max_iterations: PositiveInt
 
     @model_validator(mode="after")
     def check_stage2_keeps_a_bit(self) -> Self:

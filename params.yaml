@@ -19,7 +19,8 @@ scan:
   evaluation_pixels: 1000000  # Random pixels held out of all training, for the evaluation
   pilot_pixels: 1000000       # Random other pixels that the scan codebook is trained on
   codes: 8192                 # Codes of the scan codebook, whose nearest code gives every pixel its rarity
-  iterations: 20              # k-means iterations of the scan codebook
+  tolerance: 0.001            # k-means of the scan codebook stops once an iteration lowers its error by less than this share
+  max_iterations: 40          # Most k-means iterations of the scan codebook
 
 # Training sample
 sample:
@@ -30,7 +31,8 @@ sample:
 sweep:
   id_bits: 24                        # Bits of a pixel's ID, split between its stage-1 and stage-2 code
   stage1_bits: [12, 13, 14, 15, 16]  # Bits for stage 1 (2^b - 1 codes), the rest go to stage 2 (2^(id_bits - b) codes)
-  iterations: 20                     # k-means iterations of both stages
+  tolerance: 0.001                   # k-means of each stage stops once an iteration lowers its error by less than this share
+  max_iterations: 40                 # Most k-means iterations of each stage
 
 # Fidelity evaluation
 evaluation:

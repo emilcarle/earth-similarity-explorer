@@ -98,10 +98,11 @@ def main() -> None:
     pilot_vectors: np.ndarray = extract_pixels(
         pixel_ids=pilot_pixels, tile_dirs=tile_dirs, offsets=offsets
     )
-    scan_codes: np.ndarray = train_codes(
+    scan_codes, _ = train_codes(
         vectors=pilot_vectors,
         code_count=params.scan.codes,
-        iterations=params.scan.iterations,
+        tolerance=params.scan.tolerance,
+        max_iterations=params.scan.max_iterations,
         seed=SAMPLING_SEED,
         metric="cosine",
     )

@@ -18,10 +18,16 @@ VALID_PARAMS: dict[str, Any] = {
         "evaluation_pixels": 1000,
         "pilot_pixels": 1000,
         "codes": 16,
-        "iterations": 5,
+        "tolerance": 0.001,
+        "max_iterations": 20,
     },
     "sample": {"points_per_code": 50, "alphas": [0, 0.5, 1]},
-    "sweep": {"id_bits": 24, "stage1_bits": [12, 16], "iterations": 5},
+    "sweep": {
+        "id_bits": 24,
+        "stage1_bits": [12, 16],
+        "tolerance": 0.001,
+        "max_iterations": 20,
+    },
     "evaluation": {
         "max_queries_per_class": 30,
         "max_queries_per_polygon": 3,
@@ -63,6 +69,8 @@ def changed(section: str, **values: object) -> dict[str, Any]:
         changed(section="sweep", stage1_bits=[12, 17]),
         # 8 stage-1 bits leave 16 for stage 2, whose last ID is the no-data value
         changed(section="sweep", stage1_bits=[8, 16]),
+        # A tolerance of 1 would stop k-means after its second iteration, whatever it gained
+        changed(section="sweep", tolerance=1),
         changed(section="sample", alphas=[0, 0.5, 0.5]),
         changed(section="sample", alphas=[]),
         changed(section="sample", alphas=[-0.5, 0]),
@@ -84,6 +92,7 @@ def changed(section: str, **values: object) -> dict[str, Any]:
         "bits-not-sorted",
         "stage1-exceeds-code-raster",
         "stage2-exceeds-code-raster",
+        "tolerance-not-a-share",
         "duplicate-alpha",
         "no-alphas",
         "negative-alpha",
