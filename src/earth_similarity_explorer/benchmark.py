@@ -22,7 +22,7 @@ from shapely.geometry.base import BaseGeometry
 
 from earth_similarity_explorer.boundary import define_utm_epsg, load_boundary
 from earth_similarity_explorer.config import load_area_from_command_line
-from earth_similarity_explorer.fidelity import get_class_retrieval, get_highlight_sizes
+from earth_similarity_explorer.fidelity import get_class_answers, get_share_sizes
 from earth_similarity_explorer.params import EvaluationParams, load_params
 from earth_similarity_explorer.pixel_extraction import (
     add_vectors,
@@ -121,63 +121,27 @@ def get_rarity_bands(rarity: np.ndarray, band_percentiles: list[float]) -> np.nd
     return names[np.searchsorted(a=edges, v=rarity, side="right")]
 
 
-def draw_halves(groups: pd.Series, rng: np.random.Generator) -> np.ndarray:
-    """Return for each query whether it belongs to the selection or the report half.
-
-    Every class or band (groups holds each query's) is split in half at random.
-    """
-    # Draw half the queries of every group for the selection half
-    selection: pd.Index = (
-        groups.groupby(by=groups).sample(frac=0.5, random_state=rng).index
-    )
-    return np.where(groups.index.isin(values=selection), "selection", "report")
-
-
-def get_raw_class_answers(
-    queries: pd.DataFrame,
-    evaluation_vectors: np.ndarray,
-    is_class: dict[str, np.ndarray],
-    score_bins: int,
-) -> pd.DataFrame:
-    """Return how well the raw search finds each class query's class, one row per query.
-
-    is_class marks for each class the evaluation pixels inside its polygons.
-    """
-    raw_answers: list[dict[str, float]] = [
-        get_class_retrieval(
-            # Similarity of every evaluation pixel to the query (cosine, as both are unit vectors)
-            similarities=evaluation_vectors @ vector,
-            is_positive=is_class[class_name],
-            score_bins=score_bins,
-        )
-        for class_name, vector in zip(
-            queries["class_name"], queries[EMBEDDING_BANDS].to_numpy(), strict=True
-        )
-    ]
-    return pd.DataFrame(data=raw_answers).add_prefix(prefix="raw_")
-
-
-def find_raw_top(
+def rank_by_raw_similarity(
     queries: pd.DataFrame,
     evaluation_vectors: np.ndarray,
     evaluation_ids: np.ndarray,
-    largest_highlight_size: int,
+    ranking_length: int,
 ) -> pd.Series:
-    """Return for each band query the evaluation pixels the raw search finds most similar.
+    """Return for each band query the evaluation pixels ranked by raw similarity to it, most similar first.
 
-    Each holds the IDs of largest_highlight_size pixels, most similar first, so the raw highlight of any
-    smaller share is its start.
+    Each ranking holds the IDs of the ranking_length most similar pixels, so the raw
+    search's most similar pixels at any share up to that length are its start.
     """
-    raw_tops: list[np.ndarray] = [
+    raw_rankings: list[np.ndarray] = [
         # Sort the evaluation pixels by their similarity to the query, most similar first.
-        # The IDs are stored as int32 since they stay below 2^31
+        # The IDs are stored as int32 to halve the file, since they stay below 2^31
         evaluation_ids[
-            np.argsort(a=-(evaluation_vectors @ vector))[:largest_highlight_size]
+            np.argsort(a=-(evaluation_vectors @ vector))[:ranking_length]
         ].astype(dtype=np.int32)
         for vector in queries[EMBEDDING_BANDS].to_numpy()
     ]
-    # One value per query, in the queries' row order
-    return pd.Series(data=raw_tops, index=queries.index)
+    # One ranking per query, in the queries' row order
+    return pd.Series(data=raw_rankings, index=queries.index)
 
 
 # BENCHMARK STAGE
@@ -245,10 +209,7 @@ def main() -> None:
     band_table: pd.DataFrame = evaluation.groupby(by="band").sample(
         n=params.queries_per_band, random_state=rng
     )[["pixel_id", "band"]]
-    # Split the queries of every class and band in half, one to choose the winner and one to report
     class_table: pd.DataFrame = pd.concat(objs=class_queries, ignore_index=True)
-    class_table["half"] = draw_halves(groups=class_table["class_name"], rng=rng)
-    band_table["half"] = draw_halves(groups=band_table["band"], rng=rng)
     # Add the queries' raw vectors
     class_table, band_table = add_vectors(
         tables=[class_table, band_table],
@@ -258,19 +219,20 @@ def main() -> None:
 
     # Run the raw search once for every query, since its answer is the same for every model
     class_table = class_table.join(
-        other=get_raw_class_answers(
-            queries=class_table,
+        other=get_class_answers(
+            class_names=class_table["class_name"],
+            query_vectors=class_table[EMBEDDING_BANDS].to_numpy(),
             evaluation_vectors=evaluation_vectors,
             is_class=is_class,
             score_bins=params.score_bins,
-        )
+        ).add_prefix(prefix="raw_")
     )
-    band_table["raw_top"] = find_raw_top(
+    band_table["raw_ranking"] = rank_by_raw_similarity(
         queries=band_table,
         evaluation_vectors=evaluation_vectors,
         evaluation_ids=evaluation_ids,
-        largest_highlight_size=max(
-            get_highlight_sizes(
+        ranking_length=max(
+            get_share_sizes(
                 shares_percent=params.shares_percent, pixel_count=len(evaluation_ids)
             )
         ),

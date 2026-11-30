@@ -83,11 +83,19 @@ class SweepParams(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    # Stage 2 gets the remaining bits of the pixel ID, so each stage keeps at least one
-    stage1_bits: IncreasingList[
-        Annotated[int, Field(strict=True, ge=1, lt=CODE_ID_BITS)]
-    ]
+    # Bits of a pixel's ID, at most what the ID tiles hold. The fixture uses fewer, since
+    # its samples are too small for the many stage-2 codes of 24 bits
+    id_bits: int = Field(strict=True, ge=2, le=CODE_ID_BITS)
+    # Stage 2 gets the remaining bits of the pixel ID
+    stage1_bits: IncreasingList[Annotated[int, Field(strict=True, ge=1)]]
     iterations: PositiveInt
+
+    @model_validator(mode="after")
+    def check_stage2_keeps_a_bit(self) -> Self:
+        """Check that every split leaves stage 2 at least one bit of the pixel ID."""
+        if max(self.stage1_bits) >= self.id_bits:
+            raise ValueError("stage1_bits must be smaller than id_bits")
+        return self
 
 
 class EvaluationParams(BaseModel):

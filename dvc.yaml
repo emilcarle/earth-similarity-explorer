@@ -67,15 +67,15 @@ stages:
       outs:
         - data/grids/${item}/grid.parquet
 
-  rarity_sampling:
+  sampling:
     foreach: ${areas}
     do:
-      desc: Rarity scan and sampling. Hold out the evaluation pixels, scan every pixel's rarity and draw the sample pools
-      cmd: uv run python -m earth_similarity_explorer.rarity_sampling ${item}
+      desc: Hold out the evaluation pixels, scan every pixel's rarity and draw the sample pools
+      cmd: uv run python -m earth_similarity_explorer.sampling ${item}
       deps:
-        - src/earth_similarity_explorer/rarity_sampling.py
+        - src/earth_similarity_explorer/sampling.py
         - src/earth_similarity_explorer/pixel_extraction.py
-        - src/earth_similarity_explorer/kmeans.py
+        - src/earth_similarity_explorer/codebook.py
         - src/earth_similarity_explorer/params.py
         # For decode_int8
         - src/earth_similarity_explorer/earth_engine.py
@@ -89,7 +89,7 @@ stages:
         # The largest split sets the size of the pools
         - sweep.stage1_bits
         - src/earth_similarity_explorer/settings.py:
-            - RARITY_SAMPLING_SEED
+            - SAMPLING_SEED
             - MIN_RARITY
             - EXPORT_INT8_SCALE
             - EXPORT_INT8_NODATA
@@ -115,7 +115,7 @@ stages:
         - data/boundaries/${item}/boundary.geojson
         - data/evaluation_classes/${item}
         - data/embeddings/${item}
-        # The rarity_sampling stage's evaluation pixels, so DVC runs it before benchmark
+        # The sampling stage's evaluation pixels, so DVC runs it before benchmark
         - data/samples/${item}/evaluation.parquet
       params:
         - evaluation.max_queries_per_class
@@ -130,3 +130,39 @@ stages:
             - EXPORT_INT8_NODATA
       outs:
         - data/benchmark/${item}
+
+  training:
+    foreach: ${areas}
+    do:
+      desc: Train one two-stage codebook per split and sample pool (the sweep) and score each against the raw search
+      cmd: uv run python -m earth_similarity_explorer.codebook ${item}
+      deps:
+        - src/earth_similarity_explorer/codebook.py
+        - src/earth_similarity_explorer/fidelity.py
+        - src/earth_similarity_explorer/params.py
+        # For the area's overrides of the parameters
+        - areas/${item}.yaml
+        # The evaluation pixels and sample pools, and the benchmark's queries and labels
+        - data/samples/${item}
+        - data/benchmark/${item}
+      params:
+        - sample.points_per_code
+        - sample.alphas
+        - sweep
+        - evaluation.shares_percent
+        - evaluation.score_bins
+        - evaluation.bootstrap_resamples
+        - evaluation.confidence
+        - src/earth_similarity_explorer/settings.py:
+            - TRAINING_SEED
+      outs:
+        - data/training/${item}/codebooks
+        - data/training/${item}/class_scores.parquet
+        - data/training/${item}/band_scores.parquet
+      plots:
+        # One row per run with its settings and scores, F against the vectors per click
+        - data/training/${item}/runs.csv:
+            cache: false
+            x: vector_count
+            y: fidelity
+            template: scatter

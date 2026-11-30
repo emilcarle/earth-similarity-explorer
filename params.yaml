@@ -28,7 +28,8 @@ sample:
 
 # Codebook sweep
 sweep:
-  stage1_bits: [12, 13, 14, 15, 16]  # Bits of the 24-bit pixel ID for stage 1 (2^b - 1 codes), the rest go to stage 2
+  id_bits: 24                        # Bits of a pixel's ID, split between its stage-1 and stage-2 code
+  stage1_bits: [12, 13, 14, 15, 16]  # Bits for stage 1 (2^b - 1 codes), the rest go to stage 2 (2^(id_bits - b) codes)
   iterations: 20                     # k-means iterations of both stages
 
 # Fidelity evaluation

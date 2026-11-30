@@ -1,7 +1,7 @@
 """Calculation of fidelity, which compares a search over codebook vectors with the raw search.
 
 Class queries are scored against the class labels of the evaluation pixels,
-and band queries by how much the two highlights agree.
+and band queries by how much the most similar pixels of the two searches agree.
 """
 
 from dataclasses import dataclass
@@ -20,13 +20,15 @@ def get_precision_recall(
     # Count the positive pixels and all pixels in each bin (score_bins)
     positives, _ = np.histogram(a=clipped[is_positive], bins=score_bins, range=(-1, 1))
     all_pixels, _ = np.histogram(a=clipped, bins=score_bins, range=(-1, 1))
-    # Add up the counts from the top bin down, which gives the pixels lit at each threshold
+    # Add up the counts from the top bin down, which gives the pixels retrieved at each threshold
     true_positives: np.ndarray = np.cumsum(a=positives[::-1])
-    lit: np.ndarray = np.cumsum(a=all_pixels[::-1])
-    # Keep the thresholds that light at least one positive, where both are above 0
-    lights_a_positive: np.ndarray = true_positives > 0
-    precision: np.ndarray = true_positives[lights_a_positive] / lit[lights_a_positive]
-    recall: np.ndarray = true_positives[lights_a_positive] / is_positive.sum()
+    retrieved: np.ndarray = np.cumsum(a=all_pixels[::-1])
+    # Keep the thresholds that retrieve at least one positive, where both are above 0
+    retrieves_a_positive: np.ndarray = true_positives > 0
+    precision: np.ndarray = (
+        true_positives[retrieves_a_positive] / retrieved[retrieves_a_positive]
+    )
+    recall: np.ndarray = true_positives[retrieves_a_positive] / is_positive.sum()
     return precision, recall
 
 
@@ -56,16 +58,16 @@ def get_average_precision(precision: np.ndarray, recall: np.ndarray) -> float:
 def get_class_retrieval(
     similarities: np.ndarray, is_positive: np.ndarray, score_bins: int
 ) -> dict[str, float]:
-    """Return how well one query's highlight finds the pixels of its class.
+    """Return how well a search from one query retrieves the pixels of its class.
 
-    Gives the best F1 with the precision and recall at its slider position, and the
-    average precision over all slider positions.
+    Gives the best F1 with the precision and recall at its threshold, and the average
+    precision over all thresholds.
     """
-    # Calculate precision and recall at every slider position
+    # Calculate precision and recall at every threshold
     precision, recall = get_precision_recall(
         similarities=similarities, is_positive=is_positive, score_bins=score_bins
     )
-    # Find the best F1 and summarise all positions by the average precision
+    # Find the best F1 and summarise all thresholds by the average precision
     best_f1, precision_at_best_f1, recall_at_best_f1 = get_best_f1(
         precision=precision, recall=recall
     )
@@ -77,42 +79,108 @@ def get_class_retrieval(
     }
 
 
+def get_class_answers(
+    class_names: pd.Series,
+    query_vectors: np.ndarray,
+    evaluation_vectors: np.ndarray,
+    is_class: dict[str, np.ndarray],
+    score_bins: int,
+) -> pd.DataFrame:
+    """Return how well a search retrieves each class query's class.
+
+    With raw vectors it scores the raw search, with a model's approximations the model.
+    is_class marks for each class the evaluation pixels inside its polygons.
+    """
+    answers: list[dict[str, float]] = [
+        get_class_retrieval(
+            # Similarity of every evaluation pixel to the query (cosine, as both are unit vectors)
+            similarities=evaluation_vectors @ query_vector,
+            is_positive=is_class[class_name],
+            score_bins=score_bins,
+        )
+        for class_name, query_vector in zip(class_names, query_vectors, strict=True)
+    ]
+    return pd.DataFrame(data=answers)
+
+
 # RARITY BAND SCORING
-def get_highlight_sizes(shares_percent: list[float], pixel_count: int) -> list[int]:
-    """Return how many pixels a highlight of each share lights, out of pixel_count pixels."""
+def get_share_sizes(shares_percent: list[float], pixel_count: int) -> list[int]:
+    """Return how many pixels each share in shares_percent holds, out of pixel_count pixels."""
     return [round(share / 100 * pixel_count) for share in shares_percent]
 
 
-def find_lit_pixels(
+def find_most_similar_pixels(
     similarities: np.ndarray, pixel_ids: np.ndarray, shares_percent: list[float]
 ) -> list[np.ndarray]:
-    """Return the pixels a highlight lights up, for each share of the pixels in shares_percent."""
-    # Calculate how many pixels the highlight of each share lights
-    highlight_sizes: list[int] = get_highlight_sizes(
+    """Return for each share in shares_percent the pixels a search retrieves, the most similar share of all pixels.
+
+    Pixels as similar as the last one of a share are retrieved too, since a similarity
+    threshold can't separate them, so a share can hold a few more pixels than its size.
+    """
+    # Calculate how many pixels each share holds
+    share_sizes: list[int] = get_share_sizes(
         shares_percent=shares_percent, pixel_count=len(similarities)
     )
-    # Find the similarities of the most similar pixels (enough for the largest highlight), unordered
-    largest_size: int = max(highlight_sizes)
+    # Find the similarities of the most similar pixels (enough for the largest share), unordered
+    largest_size: int = max(share_sizes)
     top_unordered: np.ndarray = np.partition(a=similarities, kth=-largest_size)[
         -largest_size:
     ]
     # Sort them, most similar first
     top_similarities: np.ndarray = np.sort(a=top_unordered)[::-1]
-    # Light every pixel at least as similar as the last pixel that fits into each highlight
+    # Retrieve every pixel at least as similar as the last pixel of each share
     return [
-        pixel_ids[similarities >= top_similarities[size - 1]]
-        for size in highlight_sizes
+        pixel_ids[similarities >= top_similarities[size - 1]] for size in share_sizes
     ]
 
 
-def get_same_size_f1(raw_lit: np.ndarray, model_lit: np.ndarray) -> float:
-    """Return how much two highlights of the same size agree, from 0 (no pixel in common) to 1 (identical)."""
-    # Count the pixels lit by both highlights
-    lit_by_both: int = len(
-        np.intersect1d(ar1=raw_lit, ar2=model_lit, assume_unique=True)
+def get_same_size_f1(raw_retrieved: np.ndarray, model_retrieved: np.ndarray) -> float:
+    """Return how much the pixels retrieved by two searches of the same size agree, from 0 (none in common) to 1 (identical)."""
+    # Count the pixels both searches retrieve
+    retrieved_by_both: int = len(
+        np.intersect1d(ar1=raw_retrieved, ar2=model_retrieved, assume_unique=True)
     )
-    # Calculate F1, which for two highlights is twice the shared pixels over both sizes
-    return 2 * lit_by_both / (len(raw_lit) + len(model_lit))
+    # Calculate F1, which for two sets of pixels is twice the shared pixels over both sizes
+    return 2 * retrieved_by_both / (len(raw_retrieved) + len(model_retrieved))
+
+
+def get_band_answers(
+    raw_rankings: pd.Series,
+    query_vectors: np.ndarray,
+    evaluation_vectors: np.ndarray,
+    evaluation_ids: np.ndarray,
+    shares_percent: list[float],
+) -> pd.DataFrame:
+    """Return how much a model's most similar pixels agree with the raw search's, one row per band query.
+
+    Gives one column per share (e.g. same_size_f1_0.1) and their mean (same_size_f1).
+    raw_rankings holds each query's evaluation pixels by raw similarity, most similar first.
+    """
+    share_sizes: list[int] = get_share_sizes(
+        shares_percent=shares_percent, pixel_count=len(evaluation_ids)
+    )
+    answers: list[dict[str, float]] = []
+    for raw_ranking, query_vector in zip(raw_rankings, query_vectors, strict=True):
+        # Retrieve the model's most similar pixels at every share
+        model_retrieved_per_share: list[np.ndarray] = find_most_similar_pixels(
+            similarities=evaluation_vectors @ query_vector,
+            pixel_ids=evaluation_ids,
+            shares_percent=shares_percent,
+        )
+        # Compare each with the raw search's pixels of the same share, the start of its ranking
+        answers.append(
+            {
+                f"same_size_f1_{share:g}": get_same_size_f1(
+                    raw_retrieved=raw_ranking[:size], model_retrieved=model_retrieved
+                )
+                for share, size, model_retrieved in zip(
+                    shares_percent, share_sizes, model_retrieved_per_share, strict=True
+                )
+            }
+        )
+    share_columns: pd.DataFrame = pd.DataFrame(data=answers)
+    # Average over the shares, each counting equally
+    return share_columns.assign(same_size_f1=share_columns.mean(axis=1))
 
 
 # FIDELITY SCORE
@@ -126,7 +194,7 @@ class ModelScores:
     band_scores: pd.DataFrame
     # C, how well the model finds the classes compared with the raw search
     class_retrieval: float
-    # B, how much the model's highlights agree with the raw search's
+    # B, how much the model's most similar pixels agree with the raw search's
     same_size_overlap: float
     # F, the fidelity score (half C and half B)
     fidelity: float
@@ -134,8 +202,8 @@ class ModelScores:
     fidelity_interval: tuple[float, float]
 
 
-def get_class_retrieval_score(class_scores: pd.DataFrame) -> float:
-    """Return C, how well the model finds the classes compared with the raw search (1 = as well).
+def get_class_ratios(class_scores: pd.DataFrame) -> pd.Series:
+    """Return for each class how well the model finds it compared with the raw search (1 = as well).
 
     A class where the model beats the raw search is capped at 1.
     """
@@ -144,17 +212,23 @@ def get_class_retrieval_score(class_scores: pd.DataFrame) -> float:
         ["raw_best_f1", "model_best_f1"]
     ].mean()
     # Divide the model's by the raw search's, capped at 1
-    class_ratios: pd.Series = (
-        class_means["model_best_f1"] / class_means["raw_best_f1"]
-    ).clip(upper=1)
-    # Average over the classes
-    return float(class_ratios.mean())
+    return (class_means["model_best_f1"] / class_means["raw_best_f1"]).clip(upper=1)
+
+
+def get_band_overlaps(band_scores: pd.DataFrame) -> pd.Series:
+    """Return for each rarity band how much the model's most similar pixels agree with the raw search's."""
+    # Average the same-size F1 over each band's queries
+    return band_scores.groupby(by="band")["same_size_f1"].mean()
+
+
+def get_class_retrieval_score(class_scores: pd.DataFrame) -> float:
+    """Return C, the mean over the classes of how well the model finds them (1 = as well as the raw search)."""
+    return float(get_class_ratios(class_scores=class_scores).mean())
 
 
 def get_band_overlap_score(band_scores: pd.DataFrame) -> float:
-    """Return B, how much the model's highlights agree with the raw search's, each rarity band counting equally."""
-    # Average the same-size F1 over each band's queries, then over the bands
-    return float(band_scores.groupby(by="band")["same_size_f1"].mean().mean())
+    """Return B, the mean over the rarity bands of how much the most similar pixels agree, each band counting equally."""
+    return float(get_band_overlaps(band_scores=band_scores).mean())
 
 
 def get_fidelity(class_scores: pd.DataFrame, band_scores: pd.DataFrame) -> float:
@@ -200,6 +274,18 @@ def get_fidelity_interval(
         a=resampled_fidelities, q=[tail_percent, 100 - tail_percent]
     )
     return float(low), float(high)
+
+
+def get_score_totals(model_scores: ModelScores) -> dict[str, float]:
+    """Return a model's C, B, F and the interval of F by name, as the runs table and metrics file list them."""
+    fidelity_low, fidelity_high = model_scores.fidelity_interval
+    return {
+        "class_retrieval": model_scores.class_retrieval,
+        "same_size_overlap": model_scores.same_size_overlap,
+        "fidelity": model_scores.fidelity,
+        "fidelity_low": fidelity_low,
+        "fidelity_high": fidelity_high,
+    }
 
 
 def score_model(
