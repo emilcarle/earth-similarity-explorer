@@ -32,8 +32,6 @@ VALID_PARAMS: dict[str, Any] = {
         "max_queries_per_class": 30,
         "max_queries_per_polygon": 3,
         "band_percentiles": [0, 50, 90, 100],
-        "queries_per_band": 20,
-        "shares_percent": [0.1, 1, 5],
         "score_bins": 1024,
         "bootstrap_resamples": 100,
         "confidence": 0.95,
@@ -76,7 +74,6 @@ def changed(section: str, **values: object) -> dict[str, Any]:
         changed(section="sample", alphas=[-0.5, 0]),
         # The top 1 % of pixels would fall into no band
         changed(section="evaluation", band_percentiles=[0, 50, 99]),
-        changed(section="evaluation", shares_percent=[0, 1]),
         changed(section="evaluation", max_queries_per_polygon=31),
     ],
     ids=[
@@ -97,7 +94,6 @@ def changed(section: str, **values: object) -> dict[str, Any]:
         "no-alphas",
         "negative-alpha",
         "bands-miss-pixels",
-        "empty-share",
         "polygon-queries-exceed-class",
     ],
 )

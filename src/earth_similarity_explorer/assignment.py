@@ -57,9 +57,9 @@ from earth_similarity_explorer.settings import (
 
 # WINNER
 def get_best_model(runs: pd.DataFrame) -> pd.Series:
-    """Return the training run with the highest fidelity score, the first listed if several tie."""
-    # argmax gives the position of the first highest score
-    return runs.iloc[int(runs["fidelity"].to_numpy().argmax())]
+    """Return the training run with the lowest relative approximation error, the first listed if several tie."""
+    # argmin gives the position of the first lowest error
+    return runs.iloc[int(runs["relative_approximation_error"].to_numpy().argmin())]
 
 
 # PIXEL CODES
@@ -200,9 +200,8 @@ def main() -> None:
     metrics["stage1_agreement"] = stage1_agreement
     metrics.to_json(path_or_buf=out_dir / METRICS_FILE, indent=2)
     print(
-        f"Winner {winner['run']} with F {winner['fidelity']:.3f} "
-        f"({winner['fidelity_low']:.3f}–{winner['fidelity_high']:.3f}), "
-        f"graph agrees with exact search on {stage1_agreement:.2%} of the evaluation pixels",
+        f"Winner {winner['run']} with relative approximation error "
+        f"{winner['relative_approximation_error']:.3f}, graph agrees with exact search on {stage1_agreement:.2%} of the evaluation pixels",
         flush=True,
     )
 

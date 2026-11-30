@@ -114,15 +114,13 @@ class SweepParams(BaseModel):
 
 
 class EvaluationParams(BaseModel):
-    """The class queries, the rarity bands and the fidelity score."""
+    """The class queries, the rarity bands of the approximation error and the bootstrap of C."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     max_queries_per_class: PositiveInt
     max_queries_per_polygon: PositiveInt
     band_percentiles: IncreasingList[float]
-    queries_per_band: PositiveInt
-    shares_percent: IncreasingList[Annotated[float, Field(gt=0, le=100)]]
     score_bins: PositiveInt
     bootstrap_resamples: PositiveInt
     confidence: float = Field(gt=0, lt=1)

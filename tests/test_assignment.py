@@ -14,12 +14,12 @@ from earth_similarity_explorer.settings import CODES_NODATA, EXPORT_INT8_NODATA
 
 
 # TESTS
-def test_winner_is_the_first_run_with_the_highest_fidelity() -> None:
-    """The run with the highest F wins, and of two tied runs the first listed."""
+def test_winner_is_the_first_run_with_the_lowest_relative_error() -> None:
+    """The run with the lowest relative approximation error wins, and of two tied runs the first listed."""
     runs: pd.DataFrame = pd.DataFrame(
         data={
             "run": ["bits8_alpha0", "bits9_alpha0", "bits9_alpha1"],
-            "fidelity": [0.73, 0.77, 0.77],
+            "relative_approximation_error": [0.68, 0.53, 0.53],
         }
     )
 

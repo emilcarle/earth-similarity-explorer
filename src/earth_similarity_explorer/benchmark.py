@@ -1,15 +1,13 @@
 """The benchmark that the sweep and the evaluation score every codebook on.
 
-A query is a simulated click. Class queries are pixels inside the area's OSM polygons of
-each evaluation class, and band queries are evaluation pixels from each band of rarity.
-The class labels say which evaluation pixels lie inside a polygon of each class.
+A query is a simulated click on a pixel inside the area's OSM polygons of an evaluation
+class. The class labels say which evaluation pixels lie inside a polygon of each class.
 
 Run from the project root with uv run python -m earth_similarity_explorer.benchmark <area id>
 """
 
 import argparse
 import json
-from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -22,7 +20,7 @@ from shapely.geometry.base import BaseGeometry
 
 from earth_similarity_explorer.boundary import define_utm_epsg, load_boundary
 from earth_similarity_explorer.config import load_area_from_command_line
-from earth_similarity_explorer.fidelity import get_class_answers, get_share_sizes
+from earth_similarity_explorer.fidelity import get_class_answers
 from earth_similarity_explorer.params import EvaluationParams, load_params
 from earth_similarity_explorer.pixel_extraction import (
     add_vectors,
@@ -32,7 +30,6 @@ from earth_similarity_explorer.pixel_extraction import (
     read_tile,
 )
 from earth_similarity_explorer.settings import (
-    BAND_QUERIES_FILE,
     BENCHMARK_DIR,
     BENCHMARK_SEED,
     CLASS_LABELS_FILE,
@@ -110,43 +107,9 @@ def draw_class_queries(
     )
 
 
-def get_rarity_bands(rarity: np.ndarray, band_percentiles: list[float]) -> np.ndarray:
-    """Return the band of each rarity, named by its percentiles of the same rarities (e.g. "90-99")."""
-    names: np.ndarray = np.array(
-        object=[f"{low:g}-{high:g}" for low, high in pairwise(band_percentiles)]
-    )
-    # Calculate the inner band edges (the first and last percentiles are the minimum and maximum)
-    edges: np.ndarray = np.percentile(a=rarity, q=band_percentiles[1:-1])
-    # Count the edges at or below each rarity, which gives the index of its band
-    return names[np.searchsorted(a=edges, v=rarity, side="right")]
-
-
-def rank_by_raw_similarity(
-    queries: pd.DataFrame,
-    evaluation_vectors: np.ndarray,
-    evaluation_ids: np.ndarray,
-    ranking_length: int,
-) -> pd.Series:
-    """Return for each band query the evaluation pixels ranked by raw similarity to it, most similar first.
-
-    Each ranking holds the IDs of the ranking_length most similar pixels, so the raw
-    search's most similar pixels at any share up to that length are its start.
-    """
-    raw_rankings: list[np.ndarray] = [
-        # Sort the evaluation pixels by their similarity to the query, most similar first.
-        # The IDs are stored as int32 to halve the file, since they stay below 2^31
-        evaluation_ids[
-            np.argsort(a=-(evaluation_vectors @ vector))[:ranking_length]
-        ].astype(dtype=np.int32)
-        for vector in queries[EMBEDDING_BANDS].to_numpy()
-    ]
-    # One ranking per query, in the queries' row order
-    return pd.Series(data=raw_rankings, index=queries.index)
-
-
 # BENCHMARK STAGE
 def main() -> None:
-    """Write one area's class and band queries with the raw search's answers and the class labels."""
+    """Write one area's class queries with the raw search's answers and the class labels."""
     # Read the area config from the command line, and the area's parameters
     config, _ = load_area_from_command_line(
         parser=argparse.ArgumentParser(
@@ -162,7 +125,7 @@ def main() -> None:
     # The evaluation pixels with their raw vectors, which every query is compared with
     evaluation: pd.DataFrame = pd.read_parquet(
         path=SAMPLES_DIR / area_id / EVALUATION_PIXELS_FILE,
-        columns=["pixel_id", "rarity", *EMBEDDING_BANDS],
+        columns=["pixel_id", *EMBEDDING_BANDS],
     )
     evaluation_ids: np.ndarray = evaluation["pixel_id"].to_numpy()
     evaluation_vectors: np.ndarray = evaluation[EMBEDDING_BANDS].to_numpy()
@@ -202,20 +165,12 @@ def main() -> None:
             flush=True,
         )
 
-    # Draw the band queries from the evaluation pixels of each band of rarity
-    evaluation["band"] = get_rarity_bands(
-        rarity=evaluation["rarity"].to_numpy(), band_percentiles=params.band_percentiles
-    )
-    band_table: pd.DataFrame = evaluation.groupby(by="band").sample(
-        n=params.queries_per_band, random_state=rng
-    )[["pixel_id", "band"]]
-    class_table: pd.DataFrame = pd.concat(objs=class_queries, ignore_index=True)
     # Add the queries' raw vectors
-    class_table, band_table = add_vectors(
-        tables=[class_table, band_table],
+    class_table: pd.DataFrame = add_vectors(
+        tables=[pd.concat(objs=class_queries, ignore_index=True)],
         tile_dirs=tile_dirs,
         offsets=get_pixel_offsets(tile_dirs=tile_dirs),
-    )
+    )[0]
 
     # Run the raw search once for every query, since its answer is the same for every model
     class_table = class_table.join(
@@ -227,26 +182,14 @@ def main() -> None:
             score_bins=params.score_bins,
         ).add_prefix(prefix="raw_")
     )
-    band_table["raw_ranking"] = rank_by_raw_similarity(
-        queries=band_table,
-        evaluation_vectors=evaluation_vectors,
-        evaluation_ids=evaluation_ids,
-        ranking_length=max(
-            get_share_sizes(
-                shares_percent=params.shares_percent, pixel_count=len(evaluation_ids)
-            )
-        ),
-    )
 
-    # Write the two query tables and the class labels of the evaluation pixels
+    # Write the class queries and the class labels of the evaluation pixels
     out_dir: Path = BENCHMARK_DIR / area_id
     out_dir.mkdir(parents=True, exist_ok=True)
     class_table.to_parquet(path=out_dir / CLASS_QUERIES_FILE, index=False)
-    band_table.to_parquet(path=out_dir / BAND_QUERIES_FILE, index=False)
     pd.concat(objs=labels).to_parquet(path=out_dir / CLASS_LABELS_FILE, index=False)
     print(
-        f"Wrote {len(class_table):,} class and {len(band_table):,} band queries "
-        f"to {out_dir}",
+        f"Wrote {len(class_table):,} class queries to {out_dir}",
         flush=True,
     )
 

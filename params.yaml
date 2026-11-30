@@ -34,13 +34,11 @@ sweep:
   tolerance: 0.001                   # k-means of each stage stops once an iteration lowers its error by less than this share
   max_iterations: 40                 # Most k-means iterations of each stage
 
-# Fidelity evaluation
+# Evaluation
 evaluation:
   max_queries_per_class: 300                       # Most queries per class
   max_queries_per_polygon: 3                       # Most queries from one polygon
   band_percentiles: [0, 50, 90, 99, 99.9, 100]     # Edges of the rarity bands as percentiles of the evaluation pixels' rarity
-  queries_per_band: 500                            # Evaluation pixels per band used as queries
-  shares_percent: [0.01, 0.05, 0.1, 0.5, 1, 2, 5]  # Highlight sizes in percent of the evaluation pixels
   score_bins: 16384                                # Bins of the scores from -1 to 1, so tied codebook scores share a bin
   bootstrap_resamples: 1000                        # Resamples of the queries for the confidence intervals
   confidence: 0.95                                 # Level of the confidence intervals

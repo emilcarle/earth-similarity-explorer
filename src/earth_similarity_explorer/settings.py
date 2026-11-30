@@ -27,15 +27,14 @@ EMBEDDINGS_DIR: Path = DATA_DIR / "embeddings"
 SAMPLES_DIR: Path = DATA_DIR / "samples"
 EVALUATION_PIXELS_FILE: str = "evaluation.parquet"
 POOL_FILE_PREFIX: str = "alpha_"
-# The benchmark stage writes one folder per area, with the class and band queries and
-# their raw search answers, and the class labels of the evaluation pixels
+# The benchmark stage writes one folder per area, with the class queries and their raw
+# search answers, and the class labels of the evaluation pixels
 BENCHMARK_DIR: Path = DATA_DIR / "benchmark"
 CLASS_QUERIES_FILE: str = "class_queries.parquet"
-BAND_QUERIES_FILE: str = "band_queries.parquet"
 CLASS_LABELS_FILE: str = "class_labels.parquet"
 # The training stage writes one folder per area, with the table of all runs (a DVC plots
 # file), every run's codebook in a subfolder, named after the run, and every run's
-# answer to every query
+# answer to every class query
 TRAINING_DIR: Path = DATA_DIR / "training"
 RUNS_FILE: str = "runs.csv"
 # Every run's k-means error at every iteration of both stages, to see where the training
@@ -43,7 +42,6 @@ RUNS_FILE: str = "runs.csv"
 KMEANS_ERRORS_FILE: str = "kmeans_errors.csv"
 RUN_CODEBOOKS_DIR: str = "codebooks"
 CLASS_SCORES_FILE: str = "class_scores.parquet"
-BAND_SCORES_FILE: str = "band_scores.parquet"
 # The assignment stage writes one folder per area, with the winning codebook's settings
 # and scores (a DVC metrics file)
 CODEBOOK_DIR: Path = DATA_DIR / "codebook"

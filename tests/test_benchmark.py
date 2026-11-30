@@ -14,11 +14,8 @@ from shapely.geometry.base import BaseGeometry
 from earth_similarity_explorer.benchmark import (
     draw_class_queries,
     find_polygon_ids,
-    get_rarity_bands,
     load_class_polygons,
-    rank_by_raw_similarity,
 )
-from earth_similarity_explorer.settings import EMBEDDING_BANDS
 
 CRS: str = "EPSG:32632"
 
@@ -100,36 +97,3 @@ def test_class_queries_keep_both_limits() -> None:
     assert limited["polygon_id"].value_counts().max() <= 3
     # Without the class limit every polygon gives 3 queries, or all its pixels if fewer
     assert unlimited["polygon_id"].value_counts().sort_index().tolist() == [3, 3, 2]
-
-
-def test_rarity_bands_split_at_percentiles() -> None:
-    """Bands at the 50th and 90th percentile hold half, two fifths and a tenth of the pixels."""
-    rarity: np.ndarray = np.arange(100) / 100
-
-    bands: np.ndarray = get_rarity_bands(
-        rarity=rarity, band_percentiles=[0, 50, 90, 100]
-    )
-
-    names, counts = np.unique(ar=bands, return_counts=True)
-    assert names.tolist() == ["0-50", "50-90", "90-100"]
-    assert counts.tolist() == [50, 40, 10]
-
-
-def test_raw_ranking_lists_the_most_similar_pixels_first() -> None:
-    """The raw search returns the IDs of the evaluation pixels most similar to the query, best first."""
-    # Three evaluation pixels at angles 0°, 90° and 53° from the query in the first two bands
-    evaluation_vectors: np.ndarray = np.zeros(shape=(3, len(EMBEDDING_BANDS)))
-    evaluation_vectors[:, :2] = [[1, 0], [0, 1], [0.6, 0.8]]
-    query: pd.DataFrame = pd.DataFrame(
-        data=np.eye(N=1, M=len(EMBEDDING_BANDS)), columns=EMBEDDING_BANDS
-    )
-
-    raw_rankings: pd.Series = rank_by_raw_similarity(
-        queries=query,
-        evaluation_vectors=evaluation_vectors,
-        evaluation_ids=np.array(object=[10, 11, 12]),
-        ranking_length=2,
-    )
-
-    # Similarities 1, 0 and 0.6 put pixel 10 first and 12 second
-    np.testing.assert_array_equal(actual=raw_rankings.iloc[0], desired=[10, 12])

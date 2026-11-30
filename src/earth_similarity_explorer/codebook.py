@@ -6,7 +6,8 @@ then approximated by the mean of its stage-1 code plus its stage-2 code, scaled 
 length. k-means and the nearest-code search run on FAISS.
 
 The training stage (main) trains one codebook per split of the pixel ID's bits and per
-sample pool, the sweep, and scores each against the raw search. It writes every run's
+sample pool, the sweep, and scores each by its approximation error and by how well it
+finds the evaluation classes compared with the raw search. It writes every run's
 codebook, settings and scores.
 
 Run from the project root with uv run python -m earth_similarity_explorer.codebook <area id>
@@ -24,18 +25,16 @@ import pandas as pd
 
 from earth_similarity_explorer.config import load_area_from_command_line
 from earth_similarity_explorer.fidelity import (
-    ModelScores,
-    get_band_answers,
-    get_band_overlaps,
+    get_approximation_errors,
     get_class_answers,
     get_class_ratios,
-    get_score_totals,
-    score_model,
+    get_class_retrieval_interval,
+    get_class_retrieval_score,
+    get_rarity_bands,
+    get_relative_error,
 )
-from earth_similarity_explorer.params import EvaluationParams, Params, load_params
+from earth_similarity_explorer.params import Params, load_params
 from earth_similarity_explorer.settings import (
-    BAND_QUERIES_FILE,
-    BAND_SCORES_FILE,
     BENCHMARK_DIR,
     CLASS_LABELS_FILE,
     CLASS_QUERIES_FILE,
@@ -255,21 +254,16 @@ def approximate_pixels(vectors: np.ndarray, codebook: Codebook) -> np.ndarray:
 # TRAINING STAGE
 def score_codebook(
     codebook: Codebook,
-    evaluation_ids: np.ndarray,
-    evaluation_vectors: np.ndarray,
+    approximated_evaluation: np.ndarray,
     class_queries: pd.DataFrame,
-    band_queries: pd.DataFrame,
     is_class: dict[str, np.ndarray],
-    params: EvaluationParams,
-) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Return how a codebook answers every class and every band query, next to the raw search.
+    score_bins: int,
+) -> pd.DataFrame:
+    """Return how well a search over a codebook finds each class query's class, next to the raw search.
 
-    Gives one table per kind of query with one row per query.
+    The approximated queries are compared with the codebook's approximations of the
+    evaluation pixels. Gives one row per class query.
     """
-    # Approximate the evaluation pixels, which every query is compared with
-    approximated_evaluation: np.ndarray = approximate_pixels(
-        vectors=evaluation_vectors, codebook=codebook
-    )
     # Score the approximated class queries against the class labels
     class_answers: pd.DataFrame = get_class_answers(
         class_names=class_queries["class_name"],
@@ -278,25 +272,10 @@ def score_codebook(
         ),
         evaluation_vectors=approximated_evaluation,
         is_class=is_class,
-        score_bins=params.score_bins,
+        score_bins=score_bins,
     ).add_prefix(prefix="model_")
-    # Score the approximated band queries against the raw rankings
-    band_answers: pd.DataFrame = get_band_answers(
-        raw_rankings=band_queries["raw_ranking"],
-        query_vectors=approximate_pixels(
-            vectors=band_queries[EMBEDDING_BANDS].to_numpy(), codebook=codebook
-        ),
-        evaluation_vectors=approximated_evaluation,
-        evaluation_ids=evaluation_ids,
-        shares_percent=params.shares_percent,
-    )
-    # Keep the queries' classes or bands and raw answers next to the codebook's answers
-    return (
-        class_queries.drop(columns=EMBEDDING_BANDS).join(other=class_answers),
-        band_queries.drop(columns=[*EMBEDDING_BANDS, "raw_ranking"]).join(
-            other=band_answers
-        ),
-    )
+    # Keep the queries' classes and raw answers next to the codebook's answers
+    return class_queries.drop(columns=EMBEDDING_BANDS).join(other=class_answers)
 
 
 def main() -> None:
@@ -313,15 +292,21 @@ def main() -> None:
     # Read the evaluation pixels and the benchmark's queries and class labels
     evaluation: pd.DataFrame = pd.read_parquet(
         path=SAMPLES_DIR / area_id / EVALUATION_PIXELS_FILE,
-        columns=["pixel_id", *EMBEDDING_BANDS],
+        columns=["pixel_id", "rarity", *EMBEDDING_BANDS],
     )
     evaluation_ids: np.ndarray = evaluation["pixel_id"].to_numpy()
     evaluation_vectors: np.ndarray = evaluation[EMBEDDING_BANDS].to_numpy()
+    # Give every evaluation pixel its rarity band, over which the approximation error
+    # is averaged
+    evaluation_bands: np.ndarray = get_rarity_bands(
+        rarity=evaluation["rarity"].to_numpy(),
+        band_percentiles=params.evaluation.band_percentiles,
+    )
+    # Average the scan codebook's error per band (a pixel's rarity is its error to the
+    # nearest scan code), against which each run's error is measured
+    scan_errors: pd.Series = evaluation["rarity"].groupby(by=evaluation_bands).mean()
     class_queries: pd.DataFrame = pd.read_parquet(
         path=BENCHMARK_DIR / area_id / CLASS_QUERIES_FILE
-    )
-    band_queries: pd.DataFrame = pd.read_parquet(
-        path=BENCHMARK_DIR / area_id / BAND_QUERIES_FILE
     )
     class_labels: pd.DataFrame = pd.read_parquet(
         path=BENCHMARK_DIR / area_id / CLASS_LABELS_FILE
@@ -338,7 +323,6 @@ def main() -> None:
 
     runs: list[dict[str, Any]] = []
     class_scores: list[pd.DataFrame] = []
-    band_scores: list[pd.DataFrame] = []
     errors: list[pd.DataFrame] = []
     for alpha in params.sample.alphas:
         # Read the pool of sample pixels drawn with weight rarity^alpha
@@ -367,20 +351,31 @@ def main() -> None:
             # Count the iterations each stage ran until it stopped
             iterations_run: pd.Series = run_errors.groupby(by="stage").size()
             scoring_start: float = time.perf_counter()
-            # Answer every query with the codebook
-            run_class_scores, run_band_scores = score_codebook(
-                codebook=codebook,
-                evaluation_ids=evaluation_ids,
-                evaluation_vectors=evaluation_vectors,
-                class_queries=class_queries,
-                band_queries=band_queries,
-                is_class=is_class,
-                params=params.evaluation,
+            # Approximate the evaluation pixels, which every query is compared with
+            approximated_evaluation: np.ndarray = approximate_pixels(
+                vectors=evaluation_vectors, codebook=codebook
             )
-            # Score the run from its answers to all queries
-            run_scores: ModelScores = score_model(
+            # Measure how far the approximations lie from the pixels in each rarity band
+            approximation_errors: pd.Series = get_approximation_errors(
+                vectors=evaluation_vectors,
+                approximations=approximated_evaluation,
+                bands=evaluation_bands,
+            )
+            # Score the run's error relative to the scan codebook, which selects the winner
+            relative_error: float = get_relative_error(
+                approximation_errors=approximation_errors, scan_errors=scan_errors
+            )
+            # Answer every class query with the codebook
+            run_class_scores: pd.DataFrame = score_codebook(
+                codebook=codebook,
+                approximated_evaluation=approximated_evaluation,
+                class_queries=class_queries,
+                is_class=is_class,
+                score_bins=params.evaluation.score_bins,
+            )
+            # Calculate C and the range it would likely fall in with other queries
+            class_retrieval_low, class_retrieval_high = get_class_retrieval_interval(
                 class_scores=run_class_scores,
-                band_scores=run_band_scores,
                 resamples=params.evaluation.bootstrap_resamples,
                 confidence=params.evaluation.confidence,
                 rng=rng,
@@ -392,7 +387,7 @@ def main() -> None:
                 stage1_means=codebook.stage1_means,
                 stage2_codes=codebook.stage2_codes,
             )
-            # Record the run's settings, its scores in total, per class and per band, and its times
+            # Record the run's settings, its scores in total, per band and per class, and its times
             runs.append(
                 {
                     "run": run_name,
@@ -408,17 +403,20 @@ def main() -> None:
                     "stage1_iterations": iterations_run[1],
                     "stage2_iterations": iterations_run[2],
                     "seed": TRAINING_SEED,
-                    **get_score_totals(model_scores=run_scores),
+                    "relative_approximation_error": relative_error,
+                    "class_retrieval": get_class_retrieval_score(
+                        class_scores=run_class_scores
+                    ),
+                    "class_retrieval_low": class_retrieval_low,
+                    "class_retrieval_high": class_retrieval_high,
+                    **{
+                        f"approximation_error_{band}": error
+                        for band, error in approximation_errors.items()
+                    },
                     **{
                         f"class_ratio_{class_name}": ratio
                         for class_name, ratio in get_class_ratios(
-                            class_scores=run_scores.class_scores
-                        ).items()
-                    },
-                    **{
-                        f"band_overlap_{band}": overlap
-                        for band, overlap in get_band_overlaps(
-                            band_scores=run_scores.band_scores
+                            class_scores=run_class_scores
                         ).items()
                     },
                     "training_seconds": scoring_start - training_start,
@@ -426,24 +424,20 @@ def main() -> None:
                 }
             )
             class_scores.append(run_class_scores.assign(run=run_name))
-            band_scores.append(run_band_scores.assign(run=run_name))
             errors.append(run_errors.assign(run=run_name))
             print(
                 f"{run_name} ({stage1_bits} + {stage2_bits} bits): "
-                f"F {run_scores.fidelity:.3f}",
+                f"relative approximation error {relative_error:.3f}",
                 flush=True,
             )
 
-    # Write the runs, every run's k-means errors and every run's answer to every query
+    # Write the runs, every run's k-means errors and every run's answer to every class query
     pd.DataFrame(data=runs).to_csv(path_or_buf=out_dir / RUNS_FILE, index=False)
     pd.concat(objs=errors, ignore_index=True)[
         ["run", "stage", "iteration", "error"]
     ].to_csv(path_or_buf=out_dir / KMEANS_ERRORS_FILE, index=False)
     pd.concat(objs=class_scores, ignore_index=True).to_parquet(
         path=out_dir / CLASS_SCORES_FILE, index=False
-    )
-    pd.concat(objs=band_scores, ignore_index=True).to_parquet(
-        path=out_dir / BAND_SCORES_FILE, index=False
     )
     print(f"Wrote {len(runs)} runs to {out_dir}", flush=True)
 
