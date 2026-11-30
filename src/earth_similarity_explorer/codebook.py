@@ -1,0 +1,390 @@
+"""Training of two-stage codebooks that approximates every pixel by a stage-1 mean plus a stage-2 code.
+
+Stage 1 groups the pixels into codes by their embeddings. Stage 2 groups what each
+pixel's stage-1 mean leaves unexplained (the residual) into codes of its own. A pixel is
+then approximated by the mean of its stage-1 code plus its stage-2 code, scaled to unit
+length. k-means and the nearest-code search run on FAISS.
+
+The training stage (main) trains one codebook per split of the pixel ID's bits and per
+sample pool, the sweep, and scores each against the raw search. It writes every run's
+codebook, settings and scores.
+
+Run from the project root with uv run python -m earth_similarity_explorer.codebook <area id>
+"""
+
+import argparse
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Literal
+
+import faiss
+import numpy as np
+import pandas as pd
+
+from earth_similarity_explorer.config import load_area_from_command_line
+from earth_similarity_explorer.fidelity import (
+    ModelScores,
+    get_band_answers,
+    get_band_overlaps,
+    get_class_answers,
+    get_class_ratios,
+    get_score_totals,
+    score_model,
+)
+from earth_similarity_explorer.params import EvaluationParams, Params, load_params
+from earth_similarity_explorer.settings import (
+    BAND_QUERIES_FILE,
+    BAND_SCORES_FILE,
+    BENCHMARK_DIR,
+    CLASS_LABELS_FILE,
+    CLASS_QUERIES_FILE,
+    CLASS_SCORES_FILE,
+    EMBEDDING_BANDS,
+    EVALUATION_PIXELS_FILE,
+    POOL_FILE_PREFIX,
+    RUN_CODEBOOKS_DIR,
+    RUNS_FILE,
+    SAMPLES_DIR,
+    TRAINING_DIR,
+    TRAINING_SEED,
+)
+
+
+# K-MEANS AND NEAREST-CODE SEARCH
+def train_codes(
+    vectors: np.ndarray,
+    code_count: int,
+    iterations: int,
+    seed: int,
+    metric: Literal["cosine", "euclidean"],
+) -> np.ndarray:
+    """Return the codes (code_count × dimensions, float32) of a seeded k-means on the vectors.
+
+    With the cosine metric, every code is scaled to unit length after each iteration
+    (spherical k-means), so that codes and vectors can be compared by direction.
+    """
+    kmeans: Any = faiss.Kmeans(
+        d=vectors.shape[1],
+        k=code_count,
+        niter=iterations,
+        seed=seed,
+        spherical=metric == "cosine",
+        # Train on every vector (FAISS would otherwise subsample to 256 per code)
+        max_points_per_centroid=len(vectors),
+        # Silence the warning about few points per code, which only the fixture triggers
+        min_points_per_centroid=1,
+    )
+    kmeans.train(x=np.ascontiguousarray(a=vectors, dtype=np.float32))
+    return kmeans.centroids
+
+
+def find_nearest_codes(
+    vectors: np.ndarray, codes: np.ndarray, metric: Literal["cosine", "euclidean"]
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return each vector's nearest code and how near it is, by exact search.
+
+    With the cosine metric, nearness is the cosine similarity (the inner product of unit
+    vectors). With the euclidean metric, it is the squared distance.
+    """
+    # Compare every vector with every code
+    index: Any = (
+        faiss.IndexFlatIP(codes.shape[1])
+        if metric == "cosine"
+        else faiss.IndexFlatL2(codes.shape[1])
+    )
+    index.add(x=np.ascontiguousarray(a=codes, dtype=np.float32))
+    # Keep the single nearest code (k = 1) per vector
+    nearness, code_ids = index.search(
+        x=np.ascontiguousarray(a=vectors, dtype=np.float32), k=1
+    )
+    return code_ids[:, 0], nearness[:, 0]
+
+
+# TWO-STAGE CODEBOOK
+@dataclass(frozen=True)
+class Codebook:
+    """A two-stage codebook generated from k-means clustering.
+    Stage-1 codes are unit vectors, stage-2 codes are mean residuals."""
+
+    # Stage-1 codes as unit vectors (K1 × 64)
+    stage1_codes: np.ndarray
+    # The mean of each stage-1 code's training pixels, not renormalized (K1 × 64)
+    stage1_means: np.ndarray
+    # Stage-2 codes (K2 × 64), the offsets, each the mean of the residuals assigned to it
+    stage2_codes: np.ndarray
+
+
+def get_code_means(
+    vectors: np.ndarray, code_ids: np.ndarray, codes: np.ndarray
+) -> np.ndarray:
+    """Return the mean of the vectors assigned to each code.
+
+    A code that no vector is assigned to keeps its own vector as its mean.
+    """
+    # Average the vectors of each code (codes without a vector come out as NaN rows)
+    means: np.ndarray = (
+        pd.DataFrame(data=vectors)
+        .groupby(by=code_ids)
+        .mean()
+        .reindex(index=range(len(codes)))
+        .to_numpy()
+    )
+    # Fill the codes without a vector with the code itself
+    return np.where(np.isnan(means), codes, means).astype(dtype=np.float32)
+
+
+def train_codebook(
+    sample: np.ndarray,
+    stage1_code_count: int,
+    stage2_code_count: int,
+    iterations: int,
+    seed: int,
+) -> Codebook:
+    """Train a two-stage codebook on the sample pixels."""
+    # Train the stage-1 codes, which compare pixels by direction
+    stage1_codes: np.ndarray = train_codes(
+        vectors=sample,
+        code_count=stage1_code_count,
+        iterations=iterations,
+        seed=seed,
+        metric="cosine",
+    )
+    # Assign every sample pixel to its stage-1 code and calculate each code's mean
+    stage1_ids, _ = find_nearest_codes(
+        vectors=sample, codes=stage1_codes, metric="cosine"
+    )
+    stage1_means: np.ndarray = get_code_means(
+        vectors=sample, code_ids=stage1_ids, codes=stage1_codes
+    )
+    # Train the stage-2 codes on the residuals (pixel minus its stage-1 mean)
+    stage2_codes: np.ndarray = train_codes(
+        vectors=sample - stage1_means[stage1_ids],
+        code_count=stage2_code_count,
+        iterations=iterations,
+        seed=seed,
+        metric="euclidean",
+    )
+    return Codebook(
+        stage1_codes=stage1_codes,
+        stage1_means=stage1_means,
+        stage2_codes=stage2_codes,
+    )
+
+
+def find_pixel_codes(
+    vectors: np.ndarray, codebook: Codebook
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return each pixel's stage-1 code and stage-2 code (two IDs per pixel), by exact search."""
+    # Find the most similar stage-1 code of every pixel
+    stage1_ids, _ = find_nearest_codes(
+        vectors=vectors, codes=codebook.stage1_codes, metric="cosine"
+    )
+    # Find the stage-2 code nearest to what that code's mean leaves unexplained
+    stage2_ids, _ = find_nearest_codes(
+        vectors=vectors - codebook.stage1_means[stage1_ids],
+        codes=codebook.stage2_codes,
+        metric="euclidean",
+    )
+    return stage1_ids, stage2_ids
+
+
+def approximate_pixels(vectors: np.ndarray, codebook: Codebook) -> np.ndarray:
+    """Return each pixel's approximation (its stage-1 mean plus its stage-2 code) as a unit vector."""
+    # Find each pixel's two codes
+    stage1_ids, stage2_ids = find_pixel_codes(vectors=vectors, codebook=codebook)
+    # Add each pixel's stage-2 code to its stage-1 mean
+    approximations: np.ndarray = (
+        codebook.stage1_means[stage1_ids] + codebook.stage2_codes[stage2_ids]
+    )
+    # Scale to unit length so that search compares directions only
+    return approximations / np.linalg.norm(x=approximations, axis=1, keepdims=True)
+
+
+# TRAINING STAGE
+def score_codebook(
+    codebook: Codebook,
+    evaluation_ids: np.ndarray,
+    evaluation_vectors: np.ndarray,
+    class_queries: pd.DataFrame,
+    band_queries: pd.DataFrame,
+    is_class: dict[str, np.ndarray],
+    params: EvaluationParams,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Return how a codebook answers every class and every band query, next to the raw search.
+
+    Gives one table per kind of query with one row per query.
+    """
+    # Approximate the evaluation pixels, which every query is compared with
+    approximated_evaluation: np.ndarray = approximate_pixels(
+        vectors=evaluation_vectors, codebook=codebook
+    )
+    # Score the approximated class queries against the class labels
+    class_answers: pd.DataFrame = get_class_answers(
+        class_names=class_queries["class_name"],
+        query_vectors=approximate_pixels(
+            vectors=class_queries[EMBEDDING_BANDS].to_numpy(), codebook=codebook
+        ),
+        evaluation_vectors=approximated_evaluation,
+        is_class=is_class,
+        score_bins=params.score_bins,
+    ).add_prefix(prefix="model_")
+    # Score the approximated band queries against the raw rankings
+    band_answers: pd.DataFrame = get_band_answers(
+        raw_rankings=band_queries["raw_ranking"],
+        query_vectors=approximate_pixels(
+            vectors=band_queries[EMBEDDING_BANDS].to_numpy(), codebook=codebook
+        ),
+        evaluation_vectors=approximated_evaluation,
+        evaluation_ids=evaluation_ids,
+        shares_percent=params.shares_percent,
+    )
+    # Keep the queries' classes or bands and raw answers next to the codebook's answers
+    return (
+        class_queries.drop(columns=EMBEDDING_BANDS).join(other=class_answers),
+        band_queries.drop(columns=[*EMBEDDING_BANDS, "raw_ranking"]).join(
+            other=band_answers
+        ),
+    )
+
+
+def main() -> None:
+    """Train a codebook per split and sample pool, score each against the raw search, and write all runs."""
+    # Read the area config from the command line, and the area's parameters
+    config, _ = load_area_from_command_line(
+        parser=argparse.ArgumentParser(
+            description="Train one area's codebooks and score each of them."
+        )
+    )
+    area_id: str = config.id
+    params: Params = load_params(overrides=config.overrides)
+    rng: np.random.Generator = np.random.default_rng(seed=TRAINING_SEED)
+    # Read the evaluation pixels and the benchmark's queries and class labels
+    evaluation: pd.DataFrame = pd.read_parquet(
+        path=SAMPLES_DIR / area_id / EVALUATION_PIXELS_FILE,
+        columns=["pixel_id", *EMBEDDING_BANDS],
+    )
+    evaluation_ids: np.ndarray = evaluation["pixel_id"].to_numpy()
+    evaluation_vectors: np.ndarray = evaluation[EMBEDDING_BANDS].to_numpy()
+    class_queries: pd.DataFrame = pd.read_parquet(
+        path=BENCHMARK_DIR / area_id / CLASS_QUERIES_FILE
+    )
+    band_queries: pd.DataFrame = pd.read_parquet(
+        path=BENCHMARK_DIR / area_id / BAND_QUERIES_FILE
+    )
+    class_labels: pd.DataFrame = pd.read_parquet(
+        path=BENCHMARK_DIR / area_id / CLASS_LABELS_FILE
+    )
+    # Mark for each class the evaluation pixels inside its polygons
+    is_class: dict[str, np.ndarray] = {
+        str(class_name): np.isin(
+            element=evaluation_ids, test_elements=labelled["pixel_id"]
+        )
+        for class_name, labelled in class_labels.groupby(by="class_name")
+    }
+    out_dir: Path = TRAINING_DIR / area_id
+    (out_dir / RUN_CODEBOOKS_DIR).mkdir(parents=True, exist_ok=True)
+
+    runs: list[dict[str, Any]] = []
+    class_scores: list[pd.DataFrame] = []
+    band_scores: list[pd.DataFrame] = []
+    for alpha in params.sample.alphas:
+        # Read the pool of sample pixels drawn with weight rarity^alpha
+        pool: np.ndarray = pd.read_parquet(
+            path=SAMPLES_DIR / area_id / f"{POOL_FILE_PREFIX}{alpha:g}.parquet",
+            columns=EMBEDDING_BANDS,
+        ).to_numpy()
+        for stage1_bits in params.sweep.stage1_bits:
+            # Split the pixel ID's bits. The largest stage-1 ID stays free, since it marks
+            # pixels outside the area
+            run_name: str = f"bits{stage1_bits}_alpha{alpha:g}"
+            stage2_bits: int = params.sweep.id_bits - stage1_bits
+            stage1_code_count: int = 2**stage1_bits - 1
+            stage2_code_count: int = 2**stage2_bits
+            sample_size: int = params.sample.points_per_code * stage1_code_count
+            # Train on the start of the pool, which is a sample of that size
+            training_start: float = time.perf_counter()
+            codebook: Codebook = train_codebook(
+                sample=pool[:sample_size],
+                stage1_code_count=stage1_code_count,
+                stage2_code_count=stage2_code_count,
+                iterations=params.sweep.iterations,
+                seed=TRAINING_SEED,
+            )
+            scoring_start: float = time.perf_counter()
+            # Answer every query with the codebook
+            run_class_scores, run_band_scores = score_codebook(
+                codebook=codebook,
+                evaluation_ids=evaluation_ids,
+                evaluation_vectors=evaluation_vectors,
+                class_queries=class_queries,
+                band_queries=band_queries,
+                is_class=is_class,
+                params=params.evaluation,
+            )
+            # Score the run from its answers to all queries
+            run_scores: ModelScores = score_model(
+                class_scores=run_class_scores,
+                band_scores=run_band_scores,
+                resamples=params.evaluation.bootstrap_resamples,
+                confidence=params.evaluation.confidence,
+                rng=rng,
+            )
+            # Write the run's codebook, named after the run
+            np.savez(
+                file=out_dir / RUN_CODEBOOKS_DIR / f"{run_name}.npz",
+                stage1_codes=codebook.stage1_codes,
+                stage1_means=codebook.stage1_means,
+                stage2_codes=codebook.stage2_codes,
+            )
+            # Record the run's settings, its scores in total, per class and per band, and its times
+            runs.append(
+                {
+                    "run": run_name,
+                    "stage1_bits": stage1_bits,
+                    "stage2_bits": stage2_bits,
+                    "stage1_codes": stage1_code_count,
+                    "stage2_codes": stage2_code_count,
+                    "vector_count": stage1_code_count + stage2_code_count,
+                    "alpha": alpha,
+                    "sample_pixels": sample_size,
+                    "iterations": params.sweep.iterations,
+                    "seed": TRAINING_SEED,
+                    **get_score_totals(model_scores=run_scores),
+                    **{
+                        f"class_ratio_{class_name}": ratio
+                        for class_name, ratio in get_class_ratios(
+                            class_scores=run_scores.class_scores
+                        ).items()
+                    },
+                    **{
+                        f"band_overlap_{band}": overlap
+                        for band, overlap in get_band_overlaps(
+                            band_scores=run_scores.band_scores
+                        ).items()
+                    },
+                    "training_seconds": scoring_start - training_start,
+                    "scoring_seconds": time.perf_counter() - scoring_start,
+                }
+            )
+            class_scores.append(run_class_scores.assign(run=run_name))
+            band_scores.append(run_band_scores.assign(run=run_name))
+            print(
+                f"{run_name} ({stage1_bits} + {stage2_bits} bits): "
+                f"F {run_scores.fidelity:.3f}",
+                flush=True,
+            )
+
+    # Write the runs and every run's answer to every query
+    pd.DataFrame(data=runs).to_csv(path_or_buf=out_dir / RUNS_FILE, index=False)
+    pd.concat(objs=class_scores, ignore_index=True).to_parquet(
+        path=out_dir / CLASS_SCORES_FILE, index=False
+    )
+    pd.concat(objs=band_scores, ignore_index=True).to_parquet(
+        path=out_dir / BAND_SCORES_FILE, index=False
+    )
+    print(f"Wrote {len(runs)} runs to {out_dir}", flush=True)
+
+
+if __name__ == "__main__":
+    main()

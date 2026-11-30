@@ -22,17 +22,26 @@ GRIDS_DIR: Path = DATA_DIR / "grids"
 GRID_RASTER_FILE: str = "grid.tif"
 GRID_TABLE_FILE: str = "grid.parquet"
 EMBEDDINGS_DIR: Path = DATA_DIR / "embeddings"
-# The scan stage writes one folder per area, with the evaluation pixels and one sample
-# pool per alpha, e.g. data/scan/schlehdorf/alpha_0.5.parquet
-SCAN_DIR: Path = DATA_DIR / "scan"
+# The sampling stage writes one folder per area with its samples, the
+# evaluation pixels and one sample pool per alpha, e.g.
+# data/samples/schlehdorf/alpha_0.5.parquet
+SAMPLES_DIR: Path = DATA_DIR / "samples"
 EVALUATION_PIXELS_FILE: str = "evaluation.parquet"
 POOL_FILE_PREFIX: str = "alpha_"
-# The benchmark stage writes one folder per area, with the class pixels, the evaluation
-# pixels excluded from each class's negatives and the queries
+# The benchmark stage writes one folder per area, with the class and band queries and
+# their raw search answers, and the class labels of the evaluation pixels
 BENCHMARK_DIR: Path = DATA_DIR / "benchmark"
-CLASS_PIXELS_FILE: str = "class_pixels.parquet"
-EXCLUDED_PIXELS_FILE: str = "excluded_evaluation_pixels.parquet"
-QUERIES_FILE: str = "queries.parquet"
+CLASS_QUERIES_FILE: str = "class_queries.parquet"
+BAND_QUERIES_FILE: str = "band_queries.parquet"
+CLASS_LABELS_FILE: str = "class_labels.parquet"
+# The training stage writes one folder per area, with the table of all runs (a DVC plots
+# file), every run's codebook in a subfolder, named after the run, and every run's
+# answer to every query
+TRAINING_DIR: Path = DATA_DIR / "training"
+RUNS_FILE: str = "runs.csv"
+RUN_CODEBOOKS_DIR: str = "codebooks"
+CLASS_SCORES_FILE: str = "class_scores.parquet"
+BAND_SCORES_FILE: str = "band_scores.parquet"
 
 # The AlphaEarth annual embeddings in Earth Engine, and the years they cover.
 # Raise LAST_EMBEDDING_YEAR by hand when Google publishes a new year on this page
@@ -82,17 +91,20 @@ CLOUD_FIT_SEED: int = 0
 # Below this many segments a PCA is degenerate or unstable (a 100 m pan turns its axes),
 # so the API refuses to build a cloud
 CLOUD_MIN_SEGMENTS: int = 100
-# The scan draws the evaluation pixels, the pilot, the scan codes and the random
-# numbers of the sample pools with this seed, so a rerun draws the same pixels
-SCAN_SEED: int = 0
+# The sampling stage draws the evaluation pixels, the pilot, the scan codes and the
+# random numbers of the sample pools with this seed, so a rerun draws the same pixels
+SAMPLING_SEED: int = 0
 # The rarity of a pixel is at least this value in the sample weight rarity^alpha. A pixel
 # identical to its scan code (rarity 0) would otherwise have weight 0 and never be drawn
 MIN_RARITY: float = 1e-4
-# The benchmark stage draws the class pixels, the queries and the halves with this seed,
-# so a rerun draws the same benchmark
+# The benchmark stage draws the queries with this seed, so a rerun draws the same
+# benchmark
 BENCHMARK_SEED: int = 0
+# The training stage trains k-means and draws the bootstrap resamples with this seed, so
+# a rerun gives the same codebooks and scores
+TRAINING_SEED: int = 0
 # Segment IDs are packed into 24 bits (R, G, B), and the largest value marks "no segment".
-# A codebook splits these bits between its stage-1 code and its stage-2 offset
+# A codebook splits these bits between its stage-1 code and its stage-2 code
 CODE_ID_BITS: int = 24
 NO_SEGMENT_ID: int = 2**CODE_ID_BITS - 1
 

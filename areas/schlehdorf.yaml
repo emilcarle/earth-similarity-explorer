@@ -16,6 +16,7 @@ overrides:
     pilot_pixels: 20000
     codes: 256
   sweep:
+    id_bits: 14
     stage1_bits: [8, 9]
   evaluation:
     queries_per_band: 10

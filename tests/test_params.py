@@ -21,10 +21,8 @@ VALID_PARAMS: dict[str, Any] = {
         "iterations": 5,
     },
     "sample": {"points_per_code": 50, "alphas": [0, 0.5, 1]},
-    "sweep": {"stage1_bits": [12, 16], "iterations": 5},
+    "sweep": {"id_bits": 24, "stage1_bits": [12, 16], "iterations": 5},
     "evaluation": {
-        "inward_buffer_m": 15,
-        "max_class_pixels": 1000,
         "max_queries_per_class": 30,
         "max_queries_per_polygon": 3,
         "band_percentiles": [0, 50, 90, 100],
@@ -56,6 +54,10 @@ def changed(section: str, **values: object) -> dict[str, Any]:
         {"segmentation": {}},
         # 24 stage-1 bits would leave no bit for stage 2
         changed(section="sweep", stage1_bits=[12, 24]),
+        # 16 stage-1 bits fill a 14-bit ID
+        changed(section="sweep", id_bits=14),
+        # The ID tiles hold 24 bits
+        changed(section="sweep", id_bits=25),
         changed(section="sweep", stage1_bits=[16, 12]),
         changed(section="sample", alphas=[0, 0.5, 0.5]),
         changed(section="sample", alphas=[]),
@@ -73,6 +75,8 @@ def changed(section: str, **values: object) -> dict[str, Any]:
         "no-areas",
         "unknown-section",
         "no-stage2-bits",
+        "stage1-bits-fill-the-id",
+        "id-exceeds-tiles",
         "bits-not-sorted",
         "duplicate-alpha",
         "no-alphas",

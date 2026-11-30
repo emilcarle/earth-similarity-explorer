@@ -2,6 +2,7 @@
 
 A query is a simulated click. Class queries are pixels inside the area's OSM polygons of
 each evaluation class, and band queries are evaluation pixels from each band of rarity.
+The class labels say which evaluation pixels lie inside a polygon of each class.
 
 Run from the project root with uv run python -m earth_similarity_explorer.benchmark <area id>
 """
@@ -14,7 +15,6 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-import shapely
 from rasterio.features import rasterize
 from rasterio.warp import transform_geom
 from shapely.geometry import shape
@@ -22,6 +22,7 @@ from shapely.geometry.base import BaseGeometry
 
 from earth_similarity_explorer.boundary import define_utm_epsg, load_boundary
 from earth_similarity_explorer.config import load_area_from_command_line
+from earth_similarity_explorer.fidelity import get_class_answers, get_share_sizes
 from earth_similarity_explorer.params import EvaluationParams, load_params
 from earth_similarity_explorer.pixel_extraction import (
     add_vectors,
@@ -31,29 +32,25 @@ from earth_similarity_explorer.pixel_extraction import (
     read_tile,
 )
 from earth_similarity_explorer.settings import (
+    BAND_QUERIES_FILE,
     BENCHMARK_DIR,
     BENCHMARK_SEED,
-    CLASS_PIXELS_FILE,
+    CLASS_LABELS_FILE,
+    CLASS_QUERIES_FILE,
+    EMBEDDING_BANDS,
     EVALUATION_PIXELS_FILE,
-    EXCLUDED_PIXELS_FILE,
-    QUERIES_FILE,
-    SCAN_DIR,
+    SAMPLES_DIR,
 )
 
 
-def load_class_polygons(
-    path: Path, crs: str, inward_buffer_m: float
-) -> tuple[list[BaseGeometry], list[BaseGeometry]]:
-    """Return a class file's polygons in the crs and the same polygons shrunk inward, in file order.
-
-    A polygon narrower than twice the buffer shrinks to an empty geometry.
-    """
+def load_class_polygons(path: Path, crs: str) -> list[BaseGeometry]:
+    """Return a class file's polygons in the crs, in file order."""
     # Each feature is one OSM object, with its position in the file as its polygon ID
     features: list[dict[str, Any]] = json.loads(s=path.read_text(encoding="utf-8"))[
         "features"
     ]
     # Reproject from longitude/latitude (EPSG:4326) to the crs (UTM metres)
-    polygons: list[BaseGeometry] = [
+    return [
         shape(context=geometry)
         for geometry in transform_geom(
             src_crs="EPSG:4326",
@@ -61,11 +58,6 @@ def load_class_polygons(
             geom=[feature["geometry"] for feature in features],
         )
     ]
-    # Shrink every polygon by the buffer, so its edge pixels are left out
-    shrunk_polygons: list[BaseGeometry] = list(
-        shapely.buffer(geometry=polygons, distance=-inward_buffer_m)
-    )
-    return polygons, shrunk_polygons
 
 
 def find_polygon_ids(polygons: list[BaseGeometry], tile_dirs: list[Path]) -> np.ndarray:
@@ -74,11 +66,9 @@ def find_polygon_ids(polygons: list[BaseGeometry], tile_dirs: list[Path]) -> np.
     The values are in pixel ID order, so the value at position i belongs to pixel i. Where
     polygons overlap, the later one wins.
     """
-    # Pair each polygon with its ID, leaving out polygons that shrank to nothing
+    # Pair each polygon with its ID
     shapes: list[tuple[BaseGeometry, int]] = [
-        (polygon, polygon_id)
-        for polygon_id, polygon in enumerate(polygons)
-        if not polygon.is_empty
+        (polygon, polygon_id) for polygon_id, polygon in enumerate(polygons)
     ]
     tile_polygon_ids: list[np.ndarray] = []
     for tile_dir in tile_dirs:
@@ -131,13 +121,36 @@ def get_rarity_bands(rarity: np.ndarray, band_percentiles: list[float]) -> np.nd
     return names[np.searchsorted(a=edges, v=rarity, side="right")]
 
 
+def rank_by_raw_similarity(
+    queries: pd.DataFrame,
+    evaluation_vectors: np.ndarray,
+    evaluation_ids: np.ndarray,
+    ranking_length: int,
+) -> pd.Series:
+    """Return for each band query the evaluation pixels ranked by raw similarity to it, most similar first.
+
+    Each ranking holds the IDs of the ranking_length most similar pixels, so the raw
+    search's most similar pixels at any share up to that length are its start.
+    """
+    raw_rankings: list[np.ndarray] = [
+        # Sort the evaluation pixels by their similarity to the query, most similar first.
+        # The IDs are stored as int32 to halve the file, since they stay below 2^31
+        evaluation_ids[
+            np.argsort(a=-(evaluation_vectors @ vector))[:ranking_length]
+        ].astype(dtype=np.int32)
+        for vector in queries[EMBEDDING_BANDS].to_numpy()
+    ]
+    # One ranking per query, in the queries' row order
+    return pd.Series(data=raw_rankings, index=queries.index)
+
+
 # BENCHMARK STAGE
 def main() -> None:
-    """Write the class pixels, the excluded evaluation pixels and the queries of one area."""
+    """Write one area's class and band queries with the raw search's answers and the class labels."""
     # Read the area config from the command line, and the area's parameters
     config, _ = load_area_from_command_line(
         parser=argparse.ArgumentParser(
-            description="Build the benchmark that one area's codebooks are scored on."
+            description="Build the benchmark that one area's models are scored on."
         )
     )
     area_id: str = config.id
@@ -146,88 +159,96 @@ def main() -> None:
     # The export's UTM zone, into which the class polygons are projected
     crs: str = define_utm_epsg(boundary=load_boundary(path=config.boundary))
     tile_dirs: list[Path] = list_tile_dirs(area_id=area_id)
+    # The evaluation pixels with their raw vectors, which every query is compared with
     evaluation: pd.DataFrame = pd.read_parquet(
-        path=SCAN_DIR / area_id / EVALUATION_PIXELS_FILE, columns=["pixel_id", "rarity"]
+        path=SAMPLES_DIR / area_id / EVALUATION_PIXELS_FILE,
+        columns=["pixel_id", "rarity", *EMBEDDING_BANDS],
     )
     evaluation_ids: np.ndarray = evaluation["pixel_id"].to_numpy()
+    evaluation_vectors: np.ndarray = evaluation[EMBEDDING_BANDS].to_numpy()
 
-    class_pixels: list[pd.DataFrame] = []
-    excluded: list[pd.DataFrame] = []
-    queries: list[pd.DataFrame] = []
+    class_queries: list[pd.DataFrame] = []
+    is_class: dict[str, np.ndarray] = {}
+    labels: list[pd.DataFrame] = []
     for name, path in config.evaluation_classes.items():
-        polygons, shrunk_polygons = load_class_polygons(
-            path=path, crs=crs, inward_buffer_m=params.inward_buffer_m
+        # Find the pixels inside a polygon of the class, with that polygon's ID
+        polygon_ids: np.ndarray = find_polygon_ids(
+            polygons=load_class_polygons(path=path, crs=crs), tile_dirs=tile_dirs
         )
-        # Find the pixels inside a shrunk polygon, with that polygon's ID
-        shrunk_polygon_ids: np.ndarray = find_polygon_ids(
-            polygons=shrunk_polygons, tile_dirs=tile_dirs
-        )
-        pixel_ids: np.ndarray = np.nonzero(shrunk_polygon_ids >= 0)[0]
-        pixels: pd.DataFrame = pd.DataFrame(
-            data={"pixel_id": pixel_ids, "polygon_id": shrunk_polygon_ids[pixel_ids]}
-        )
-        # Draw the class pixels that stand for the class when queries are scored
-        class_pixels.append(
-            pixels.sample(
-                n=min(params.max_class_pixels, len(pixels)), random_state=rng
-            ).assign(class_name=name)
-        )
+        pixel_ids: np.ndarray = np.nonzero(polygon_ids >= 0)[0]
         # Draw the class queries from all pixels of the class
-        queries.append(
+        class_queries.append(
             draw_class_queries(
-                class_pixels=pixels,
+                class_pixels=pd.DataFrame(
+                    data={"pixel_id": pixel_ids, "polygon_id": polygon_ids[pixel_ids]}
+                ),
                 max_queries_per_polygon=params.max_queries_per_polygon,
                 max_queries_per_class=params.max_queries_per_class,
                 rng=rng,
-            ).assign(kind="class", group=name)
+            )
+            .drop(columns="polygon_id")
+            .assign(class_name=name)
         )
-        # Keep the evaluation pixels inside a polygon of the class, which can't be its negatives
-        polygon_ids: np.ndarray = find_polygon_ids(
-            polygons=polygons, tile_dirs=tile_dirs
-        )
-        excluded.append(
+        # Mark the evaluation pixels inside a polygon of the class, which are its positives
+        is_class[name] = polygon_ids[evaluation_ids] >= 0
+        labels.append(
             pd.DataFrame(
-                data={
-                    "pixel_id": evaluation_ids[polygon_ids[evaluation_ids] >= 0],
-                    "class_name": name,
-                }
+                data={"pixel_id": evaluation_ids[is_class[name]], "class_name": name}
             )
         )
-        print(f"{name}: {len(pixels):,} pixels, {len(queries[-1])} queries", flush=True)
+        print(
+            f"{name}: {len(pixel_ids):,} pixels, {len(labels[-1]):,} evaluation "
+            f"pixels, {len(class_queries[-1])} queries",
+            flush=True,
+        )
 
     # Draw the band queries from the evaluation pixels of each band of rarity
-    evaluation["group"] = get_rarity_bands(
+    evaluation["band"] = get_rarity_bands(
         rarity=evaluation["rarity"].to_numpy(), band_percentiles=params.band_percentiles
     )
-    queries.append(
-        evaluation.groupby(by="group")
-        .sample(n=params.queries_per_band, random_state=rng)[["pixel_id", "group"]]
-        .assign(kind="band", polygon_id=-1)
-    )
-
-    # Split the queries of every class and band in half, one to choose the winner and one to report
-    all_queries: pd.DataFrame = pd.concat(objs=queries, ignore_index=True)
-    selection: pd.Index = (
-        all_queries.groupby(by="group").sample(frac=0.5, random_state=rng).index
-    )
-    all_queries["half"] = np.where(
-        all_queries.index.isin(values=selection), "selection", "report"
-    )
-
-    # Write the tables, with the vectors of the class pixels and the queries
-    out_dir: Path = BENCHMARK_DIR / area_id
-    out_dir.mkdir(parents=True, exist_ok=True)
-    class_table, query_table = add_vectors(
-        tables=[pd.concat(objs=class_pixels), all_queries],
+    band_table: pd.DataFrame = evaluation.groupby(by="band").sample(
+        n=params.queries_per_band, random_state=rng
+    )[["pixel_id", "band"]]
+    class_table: pd.DataFrame = pd.concat(objs=class_queries, ignore_index=True)
+    # Add the queries' raw vectors
+    class_table, band_table = add_vectors(
+        tables=[class_table, band_table],
         tile_dirs=tile_dirs,
         offsets=get_pixel_offsets(tile_dirs=tile_dirs),
     )
-    class_table.to_parquet(path=out_dir / CLASS_PIXELS_FILE, index=False)
-    query_table.to_parquet(path=out_dir / QUERIES_FILE, index=False)
-    pd.concat(objs=excluded).to_parquet(
-        path=out_dir / EXCLUDED_PIXELS_FILE, index=False
+
+    # Run the raw search once for every query, since its answer is the same for every model
+    class_table = class_table.join(
+        other=get_class_answers(
+            class_names=class_table["class_name"],
+            query_vectors=class_table[EMBEDDING_BANDS].to_numpy(),
+            evaluation_vectors=evaluation_vectors,
+            is_class=is_class,
+            score_bins=params.score_bins,
+        ).add_prefix(prefix="raw_")
     )
-    print(f"Wrote {len(query_table):,} queries to {out_dir}", flush=True)
+    band_table["raw_ranking"] = rank_by_raw_similarity(
+        queries=band_table,
+        evaluation_vectors=evaluation_vectors,
+        evaluation_ids=evaluation_ids,
+        ranking_length=max(
+            get_share_sizes(
+                shares_percent=params.shares_percent, pixel_count=len(evaluation_ids)
+            )
+        ),
+    )
+
+    # Write the two query tables and the class labels of the evaluation pixels
+    out_dir: Path = BENCHMARK_DIR / area_id
+    out_dir.mkdir(parents=True, exist_ok=True)
+    class_table.to_parquet(path=out_dir / CLASS_QUERIES_FILE, index=False)
+    band_table.to_parquet(path=out_dir / BAND_QUERIES_FILE, index=False)
+    pd.concat(objs=labels).to_parquet(path=out_dir / CLASS_LABELS_FILE, index=False)
+    print(
+        f"Wrote {len(class_table):,} class and {len(band_table):,} band queries "
+        f"to {out_dir}",
+        flush=True,
+    )
 
 
 if __name__ == "__main__":
