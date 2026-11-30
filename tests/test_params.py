@@ -23,8 +23,6 @@ VALID_PARAMS: dict[str, Any] = {
     "sample": {"points_per_code": 50, "alphas": [0, 0.5, 1]},
     "sweep": {"stage1_bits": [12, 16], "iterations": 5},
     "evaluation": {
-        "inward_buffer_m": 15,
-        "max_class_pixels": 1000,
         "max_queries_per_class": 30,
         "max_queries_per_polygon": 3,
         "band_percentiles": [0, 50, 90, 100],

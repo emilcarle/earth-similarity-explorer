@@ -22,8 +22,8 @@ CRS: str = "EPSG:32632"
 
 
 # TESTS
-def test_class_polygons_are_projected_and_shrunk(tmp_path: Path) -> None:
-    """Polygons come back in UTM metres, and shrinking keeps a square's centre and empties a thin strip."""
+def test_class_polygons_are_projected(tmp_path: Path) -> None:
+    """Polygons saved in longitude/latitude come back in UTM metres, in file order."""
     # A 100 m square and a 20 m wide strip in UTM, saved in longitude/latitude
     square: BaseGeometry = shapely.box(
         xmin=650_000, ymin=5_280_000, xmax=650_100, ymax=5_280_100
@@ -49,29 +49,23 @@ def test_class_polygons_are_projected_and_shrunk(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    polygons, shrunk_polygons = load_class_polygons(
-        path=path, crs=CRS, inward_buffer_m=15
-    )
+    polygons: list[BaseGeometry] = load_class_polygons(path=path, crs=CRS)
 
-    # The round trip through longitude/latitude keeps the square to well under a millimetre
+    # The round trip through longitude/latitude keeps the shapes to well under a millimetre
     assert polygons[0].area == pytest.approx(expected=100 * 100, rel=1e-6)
     assert polygons[1].area == pytest.approx(expected=20 * 100, rel=1e-6)
-    # 15 m off every side leaves a 70 m square, and a 20 m strip has nothing left
-    assert shrunk_polygons[0].area == pytest.approx(expected=70 * 70, rel=1e-6)
-    assert shrunk_polygons[1].is_empty
 
 
 def test_polygon_ids_follow_pixel_centres_and_skip_no_data(
     two_tiles: list[Path],
 ) -> None:
     """Every pixel gets the ID of the polygon covering its centre or -1, and no-data pixels get no value."""
-    # Polygon 0 covers pixel 0 and the no-data pixel, polygon 1 pixel 4, polygon 2
-    # pixel 3, and polygon 3 shrank to nothing
+    # Polygon 0 covers pixel 0 and the no-data pixel, polygon 1 pixel 4 and polygon 2
+    # pixel 3
     polygons: list[BaseGeometry] = [
         shapely.box(xmin=0, ymin=90, xmax=20, ymax=100),
         shapely.box(xmin=28, ymin=90, xmax=40, ymax=100),
         shapely.box(xmin=20, ymin=90, xmax=30, ymax=100),
-        shapely.Polygon(),
     ]
 
     polygon_ids: np.ndarray = find_polygon_ids(polygons=polygons, tile_dirs=two_tiles)

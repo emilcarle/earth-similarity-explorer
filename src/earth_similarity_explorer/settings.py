@@ -22,16 +22,16 @@ GRIDS_DIR: Path = DATA_DIR / "grids"
 GRID_RASTER_FILE: str = "grid.tif"
 GRID_TABLE_FILE: str = "grid.parquet"
 EMBEDDINGS_DIR: Path = DATA_DIR / "embeddings"
-# The scan stage writes one folder per area, with the evaluation pixels and one sample
-# pool per alpha, e.g. data/scan/schlehdorf/alpha_0.5.parquet
-SCAN_DIR: Path = DATA_DIR / "scan"
+# The rarity scan and sampling stage writes one folder per area with its samples, the
+# evaluation pixels and one sample pool per alpha, e.g.
+# data/samples/schlehdorf/alpha_0.5.parquet
+SAMPLES_DIR: Path = DATA_DIR / "samples"
 EVALUATION_PIXELS_FILE: str = "evaluation.parquet"
 POOL_FILE_PREFIX: str = "alpha_"
-# The benchmark stage writes one folder per area, with the class pixels, the evaluation
-# pixels excluded from each class's negatives and the queries
+# The benchmark stage writes one folder per area, with the queries and the class labels
+# of the evaluation pixels
 BENCHMARK_DIR: Path = DATA_DIR / "benchmark"
-CLASS_PIXELS_FILE: str = "class_pixels.parquet"
-EXCLUDED_PIXELS_FILE: str = "excluded_evaluation_pixels.parquet"
+CLASS_LABELS_FILE: str = "class_labels.parquet"
 QUERIES_FILE: str = "queries.parquet"
 
 # The AlphaEarth annual embeddings in Earth Engine, and the years they cover.
@@ -82,9 +82,10 @@ CLOUD_FIT_SEED: int = 0
 # Below this many segments a PCA is degenerate or unstable (a 100 m pan turns its axes),
 # so the API refuses to build a cloud
 CLOUD_MIN_SEGMENTS: int = 100
-# The scan draws the evaluation pixels, the pilot, the scan codes and the random
-# numbers of the sample pools with this seed, so a rerun draws the same pixels
-SCAN_SEED: int = 0
+# The rarity scan and sampling stage draws the evaluation pixels, the pilot, the scan
+# codes and the random numbers of the sample pools with this seed, so a rerun draws
+# the same pixels
+RARITY_SAMPLING_SEED: int = 0
 # The rarity of a pixel is at least this value in the sample weight rarity^alpha. A pixel
 # identical to its scan code (rarity 0) would otherwise have weight 0 and never be drawn
 MIN_RARITY: float = 1e-4

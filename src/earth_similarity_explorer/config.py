@@ -46,7 +46,7 @@ class AreaConfig(BaseModel):
     year: int = Field(strict=True, ge=FIRST_EMBEDDING_YEAR, le=LAST_EMBEDDING_YEAR)
     boundary: Path
     # The GeoJSON file of each class's polygons. Class names are lowercase words, since
-    # they become labels in reports and MLflow
+    # they become labels in reports and metrics files
     evaluation_classes: dict[
         Annotated[str, Field(pattern=r"^[a-z]+( [a-z]+)*$")], Path
     ] = Field(min_length=1)

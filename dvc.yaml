@@ -67,13 +67,13 @@ stages:
       outs:
         - data/grids/${item}/grid.parquet
 
-  scan:
+  rarity_sampling:
     foreach: ${areas}
     do:
-      desc: Hold out the evaluation pixels, scan every pixel's rarity and draw the sample pools
-      cmd: uv run python -m earth_similarity_explorer.scan ${item}
+      desc: Rarity scan and sampling. Hold out the evaluation pixels, scan every pixel's rarity and draw the sample pools
+      cmd: uv run python -m earth_similarity_explorer.rarity_sampling ${item}
       deps:
-        - src/earth_similarity_explorer/scan.py
+        - src/earth_similarity_explorer/rarity_sampling.py
         - src/earth_similarity_explorer/pixel_extraction.py
         - src/earth_similarity_explorer/kmeans.py
         - src/earth_similarity_explorer/params.py
@@ -81,7 +81,7 @@ stages:
         - src/earth_similarity_explorer/earth_engine.py
         # For the area's overrides of the parameters
         - areas/${item}.yaml
-        # The export stage's output, so DVC runs export first and scan after it
+        # The export stage's output, so DVC runs export first and this stage after it
         - data/embeddings/${item}
       params:
         - scan
@@ -89,17 +89,17 @@ stages:
         # The largest split sets the size of the pools
         - sweep.stage1_bits
         - src/earth_similarity_explorer/settings.py:
-            - SCAN_SEED
+            - RARITY_SAMPLING_SEED
             - MIN_RARITY
             - EXPORT_INT8_SCALE
             - EXPORT_INT8_NODATA
       outs:
-        - data/scan/${item}
+        - data/samples/${item}
 
   benchmark:
     foreach: ${areas}
     do:
-      desc: Build the benchmark of class pixels, excluded evaluation pixels and queries that codebooks are scored on
+      desc: Build the benchmark of queries and class labels of the evaluation pixels that codebooks are scored on
       cmd: uv run python -m earth_similarity_explorer.benchmark ${item}
       deps:
         - src/earth_similarity_explorer/benchmark.py
@@ -113,11 +113,9 @@ stages:
         - data/boundaries/${item}/boundary.geojson
         - data/evaluation_classes/${item}
         - data/embeddings/${item}
-        # The scan stage's evaluation pixels, so DVC runs scan first and benchmark after it
-        - data/scan/${item}/evaluation.parquet
+        # The rarity_sampling stage's evaluation pixels, so DVC runs it before benchmark
+        - data/samples/${item}/evaluation.parquet
       params:
-        - evaluation.inward_buffer_m
-        - evaluation.max_class_pixels
         - evaluation.max_queries_per_class
         - evaluation.max_queries_per_polygon
         - evaluation.band_percentiles

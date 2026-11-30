@@ -3,7 +3,7 @@
 The scan holds out the evaluation pixels, trains coarse scan codes on a pilot of other
 random pixels and measures every pixel's rarity. The sample pools drawn based on the rarity of the pixels.
 
-Run from the project root with uv run python -m earth_similarity_explorer.scan <area id>
+Run from the project root with uv run python -m earth_similarity_explorer.rarity_sampling <area id>
 """
 
 import argparse
@@ -28,8 +28,8 @@ from earth_similarity_explorer.pixel_extraction import (
 from earth_similarity_explorer.settings import (
     EVALUATION_PIXELS_FILE,
     POOL_FILE_PREFIX,
-    SCAN_DIR,
-    SCAN_SEED,
+    RARITY_SAMPLING_SEED,
+    SAMPLES_DIR,
 )
 
 
@@ -66,9 +66,9 @@ def write_pixel_tables(
         table.to_parquet(path=path, index=False)
 
 
-# SCAN STAGE
+# RARITY SCAN AND SAMPLING STAGE
 def main() -> None:
-    """Hold out the evaluation pixels, scan every pixel's rarity and draw the sample pools."""
+    """Hold out evaluation pixels, scan every pixel's rarity and draw the sample pools."""
     # Read the area config from the command line, and the area's parameters
     config, _ = load_area_from_command_line(
         parser=argparse.ArgumentParser(
@@ -77,7 +77,7 @@ def main() -> None:
     )
     area_id: str = config.id
     params: Params = load_params(overrides=config.overrides)
-    rng: np.random.Generator = np.random.default_rng(seed=SCAN_SEED)
+    rng: np.random.Generator = np.random.default_rng(seed=RARITY_SAMPLING_SEED)
 
     # Number the pixels inside the area across all tiles
     tile_dirs: list[Path] = list_tile_dirs(area_id=area_id)
@@ -100,7 +100,7 @@ def main() -> None:
         vectors=pilot_vectors,
         codes=params.scan.codes,
         iterations=params.scan.iterations,
-        seed=SCAN_SEED,
+        seed=RARITY_SAMPLING_SEED,
         spherical=True,
     )
     rarity: np.ndarray = scan_rarity(tile_dirs=tile_dirs, scan_codes=scan_codes)
@@ -116,7 +116,7 @@ def main() -> None:
     )
 
     # Write the evaluation pixels and the pools
-    out_dir: Path = SCAN_DIR / area_id
+    out_dir: Path = SAMPLES_DIR / area_id
     out_dir.mkdir(parents=True, exist_ok=True)
     write_pixel_tables(
         tables={

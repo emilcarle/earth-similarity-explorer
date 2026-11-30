@@ -95,8 +95,6 @@ class EvaluationParams(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    inward_buffer_m: int = Field(strict=True, ge=0)
-    max_class_pixels: PositiveInt
     max_queries_per_class: PositiveInt
     max_queries_per_polygon: PositiveInt
     band_percentiles: IncreasingList[float]
