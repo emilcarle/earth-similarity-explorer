@@ -130,6 +130,9 @@ HNSW_LINKS: int = 32
 # candidates find the most similar code more often and take longer
 HNSW_BUILD_CANDIDATES: int = 40
 HNSW_SEARCH_CANDIDATES: int = 64
+# A pixel tries this many of its most similar stage-1 codes, each with its best stage-2
+# code, and keeps the pair whose approximation is most similar to it
+STAGE1_CANDIDATES: int = 8
 # Segment IDs are packed into 24 bits (R, G, B), and the largest value marks "no segment".
 # A codebook splits these bits between its stage-1 code and its stage-2 code
 CODE_ID_BITS: int = 24

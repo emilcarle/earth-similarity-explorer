@@ -172,20 +172,27 @@ def test_residuals_average_to_zero_for_every_stage1_code() -> None:
     assert (np.linalg.norm(x=codebook.stage1_means, axis=1) < 1).all()
 
 
-def test_pixel_codes_are_its_most_similar_stage1_code_and_nearest_stage2_code() -> None:
-    """A pixel gets the stage-1 code it is most similar to, then the stage-2 code nearest to its residual."""
+def test_pixel_codes_are_the_pair_whose_approximation_is_most_similar() -> None:
+    """A pixel gets the pair of codes whose scaled approximation is most similar to it, which needn't start with its most similar stage-1 code."""
     codebook: Codebook = Codebook(
         stage1_codes=np.array(object=[[1, 0], [0, 1]], dtype=np.float32),
-        stage1_means=np.array(object=[[0.9, 0], [0, 0.9]], dtype=np.float32),
-        stage2_codes=np.array(object=[[0, 0.1], [0.1, 0]], dtype=np.float32),
+        stage1_means=np.array(object=[[1, 0], [0, 1]], dtype=np.float32),
+        stage2_codes=np.array(object=[[0, 0], [-0.4, 0.8]], dtype=np.float32),
     )
-    # The first pixel leans to code 0 and leaves [0, 0.1], the second to code 1 and leaves [0.1, 0]
-    vectors: np.ndarray = np.array(object=[[0.9, 0.1], [0.1, 0.9]], dtype=np.float32)
+    # The pixel is most similar to stage-1 code 1 (0.8 against 0.6), whose residual
+    # [0.6, -0.2] is nearest to stage-2 code 0, which approximates the pixel by [0, 1].
+    # Code 0 leaves [-0.4, 0.8], exactly stage-2 code 1, and approximates it exactly
+    vectors: np.ndarray = np.array(object=[[0.6, 0.8]], dtype=np.float32)
 
-    stage1_ids, stage2_ids = find_pixel_codes(vectors=vectors, codebook=codebook)
+    greedy: tuple[np.ndarray, np.ndarray] = find_pixel_codes(
+        vectors=vectors, codebook=codebook, candidate_count=1
+    )
+    joint: tuple[np.ndarray, np.ndarray] = find_pixel_codes(
+        vectors=vectors, codebook=codebook, candidate_count=2
+    )
 
-    np.testing.assert_array_equal(actual=stage1_ids, desired=[0, 1])
-    np.testing.assert_array_equal(actual=stage2_ids, desired=[0, 1])
+    assert [ids.tolist() for ids in greedy] == [[1], [0]]
+    assert [ids.tolist() for ids in joint] == [[0], [1]]
 
 
 def test_approximation_is_mean_plus_stage2_code_at_unit_length() -> None:

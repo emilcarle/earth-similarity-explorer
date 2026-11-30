@@ -46,6 +46,7 @@ from earth_similarity_explorer.settings import (
     RUN_CODEBOOKS_DIR,
     RUNS_FILE,
     SAMPLES_DIR,
+    STAGE1_CANDIDATES,
     TRAINING_DIR,
     TRAINING_SEED,
 )
@@ -211,38 +212,79 @@ def train_codebook(
     return codebook, errors
 
 
-def find_pixel_codes(
-    vectors: np.ndarray, codebook: Codebook, stage1_graph: Any | None = None
-) -> tuple[np.ndarray, np.ndarray]:
-    """Return each pixel's stage-1 code and stage-2 code (two IDs per pixel).
+def find_stage1_candidates(
+    vectors: np.ndarray,
+    codebook: Codebook,
+    stage1_graph: Any | None,
+    candidate_count: int,
+) -> np.ndarray:
+    """Return each pixel's most similar stage-1 codes (pixels × candidate_count).
 
-    Stage 1 is searched exactly, or through an HNSW graph of the stage-1 codes if one is
-    given. Stage 2 is always searched exactly.
+    The codes are searched exactly, or through an HNSW graph of the stage-1 codes if one
+    is given.
     """
-    # Find the most similar stage-1 code of every pixel by comparing it with every code
-    if stage1_graph is None:
-        stage1_ids, _ = find_nearest_codes(
-            vectors=vectors, codes=codebook.stage1_codes, metric="cosine"
-        )
-    # Search the graph for the most similar stage-1 code (k = 1) of every pixel
-    else:
-        _, nearest_codes = stage1_graph.search(
-            x=np.ascontiguousarray(a=vectors, dtype=np.float32), k=1
-        )
-        stage1_ids = nearest_codes[:, 0]
-    # Find the stage-2 code nearest to what that code's mean leaves unexplained
-    stage2_ids, _ = find_nearest_codes(
-        vectors=vectors - codebook.stage1_means[stage1_ids],
-        codes=codebook.stage2_codes,
-        metric="euclidean",
+    # Compare every pixel with every stage-1 code, unless a graph is given
+    index: Any = stage1_graph
+    if index is None:
+        index = faiss.IndexFlatIP(codebook.stage1_codes.shape[1])
+        index.add(x=np.ascontiguousarray(a=codebook.stage1_codes, dtype=np.float32))
+    # Ask for at most as many candidates as there are codes (FAISS fills the rest with -1)
+    _, candidates = index.search(
+        x=np.ascontiguousarray(a=vectors, dtype=np.float32),
+        k=min(candidate_count, len(codebook.stage1_codes)),
     )
+    return candidates
+
+
+def find_pixel_codes(
+    vectors: np.ndarray,
+    codebook: Codebook,
+    stage1_graph: Any | None = None,
+    candidate_count: int = STAGE1_CANDIDATES,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return each pixel's stage-1 code and stage-2 code (two IDs per pixel), the pair whose approximation is most similar to the pixel.
+
+    Each of the pixel's candidate_count most similar stage-1 codes is paired with the
+    stage-2 code nearest to what its mean leaves unexplained, and the pair whose scaled
+    approximation has the highest cosine similarity to the pixel wins. With one candidate
+    the pixel simply gets its most similar stage-1 code. Stage 2 is always searched exactly.
+    """
+    candidates: np.ndarray = find_stage1_candidates(
+        vectors=vectors,
+        codebook=codebook,
+        stage1_graph=stage1_graph,
+        candidate_count=candidate_count,
+    )
+    best_similarities: np.ndarray = np.full(shape=len(vectors), fill_value=-np.inf)
+    stage1_ids: np.ndarray = candidates[:, 0]
+    stage2_ids: np.ndarray = np.zeros(shape=len(vectors), dtype=np.int64)
+    for stage1_candidates in candidates.T:
+        # Find the stage-2 code nearest to what the candidate's mean leaves unexplained
+        means: np.ndarray = codebook.stage1_means[stage1_candidates]
+        stage2_candidates, _ = find_nearest_codes(
+            vectors=vectors - means, codes=codebook.stage2_codes, metric="euclidean"
+        )
+        # Score the pair by the cosine similarity of the pixel and its scaled approximation
+        approximations: np.ndarray = means + codebook.stage2_codes[stage2_candidates]
+        similarities: np.ndarray = np.sum(
+            a=vectors * approximations, axis=1
+        ) / np.linalg.norm(x=approximations, axis=1)
+        # Keep the pair where it beats the pairs of the candidates before
+        is_better: np.ndarray = similarities > best_similarities
+        stage1_ids = np.where(is_better, stage1_candidates, stage1_ids)
+        stage2_ids = np.where(is_better, stage2_candidates, stage2_ids)
+        best_similarities = np.where(is_better, similarities, best_similarities)
     return stage1_ids, stage2_ids
 
 
-def approximate_pixels(vectors: np.ndarray, codebook: Codebook) -> np.ndarray:
+def approximate_pixels(
+    vectors: np.ndarray, codebook: Codebook, candidate_count: int = STAGE1_CANDIDATES
+) -> np.ndarray:
     """Return each pixel's approximation (its stage-1 mean plus its stage-2 code) as a unit vector."""
     # Find each pixel's two codes
-    stage1_ids, stage2_ids = find_pixel_codes(vectors=vectors, codebook=codebook)
+    stage1_ids, stage2_ids = find_pixel_codes(
+        vectors=vectors, codebook=codebook, candidate_count=candidate_count
+    )
     # Add each pixel's stage-2 code to its stage-1 mean
     approximations: np.ndarray = (
         codebook.stage1_means[stage1_ids] + codebook.stage2_codes[stage2_ids]

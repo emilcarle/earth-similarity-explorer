@@ -140,6 +140,7 @@ stages:
         - evaluation.confidence
         - src/earth_similarity_explorer/settings.py:
             - TRAINING_SEED
+            - STAGE1_CANDIDATES
       outs:
         - data/training/${item}/codebooks
         - data/training/${item}/class_scores.parquet
@@ -184,6 +185,7 @@ stages:
             - HNSW_LINKS
             - HNSW_BUILD_CANDIDATES
             - HNSW_SEARCH_CANDIDATES
+            - STAGE1_CANDIDATES
             - CODES_NODATA
             - CODES_BANDS
             - CODES_GEOTIFF_OPTIONS
