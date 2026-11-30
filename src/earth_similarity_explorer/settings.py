@@ -151,3 +151,6 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", frozen=True)
 
     ee_project: str
+    # Training runs of the sweep that run side by side, each in its own process (3 suit
+    # the MacBook's 16 GB, since a 16 + 8 bit run holds about 1.5 GB)
+    training_workers: int = 3

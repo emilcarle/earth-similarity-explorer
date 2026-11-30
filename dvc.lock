@@ -340,8 +340,8 @@ stages:
       nfiles: 2
     - path: src/earth_similarity_explorer/codebook.py
       hash: md5
-      md5: ccc2f95d1f0bfc459956e451d4c110d3
-      size: 21188
+      md5: 351fec98dd4806858a04b0b4f03627c8
+      size: 21895
     - path: src/earth_similarity_explorer/earth_engine.py
       hash: md5
       md5: daa84083762173eee85d627bc59eabe1
@@ -408,8 +408,8 @@ stages:
       nfiles: 4
     - path: src/earth_similarity_explorer/codebook.py
       hash: md5
-      md5: ccc2f95d1f0bfc459956e451d4c110d3
-      size: 21188
+      md5: 351fec98dd4806858a04b0b4f03627c8
+      size: 21895
     - path: src/earth_similarity_explorer/earth_engine.py
       hash: md5
       md5: daa84083762173eee85d627bc59eabe1
@@ -474,8 +474,8 @@ stages:
       size: 6509
     - path: data/training/schlehdorf/runs.csv
       hash: md5
-      md5: 1d4eee276d52d518e03fa05e4ebe4e62
-      size: 2072
+      md5: db6b35bec61bdc4fd8b677342e46ff34
+      size: 2073
   assignment@schlehdorf:
     cmd: uv run python -m earth_similarity_explorer.assignment schlehdorf
     deps:
@@ -503,8 +503,8 @@ stages:
       nfiles: 6
     - path: data/training/schlehdorf/runs.csv
       hash: md5
-      md5: 1d4eee276d52d518e03fa05e4ebe4e62
-      size: 2072
+      md5: db6b35bec61bdc4fd8b677342e46ff34
+      size: 2073
     - path: src/earth_similarity_explorer/assignment.py
       hash: md5
       md5: bd4f1318429cd7557c05b9ea26d0dc6f
@@ -515,8 +515,8 @@ stages:
       size: 4065
     - path: src/earth_similarity_explorer/codebook.py
       hash: md5
-      md5: ccc2f95d1f0bfc459956e451d4c110d3
-      size: 21188
+      md5: 351fec98dd4806858a04b0b4f03627c8
+      size: 21895
     - path: src/earth_similarity_explorer/earth_engine.py
       hash: md5
       md5: daa84083762173eee85d627bc59eabe1
@@ -557,7 +557,7 @@ stages:
       size: 219962
     - path: data/codebook/schlehdorf/metrics.json
       hash: md5
-      md5: dadf58da2d6d63fc8eabba964b0c7649
+      md5: 57a692e26c50876ab172d89940f196c7
       size: 751
     - path: data/codebook/schlehdorf/stage1_codes.parquet
       hash: md5

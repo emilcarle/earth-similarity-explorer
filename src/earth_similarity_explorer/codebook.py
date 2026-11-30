@@ -7,15 +7,16 @@ length, and gets the pair of codes whose approximation is most similar to it. k-
 the nearest-code search run on FAISS.
 
 The training stage (main) trains one codebook per split of the pixel ID's bits and per
-sample pool, the sweep, and scores each by its approximation error and by how well it
-finds the evaluation classes compared with the raw search. It writes every run's
-codebook, settings and scores.
+sample pool, the sweep, in parallel processes, and scores each by its approximation error
+and by how well it finds the evaluation classes compared with the raw search. It writes
+every run's codebook, settings and scores.
 
 Run from the project root with uv run python -m earth_similarity_explorer.codebook <area id>
 """
 
 import argparse
 import time
+from concurrent.futures import Future, ProcessPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -51,6 +52,7 @@ from earth_similarity_explorer.settings import (
     STAGE1_CANDIDATES,
     TRAINING_DIR,
     TRAINING_SEED,
+    Settings,
 )
 
 
@@ -325,17 +327,13 @@ def score_codebook(
     return class_queries.drop(columns=EMBEDDING_BANDS).join(other=class_answers)
 
 
-def main() -> None:
-    """Train a codebook per split and sample pool, score each by its approximation error and class retrieval, and write all runs."""
-    # Read the area config from the command line, and the area's parameters
-    config, _ = load_area_from_command_line(
-        parser=argparse.ArgumentParser(
-            description="Train one area's codebooks and score each of them."
-        )
-    )
-    area_id: str = config.id
-    params: Params = load_params(overrides=config.overrides)
-    rng: np.random.Generator = np.random.default_rng(seed=TRAINING_SEED)
+def train_and_score_run(
+    area_id: str, params: Params, alpha: float, stage1_bits: int
+) -> tuple[dict[str, Any], pd.DataFrame, pd.DataFrame]:
+    """Train and score the codebook of one split and sample pool, write it, and return its row of the runs table, its class scores and its k-means errors.
+
+    Every run reads its own inputs, since it runs in a process of its own.
+    """
     # Read the evaluation pixels and the benchmark's queries and class labels
     evaluation: pd.DataFrame = pd.read_parquet(
         path=SAMPLES_DIR / area_id / EVALUATION_PIXELS_FILE,
@@ -352,7 +350,7 @@ def main() -> None:
         band_percentiles=params.evaluation.band_percentiles,
     )
     # Average the scan codebook's error per band (a pixel's rarity is its error to the
-    # nearest scan code), against which each run's error is measured
+    # nearest scan code), against which the run's error is measured
     scan_errors: pd.Series = evaluation["rarity"].groupby(by=evaluation_bands).mean()
     class_queries: pd.DataFrame = pd.read_parquet(
         path=BENCHMARK_DIR / area_id / CLASS_QUERIES_FILE
@@ -367,130 +365,167 @@ def main() -> None:
         )
         for class_name, labelled in class_labels.groupby(by="class_name")
     }
+
+    # Split the pixel ID's bits. The largest stage-1 ID stays free, since it marks
+    # pixels outside the area
+    run_name: str = f"bits{stage1_bits}_alpha{alpha:g}"
+    stage2_bits: int = params.sweep.id_bits - stage1_bits
+    stage1_code_count: int = 2**stage1_bits - 1
+    stage2_code_count: int = 2**stage2_bits
+    sample_size: int = params.sample.points_per_code * stage1_code_count
+    # Read the start of the pool of sample pixels drawn with weight rarity^alpha, which
+    # is a sample of that size
+    sample: np.ndarray = decode_vectors(
+        stored=pd.read_parquet(
+            path=SAMPLES_DIR / area_id / f"{POOL_FILE_PREFIX}{alpha:g}.parquet",
+            columns=EMBEDDING_BANDS,
+        ).to_numpy()[:sample_size]
+    )
+    training_start: float = time.perf_counter()
+    codebook, run_errors = train_codebook(
+        sample=sample,
+        stage1_code_count=stage1_code_count,
+        stage2_code_count=stage2_code_count,
+        tolerance=params.sweep.tolerance,
+        max_iterations=params.sweep.max_iterations,
+        seed=TRAINING_SEED,
+    )
+    # Count the iterations each stage ran until it stopped
+    iterations_run: pd.Series = run_errors.groupby(by="stage").size()
+    scoring_start: float = time.perf_counter()
+    # Approximate the evaluation pixels, which every query is compared with
+    approximated_evaluation: np.ndarray = approximate_pixels(
+        vectors=evaluation_vectors, codebook=codebook
+    )
+    # Measure how far the approximations lie from the pixels in each rarity band
+    approximation_errors: pd.Series = get_approximation_errors(
+        vectors=evaluation_vectors,
+        approximations=approximated_evaluation,
+        bands=evaluation_bands,
+    )
+    # Score the run's error relative to the scan codebook, which selects the winner
+    relative_error: float = get_relative_error(
+        approximation_errors=approximation_errors, scan_errors=scan_errors
+    )
+    # Answer every class query with the codebook
+    run_class_scores: pd.DataFrame = score_codebook(
+        codebook=codebook,
+        approximated_evaluation=approximated_evaluation,
+        class_queries=class_queries,
+        is_class=is_class,
+        score_bins=params.evaluation.score_bins,
+    )
+    # Calculate C and the range it would likely fall in with other queries, from the
+    # same resamples in every run, so a run's interval doesn't depend on the runs before it
+    class_retrieval_low, class_retrieval_high = get_class_retrieval_interval(
+        class_scores=run_class_scores,
+        resamples=params.evaluation.bootstrap_resamples,
+        confidence=params.evaluation.confidence,
+        rng=np.random.default_rng(seed=TRAINING_SEED),
+    )
+    # Write the run's codebook, named after the run
+    np.savez(
+        file=TRAINING_DIR / area_id / RUN_CODEBOOKS_DIR / f"{run_name}.npz",
+        stage1_codes=codebook.stage1_codes,
+        stage1_means=codebook.stage1_means,
+        stage2_codes=codebook.stage2_codes,
+    )
+    print(
+        f"{run_name} ({stage1_bits} + {stage2_bits} bits): "
+        f"relative approximation error {relative_error:.3f}",
+        flush=True,
+    )
+    # Return the run's settings, its scores in total, per band and per class, and its
+    # times, then its answers to the class queries and its k-means errors
+    run: dict[str, Any] = {
+        "run": run_name,
+        "stage1_bits": stage1_bits,
+        "stage2_bits": stage2_bits,
+        "stage1_codes": stage1_code_count,
+        "stage2_codes": stage2_code_count,
+        "vector_count": stage1_code_count + stage2_code_count,
+        "alpha": alpha,
+        "sample_pixels": sample_size,
+        "tolerance": params.sweep.tolerance,
+        "max_iterations": params.sweep.max_iterations,
+        "stage1_iterations": iterations_run[1],
+        "stage2_iterations": iterations_run[2],
+        "seed": TRAINING_SEED,
+        "relative_approximation_error": relative_error,
+        "class_retrieval": get_class_retrieval_score(class_scores=run_class_scores),
+        "class_retrieval_low": class_retrieval_low,
+        "class_retrieval_high": class_retrieval_high,
+        **{
+            f"approximation_error_{band}": error
+            for band, error in approximation_errors.items()
+        },
+        **{
+            f"class_ratio_{class_name}": ratio
+            for class_name, ratio in get_class_ratios(
+                class_scores=run_class_scores
+            ).items()
+        },
+        "training_seconds": scoring_start - training_start,
+        "scoring_seconds": time.perf_counter() - scoring_start,
+    }
+    return (
+        run,
+        run_class_scores.assign(run=run_name),
+        run_errors.assign(run=run_name),
+    )
+
+
+def main() -> None:
+    """Train a codebook per split and sample pool in parallel processes, score each by its approximation error and class retrieval, and write all runs."""
+    # Read the area config from the command line, and the area's parameters
+    config, _ = load_area_from_command_line(
+        parser=argparse.ArgumentParser(
+            description="Train one area's codebooks and score each of them."
+        )
+    )
+    area_id: str = config.id
+    params: Params = load_params(overrides=config.overrides)
     out_dir: Path = TRAINING_DIR / area_id
     (out_dir / RUN_CODEBOOKS_DIR).mkdir(parents=True, exist_ok=True)
 
-    runs: list[dict[str, Any]] = []
-    class_scores: list[pd.DataFrame] = []
-    errors: list[pd.DataFrame] = []
-    for alpha in params.sample.alphas:
-        # Read the pool of sample pixels drawn with weight rarity^alpha
-        pool: np.ndarray = decode_vectors(
-            stored=pd.read_parquet(
-                path=SAMPLES_DIR / area_id / f"{POOL_FILE_PREFIX}{alpha:g}.parquet",
-                columns=EMBEDDING_BANDS,
-            ).to_numpy()
-        )
-        for stage1_bits in params.sweep.stage1_bits:
-            # Split the pixel ID's bits. The largest stage-1 ID stays free, since it marks
-            # pixels outside the area
-            run_name: str = f"bits{stage1_bits}_alpha{alpha:g}"
-            stage2_bits: int = params.sweep.id_bits - stage1_bits
-            stage1_code_count: int = 2**stage1_bits - 1
-            stage2_code_count: int = 2**stage2_bits
-            sample_size: int = params.sample.points_per_code * stage1_code_count
-            # Train on the start of the pool, which is a sample of that size
-            training_start: float = time.perf_counter()
-            codebook, run_errors = train_codebook(
-                sample=pool[:sample_size],
-                stage1_code_count=stage1_code_count,
-                stage2_code_count=stage2_code_count,
-                tolerance=params.sweep.tolerance,
-                max_iterations=params.sweep.max_iterations,
-                seed=TRAINING_SEED,
+    # List the runs, one per sample pool and split
+    run_settings: list[tuple[float, int]] = [
+        (alpha, stage1_bits)
+        for alpha in params.sample.alphas
+        for stage1_bits in params.sweep.stage1_bits
+    ]
+    # Train and score the runs in parallel processes, the largest splits first, so
+    # that no long run starts last
+    with ProcessPoolExecutor(max_workers=Settings().training_workers) as executor:
+        started_runs: dict[tuple[float, int], Future] = {
+            (alpha, stage1_bits): executor.submit(
+                train_and_score_run,
+                area_id=area_id,
+                params=params,
+                alpha=alpha,
+                stage1_bits=stage1_bits,
             )
-            # Count the iterations each stage ran until it stopped
-            iterations_run: pd.Series = run_errors.groupby(by="stage").size()
-            scoring_start: float = time.perf_counter()
-            # Approximate the evaluation pixels, which every query is compared with
-            approximated_evaluation: np.ndarray = approximate_pixels(
-                vectors=evaluation_vectors, codebook=codebook
+            for alpha, stage1_bits in sorted(
+                run_settings, key=lambda setting: setting[1], reverse=True
             )
-            # Measure how far the approximations lie from the pixels in each rarity band
-            approximation_errors: pd.Series = get_approximation_errors(
-                vectors=evaluation_vectors,
-                approximations=approximated_evaluation,
-                bands=evaluation_bands,
-            )
-            # Score the run's error relative to the scan codebook, which selects the winner
-            relative_error: float = get_relative_error(
-                approximation_errors=approximation_errors, scan_errors=scan_errors
-            )
-            # Answer every class query with the codebook
-            run_class_scores: pd.DataFrame = score_codebook(
-                codebook=codebook,
-                approximated_evaluation=approximated_evaluation,
-                class_queries=class_queries,
-                is_class=is_class,
-                score_bins=params.evaluation.score_bins,
-            )
-            # Calculate C and the range it would likely fall in with other queries
-            class_retrieval_low, class_retrieval_high = get_class_retrieval_interval(
-                class_scores=run_class_scores,
-                resamples=params.evaluation.bootstrap_resamples,
-                confidence=params.evaluation.confidence,
-                rng=rng,
-            )
-            # Write the run's codebook, named after the run
-            np.savez(
-                file=out_dir / RUN_CODEBOOKS_DIR / f"{run_name}.npz",
-                stage1_codes=codebook.stage1_codes,
-                stage1_means=codebook.stage1_means,
-                stage2_codes=codebook.stage2_codes,
-            )
-            # Record the run's settings, its scores in total, per band and per class, and its times
-            runs.append(
-                {
-                    "run": run_name,
-                    "stage1_bits": stage1_bits,
-                    "stage2_bits": stage2_bits,
-                    "stage1_codes": stage1_code_count,
-                    "stage2_codes": stage2_code_count,
-                    "vector_count": stage1_code_count + stage2_code_count,
-                    "alpha": alpha,
-                    "sample_pixels": sample_size,
-                    "tolerance": params.sweep.tolerance,
-                    "max_iterations": params.sweep.max_iterations,
-                    "stage1_iterations": iterations_run[1],
-                    "stage2_iterations": iterations_run[2],
-                    "seed": TRAINING_SEED,
-                    "relative_approximation_error": relative_error,
-                    "class_retrieval": get_class_retrieval_score(
-                        class_scores=run_class_scores
-                    ),
-                    "class_retrieval_low": class_retrieval_low,
-                    "class_retrieval_high": class_retrieval_high,
-                    **{
-                        f"approximation_error_{band}": error
-                        for band, error in approximation_errors.items()
-                    },
-                    **{
-                        f"class_ratio_{class_name}": ratio
-                        for class_name, ratio in get_class_ratios(
-                            class_scores=run_class_scores
-                        ).items()
-                    },
-                    "training_seconds": scoring_start - training_start,
-                    "scoring_seconds": time.perf_counter() - scoring_start,
-                }
-            )
-            class_scores.append(run_class_scores.assign(run=run_name))
-            errors.append(run_errors.assign(run=run_name))
-            print(
-                f"{run_name} ({stage1_bits} + {stage2_bits} bits): "
-                f"relative approximation error {relative_error:.3f}",
-                flush=True,
-            )
+        }
+        # Collect the results in the order of the list, so the runs table keeps it
+        results: list[tuple[dict[str, Any], pd.DataFrame, pd.DataFrame]] = [
+            started_runs[setting].result() for setting in run_settings
+        ]
 
     # Write the runs, every run's k-means errors and every run's answer to every class query
-    pd.DataFrame(data=runs).to_csv(path_or_buf=out_dir / RUNS_FILE, index=False)
-    pd.concat(objs=errors, ignore_index=True)[
+    pd.DataFrame(data=[run for run, _, _ in results]).to_csv(
+        path_or_buf=out_dir / RUNS_FILE, index=False
+    )
+    pd.concat(objs=[run_errors for _, _, run_errors in results], ignore_index=True)[
         ["run", "stage", "iteration", "error"]
     ].to_csv(path_or_buf=out_dir / KMEANS_ERRORS_FILE, index=False)
-    pd.concat(objs=class_scores, ignore_index=True).to_parquet(
-        path=out_dir / CLASS_SCORES_FILE, index=False
-    )
-    print(f"Wrote {len(runs)} runs to {out_dir}", flush=True)
+    pd.concat(
+        objs=[run_class_scores for _, run_class_scores, _ in results],
+        ignore_index=True,
+    ).to_parquet(path=out_dir / CLASS_SCORES_FILE, index=False)
+    print(f"Wrote {len(results)} runs to {out_dir}", flush=True)
 
 
 if __name__ == "__main__":
