@@ -124,6 +124,9 @@ stages:
         - src/earth_similarity_explorer/codebook.py
         - src/earth_similarity_explorer/fidelity.py
         - src/earth_similarity_explorer/params.py
+        # For decode_vectors and decode_int8, since the tables store int8 values
+        - src/earth_similarity_explorer/pixel_extraction.py
+        - src/earth_similarity_explorer/earth_engine.py
         # For the area's overrides of the parameters
         - areas/${item}.yaml
         # The evaluation pixels and sample pools, and the benchmark's queries and labels
@@ -141,6 +144,8 @@ stages:
         - src/earth_similarity_explorer/settings.py:
             - TRAINING_SEED
             - STAGE1_CANDIDATES
+            - EXPORT_INT8_SCALE
+            - EXPORT_INT8_NODATA
       outs:
         - data/training/${item}/codebooks
         - data/training/${item}/class_scores.parquet

@@ -35,6 +35,7 @@ from earth_similarity_explorer.fidelity import (
     get_relative_error,
 )
 from earth_similarity_explorer.params import Params, load_params
+from earth_similarity_explorer.pixel_extraction import decode_vectors
 from earth_similarity_explorer.settings import (
     BENCHMARK_DIR,
     CLASS_LABELS_FILE,
@@ -313,7 +314,8 @@ def score_codebook(
     class_answers: pd.DataFrame = get_class_answers(
         class_names=class_queries["class_name"],
         query_vectors=approximate_pixels(
-            vectors=class_queries[EMBEDDING_BANDS].to_numpy(), codebook=codebook
+            vectors=decode_vectors(stored=class_queries[EMBEDDING_BANDS].to_numpy()),
+            codebook=codebook,
         ),
         evaluation_vectors=approximated_evaluation,
         is_class=is_class,
@@ -340,7 +342,9 @@ def main() -> None:
         columns=["pixel_id", "rarity", *EMBEDDING_BANDS],
     )
     evaluation_ids: np.ndarray = evaluation["pixel_id"].to_numpy()
-    evaluation_vectors: np.ndarray = evaluation[EMBEDDING_BANDS].to_numpy()
+    evaluation_vectors: np.ndarray = decode_vectors(
+        stored=evaluation[EMBEDDING_BANDS].to_numpy()
+    )
     # Give every evaluation pixel its rarity band, over which the approximation error
     # is averaged
     evaluation_bands: np.ndarray = get_rarity_bands(
@@ -371,10 +375,12 @@ def main() -> None:
     errors: list[pd.DataFrame] = []
     for alpha in params.sample.alphas:
         # Read the pool of sample pixels drawn with weight rarity^alpha
-        pool: np.ndarray = pd.read_parquet(
-            path=SAMPLES_DIR / area_id / f"{POOL_FILE_PREFIX}{alpha:g}.parquet",
-            columns=EMBEDDING_BANDS,
-        ).to_numpy()
+        pool: np.ndarray = decode_vectors(
+            stored=pd.read_parquet(
+                path=SAMPLES_DIR / area_id / f"{POOL_FILE_PREFIX}{alpha:g}.parquet",
+                columns=EMBEDDING_BANDS,
+            ).to_numpy()
+        )
         for stage1_bits in params.sweep.stage1_bits:
             # Split the pixel ID's bits. The largest stage-1 ID stays free, since it marks
             # pixels outside the area

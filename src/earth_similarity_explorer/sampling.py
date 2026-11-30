@@ -17,8 +17,9 @@ from earth_similarity_explorer.codebook import find_nearest_codes, train_codes
 from earth_similarity_explorer.config import load_area_from_command_line
 from earth_similarity_explorer.params import Params, load_params
 from earth_similarity_explorer.pixel_extraction import (
-    add_vectors,
+    add_stored_values,
     decode_tile,
+    decode_vectors,
     draw_held_out,
     draw_pools,
     extract_pixels,
@@ -56,8 +57,8 @@ def write_pixel_tables(
     tile_dirs: list[Path],
     offsets: np.ndarray,
 ) -> None:
-    """Write one Parquet table per path with its pixels' ID, rarity and vector."""
-    tables_with_vectors: list[pd.DataFrame] = add_vectors(
+    """Write one Parquet table per path with its pixels' ID, rarity and stored int8 values."""
+    tables_with_values: list[pd.DataFrame] = add_stored_values(
         tables=[
             pd.DataFrame(data={"pixel_id": pixel_ids, "rarity": rarity[pixel_ids]})
             for pixel_ids in tables.values()
@@ -65,7 +66,7 @@ def write_pixel_tables(
         tile_dirs=tile_dirs,
         offsets=offsets,
     )
-    for path, table in zip(tables, tables_with_vectors, strict=True):
+    for path, table in zip(tables, tables_with_values, strict=True):
         table.to_parquet(path=path, index=False)
 
 
@@ -96,8 +97,10 @@ def main() -> None:
     )
 
     # Train the scan codes on the pilot (spherical, since pixels are unit vectors)
-    pilot_vectors: np.ndarray = extract_pixels(
-        pixel_ids=pilot_pixels, tile_dirs=tile_dirs, offsets=offsets
+    pilot_vectors: np.ndarray = decode_vectors(
+        stored=extract_pixels(
+            pixel_ids=pilot_pixels, tile_dirs=tile_dirs, offsets=offsets
+        )
     )
     scan_codes, _ = train_codes(
         vectors=pilot_vectors,

@@ -51,18 +51,23 @@ def get_inside_mask(stored: np.ndarray) -> np.ndarray:
     return stored[0] != EXPORT_INT8_NODATA
 
 
+def decode_vectors(stored: np.ndarray) -> np.ndarray:
+    """Return the unit vectors (pixels × bands, float32) of pixels from their stored int8 values (pixels × bands)."""
+    # Decode the values row by row in memory (a table's columns come column by column),
+    # so that a pixel's length is summed in the same order wherever it comes from
+    vectors: np.ndarray = decode_int8(stored=np.ascontiguousarray(a=stored))
+    # Rescale to unit length, since decoding rounds each value to float32
+    vectors /= np.linalg.norm(x=vectors, axis=1, keepdims=True)
+    return vectors
+
+
 def decode_tile(stored: np.ndarray) -> np.ndarray:
     """Return the unit vectors of a tile's pixels inside the area.
 
     The vectors (pixels × bands, float32) are in row-major order, the order of the
     global pixel IDs inside the tile.
     """
-    vectors: np.ndarray = decode_int8(
-        stored=stored[:, get_inside_mask(stored=stored)].T
-    )
-    # Rescale to unit length, since decoding rounds each value to float32
-    vectors /= np.linalg.norm(x=vectors, axis=1, keepdims=True)
-    return vectors
+    return decode_vectors(stored=stored[:, get_inside_mask(stored=stored)].T)
 
 
 def get_pixel_offsets(tile_dirs: list[Path]) -> np.ndarray:
@@ -83,12 +88,12 @@ def get_pixel_offsets(tile_dirs: list[Path]) -> np.ndarray:
 def extract_pixels(
     pixel_ids: np.ndarray, tile_dirs: list[Path], offsets: np.ndarray
 ) -> np.ndarray:
-    """Return the unit vectors of the pixels with these IDs, in the order of the IDs.
+    """Return the stored int8 values (pixels × bands) of the pixels with these IDs, in the order of the IDs.
 
     Each tile is read once, and only if it holds one of the pixels.
     """
-    vectors: np.ndarray = np.empty(
-        shape=(len(pixel_ids), len(EMBEDDING_BANDS)), dtype=np.float32
+    stored_values: np.ndarray = np.empty(
+        shape=(len(pixel_ids), len(EMBEDDING_BANDS)), dtype=np.int8
     )
     # Sort the IDs, so the pixels of each tile form one run
     order: np.ndarray = np.argsort(a=pixel_ids)
@@ -100,28 +105,31 @@ def extract_pixels(
         )
         if start == stop:
             continue
-        tile_vectors: np.ndarray = decode_tile(stored=read_tile(tile_dir=tile_dir)[0])
+        # Keep the tile's pixels inside the area, one row per pixel in pixel ID order
+        stored: np.ndarray = read_tile(tile_dir=tile_dir)[0]
+        tile_values: np.ndarray = stored[:, get_inside_mask(stored=stored)].T
         # Subtract the tile's first ID to index its inside pixels
         local: np.ndarray = sorted_ids[start:stop] - offsets[tile]
-        vectors[order[start:stop]] = tile_vectors[local]
-    return vectors
+        stored_values[order[start:stop]] = tile_values[local]
+    return stored_values
 
 
-def add_vectors(
+def add_stored_values(
     tables: list[pd.DataFrame], tile_dirs: list[Path], offsets: np.ndarray
 ) -> list[pd.DataFrame]:
-    """Return the tables with the vector of each row's pixel_id added as columns A00 to A63.
+    """Return the tables with the stored int8 values of each row's pixel_id added as columns A00 to A63.
 
     The pixels of all tables are extracted together, in one pass over the tiles.
+    decode_vectors turns the columns into unit vectors.
     """
-    vectors: np.ndarray = extract_pixels(
+    stored_values: np.ndarray = extract_pixels(
         pixel_ids=np.concatenate([table["pixel_id"].to_numpy() for table in tables]),
         tile_dirs=tile_dirs,
         offsets=offsets,
     )
-    # Split the vectors into one block per table, in the order of the tables
+    # Split the values into one block per table, in the order of the tables
     blocks: list[np.ndarray] = np.split(
-        ary=vectors,
+        ary=stored_values,
         indices_or_sections=np.cumsum([len(table) for table in tables])[:-1],
     )
     return [

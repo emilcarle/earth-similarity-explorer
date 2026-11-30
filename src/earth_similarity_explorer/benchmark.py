@@ -23,7 +23,8 @@ from earth_similarity_explorer.config import load_area_from_command_line
 from earth_similarity_explorer.fidelity import get_class_answers
 from earth_similarity_explorer.params import EvaluationParams, load_params
 from earth_similarity_explorer.pixel_extraction import (
-    add_vectors,
+    add_stored_values,
+    decode_vectors,
     get_inside_mask,
     get_pixel_offsets,
     list_tile_dirs,
@@ -128,7 +129,9 @@ def main() -> None:
         columns=["pixel_id", *EMBEDDING_BANDS],
     )
     evaluation_ids: np.ndarray = evaluation["pixel_id"].to_numpy()
-    evaluation_vectors: np.ndarray = evaluation[EMBEDDING_BANDS].to_numpy()
+    evaluation_vectors: np.ndarray = decode_vectors(
+        stored=evaluation[EMBEDDING_BANDS].to_numpy()
+    )
 
     class_queries: list[pd.DataFrame] = []
     is_class: dict[str, np.ndarray] = {}
@@ -165,8 +168,8 @@ def main() -> None:
             flush=True,
         )
 
-    # Add the queries' raw vectors
-    class_table: pd.DataFrame = add_vectors(
+    # Add the queries' stored values
+    class_table: pd.DataFrame = add_stored_values(
         tables=[pd.concat(objs=class_queries, ignore_index=True)],
         tile_dirs=tile_dirs,
         offsets=get_pixel_offsets(tile_dirs=tile_dirs),
@@ -176,7 +179,9 @@ def main() -> None:
     class_table = class_table.join(
         other=get_class_answers(
             class_names=class_table["class_name"],
-            query_vectors=class_table[EMBEDDING_BANDS].to_numpy(),
+            query_vectors=decode_vectors(
+                stored=class_table[EMBEDDING_BANDS].to_numpy()
+            ),
             evaluation_vectors=evaluation_vectors,
             is_class=is_class,
             score_bins=params.score_bins,

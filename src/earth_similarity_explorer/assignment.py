@@ -30,6 +30,7 @@ from earth_similarity_explorer.config import load_area_from_command_line
 from earth_similarity_explorer.params import load_params
 from earth_similarity_explorer.pixel_extraction import (
     decode_tile,
+    decode_vectors,
     get_inside_mask,
     list_tile_dirs,
     read_tile,
@@ -186,9 +187,12 @@ def main() -> None:
 
     # Check the graph against exact search on the evaluation pixels (the share of the
     # pixels that get the same stage-1 code)
-    evaluation_vectors: np.ndarray = pd.read_parquet(
-        path=SAMPLES_DIR / area_id / EVALUATION_PIXELS_FILE, columns=EMBEDDING_BANDS
-    ).to_numpy()
+    evaluation_vectors: np.ndarray = decode_vectors(
+        stored=pd.read_parquet(
+            path=SAMPLES_DIR / area_id / EVALUATION_PIXELS_FILE,
+            columns=EMBEDDING_BANDS,
+        ).to_numpy()
+    )
     graph_ids, _ = find_pixel_codes(
         vectors=evaluation_vectors, codebook=codebook, stage1_graph=stage1_graph
     )
