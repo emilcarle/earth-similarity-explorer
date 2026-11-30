@@ -86,7 +86,7 @@ stages:
   benchmark:
     foreach: ${areas}
     do:
-      desc: Build the benchmark that models are scored on, the class and band queries with the raw search's answers and the class labels of the evaluation pixels
+      desc: Build the benchmark that models are scored on, the class queries with the raw search's answers and the class labels of the evaluation pixels
       cmd: uv run python -m earth_similarity_explorer.benchmark ${item}
       deps:
         - src/earth_similarity_explorer/benchmark.py
@@ -107,9 +107,6 @@ stages:
       params:
         - evaluation.max_queries_per_class
         - evaluation.max_queries_per_polygon
-        - evaluation.band_percentiles
-        - evaluation.queries_per_band
-        - evaluation.shares_percent
         - evaluation.score_bins
         - src/earth_similarity_explorer/settings.py:
             - BENCHMARK_SEED
@@ -121,12 +118,15 @@ stages:
   training:
     foreach: ${areas}
     do:
-      desc: Train one two-stage codebook per split and sample pool (the sweep) and score each against the raw search
+      desc: Train one two-stage codebook per split and sample pool (the sweep) and score each by its approximation error and its class retrieval
       cmd: uv run python -m earth_similarity_explorer.codebook ${item}
       deps:
         - src/earth_similarity_explorer/codebook.py
         - src/earth_similarity_explorer/fidelity.py
         - src/earth_similarity_explorer/params.py
+        # For decode_vectors and decode_int8, since the tables store int8 values
+        - src/earth_similarity_explorer/pixel_extraction.py
+        - src/earth_similarity_explorer/earth_engine.py
         # For the area's overrides of the parameters
         - areas/${item}.yaml
         # The evaluation pixels and sample pools, and the benchmark's queries and labels
@@ -136,22 +136,29 @@ stages:
         - sample.points_per_code
         - sample.alphas
         - sweep
-        - evaluation.shares_percent
+        # The rarity bands that the approximation error is averaged over
+        - evaluation.band_percentiles
         - evaluation.score_bins
         - evaluation.bootstrap_resamples
         - evaluation.confidence
         - src/earth_similarity_explorer/settings.py:
             - TRAINING_SEED
+            - STAGE1_CANDIDATES
+            - EXPORT_INT8_SCALE
+            - EXPORT_INT8_NODATA
       outs:
         - data/training/${item}/codebooks
         - data/training/${item}/class_scores.parquet
-        - data/training/${item}/band_scores.parquet
+        # Every run's k-means error per stage and iteration, kept in git like runs.csv
+        - data/training/${item}/kmeans_errors.csv:
+            cache: false
       plots:
-        # One row per run with its settings and scores, F against the vectors per click
+        # One row per run with its settings and scores, the relative approximation error
+        # against the vectors per click
         - data/training/${item}/runs.csv:
             cache: false
             x: vector_count
-            y: fidelity
+            y: relative_approximation_error
             template: scatter
 
   assignment:
@@ -183,6 +190,7 @@ stages:
             - HNSW_LINKS
             - HNSW_BUILD_CANDIDATES
             - HNSW_SEARCH_CANDIDATES
+            - STAGE1_CANDIDATES
             - CODES_NODATA
             - CODES_BANDS
             - CODES_GEOTIFF_OPTIONS

@@ -1,8 +1,9 @@
-"""Assignment of all pixels to its codebook codes in the winning codebook.
+"""Assignment of every pixel to its pair of codes in the winning codebook.
 
 The assignment stage chooses the winner among the training runs and writes its settings
-and scores as the area's metrics. It then finds every pixel's stage-1 codet hrough an
-HNSW graph and its stage-2 code exactly.
+and scores as the area's metrics. It then gives every pixel the pair of codes whose
+approximation is most similar to it, trying the stage-1 codes an HNSW graph finds most
+similar, each with its exact stage-2 code.
 
 Run from the project root with uv run python -m earth_similarity_explorer.assignment <area id>
 """
@@ -29,6 +30,7 @@ from earth_similarity_explorer.config import load_area_from_command_line
 from earth_similarity_explorer.params import load_params
 from earth_similarity_explorer.pixel_extraction import (
     decode_tile,
+    decode_vectors,
     get_inside_mask,
     list_tile_dirs,
     read_tile,
@@ -57,9 +59,9 @@ from earth_similarity_explorer.settings import (
 
 # WINNER
 def get_best_model(runs: pd.DataFrame) -> pd.Series:
-    """Return the training run with the highest fidelity score, the first listed if several tie."""
-    # argmax gives the position of the first highest score
-    return runs.iloc[int(runs["fidelity"].to_numpy().argmax())]
+    """Return the training run with the lowest relative approximation error, the first listed if several tie."""
+    # argmin gives the position of the first lowest error
+    return runs.iloc[int(runs["relative_approximation_error"].to_numpy().argmin())]
 
 
 # PIXEL CODES
@@ -185,9 +187,12 @@ def main() -> None:
 
     # Check the graph against exact search on the evaluation pixels (the share of the
     # pixels that get the same stage-1 code)
-    evaluation_vectors: np.ndarray = pd.read_parquet(
-        path=SAMPLES_DIR / area_id / EVALUATION_PIXELS_FILE, columns=EMBEDDING_BANDS
-    ).to_numpy()
+    evaluation_vectors: np.ndarray = decode_vectors(
+        stored=pd.read_parquet(
+            path=SAMPLES_DIR / area_id / EVALUATION_PIXELS_FILE,
+            columns=EMBEDDING_BANDS,
+        ).to_numpy()
+    )
     graph_ids, _ = find_pixel_codes(
         vectors=evaluation_vectors, codebook=codebook, stage1_graph=stage1_graph
     )
@@ -200,9 +205,8 @@ def main() -> None:
     metrics["stage1_agreement"] = stage1_agreement
     metrics.to_json(path_or_buf=out_dir / METRICS_FILE, indent=2)
     print(
-        f"Winner {winner['run']} with F {winner['fidelity']:.3f} "
-        f"({winner['fidelity_low']:.3f}–{winner['fidelity_high']:.3f}), "
-        f"graph agrees with exact search on {stage1_agreement:.2%} of the evaluation pixels",
+        f"Winner {winner['run']} with relative approximation error "
+        f"{winner['relative_approximation_error']:.3f}, graph agrees with exact search on {stage1_agreement:.2%} of the evaluation pixels",
         flush=True,
     )
 

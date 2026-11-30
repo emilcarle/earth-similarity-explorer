@@ -27,20 +27,21 @@ EMBEDDINGS_DIR: Path = DATA_DIR / "embeddings"
 SAMPLES_DIR: Path = DATA_DIR / "samples"
 EVALUATION_PIXELS_FILE: str = "evaluation.parquet"
 POOL_FILE_PREFIX: str = "alpha_"
-# The benchmark stage writes one folder per area, with the class and band queries and
-# their raw search answers, and the class labels of the evaluation pixels
+# The benchmark stage writes one folder per area, with the class queries and their raw
+# search answers, and the class labels of the evaluation pixels
 BENCHMARK_DIR: Path = DATA_DIR / "benchmark"
 CLASS_QUERIES_FILE: str = "class_queries.parquet"
-BAND_QUERIES_FILE: str = "band_queries.parquet"
 CLASS_LABELS_FILE: str = "class_labels.parquet"
 # The training stage writes one folder per area, with the table of all runs (a DVC plots
 # file), every run's codebook in a subfolder, named after the run, and every run's
-# answer to every query
+# answer to every class query
 TRAINING_DIR: Path = DATA_DIR / "training"
 RUNS_FILE: str = "runs.csv"
+# Every run's k-means error at every iteration of both stages, to see where the training
+# stopped
+KMEANS_ERRORS_FILE: str = "kmeans_errors.csv"
 RUN_CODEBOOKS_DIR: str = "codebooks"
 CLASS_SCORES_FILE: str = "class_scores.parquet"
-BAND_SCORES_FILE: str = "band_scores.parquet"
 # The assignment stage writes one folder per area, with the winning codebook's settings
 # and scores (a DVC metrics file)
 CODEBOOK_DIR: Path = DATA_DIR / "codebook"
@@ -129,6 +130,9 @@ HNSW_LINKS: int = 32
 # candidates find the most similar code more often and take longer
 HNSW_BUILD_CANDIDATES: int = 40
 HNSW_SEARCH_CANDIDATES: int = 64
+# A pixel tries this many of its most similar stage-1 codes, each with its best stage-2
+# code, and keeps the pair whose approximation is most similar to it
+STAGE1_CANDIDATES: int = 8
 # Segment IDs are packed into 24 bits (R, G, B), and the largest value marks "no segment".
 # A codebook splits these bits between its stage-1 code and its stage-2 code
 CODE_ID_BITS: int = 24
@@ -147,3 +151,6 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", frozen=True)
 
     ee_project: str
+    # Training runs of the sweep that run side by side, each in its own process (3 suit
+    # the MacBook's 16 GB, since a 16 + 8 bit run holds about 1.5 GB)
+    training_workers: int = 3
