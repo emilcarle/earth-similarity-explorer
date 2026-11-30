@@ -1,9 +1,10 @@
-"""Training of two-stage codebooks that approximates every pixel by a stage-1 mean plus a stage-2 code.
+"""Training of two-stage codebooks that approximate every pixel by a stage-1 mean plus a stage-2 code.
 
 Stage 1 groups the pixels into codes by their embeddings. Stage 2 groups what each
 pixel's stage-1 mean leaves unexplained (the residual) into codes of its own. A pixel is
 then approximated by the mean of its stage-1 code plus its stage-2 code, scaled to unit
-length. k-means and the nearest-code search run on FAISS.
+length, and gets the pair of codes whose approximation is most similar to it. k-means and
+the nearest-code search run on FAISS.
 
 The training stage (main) trains one codebook per split of the pixel ID's bits and per
 sample pool, the sweep, and scores each by its approximation error and by how well it
@@ -122,8 +123,10 @@ def find_nearest_codes(
 # TWO-STAGE CODEBOOK
 @dataclass(frozen=True)
 class Codebook:
-    """A two-stage codebook generated from k-means clustering.
-    Stage-1 codes are unit vectors, stage-2 codes are mean residuals."""
+    """A two-stage codebook trained by k-means.
+
+    Stage-1 codes are unit vectors, stage-2 codes are mean residuals.
+    """
 
     # Stage-1 codes as unit vectors (K1 × 64)
     stage1_codes: np.ndarray
@@ -321,7 +324,7 @@ def score_codebook(
 
 
 def main() -> None:
-    """Train a codebook per split and sample pool, score each against the raw search, and write all runs."""
+    """Train a codebook per split and sample pool, score each by its approximation error and class retrieval, and write all runs."""
     # Read the area config from the command line, and the area's parameters
     config, _ = load_area_from_command_line(
         parser=argparse.ArgumentParser(

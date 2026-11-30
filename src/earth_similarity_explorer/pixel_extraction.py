@@ -75,7 +75,8 @@ def get_pixel_offsets(tile_dirs: list[Path]) -> np.ndarray:
         int(get_inside_mask(stored=read_tile(tile_dir=tile_dir, indexes=[1])[0]).sum())
         for tile_dir in tile_dirs
     ]
-    # Returns an array (eg. [0, 3, 5, 9]) with the starting cumsum value of each tile's first pixel.
+    # Add up the counts from 0, so each tile starts where the one before ends
+    # (counts [3, 2, 4] give [0, 3, 5, 9])
     return np.concatenate([[0], np.cumsum(a=counts)])
 
 

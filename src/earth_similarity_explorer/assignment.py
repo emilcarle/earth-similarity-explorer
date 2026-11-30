@@ -1,8 +1,9 @@
-"""Assignment of all pixels to its codebook codes in the winning codebook.
+"""Assignment of every pixel to its pair of codes in the winning codebook.
 
 The assignment stage chooses the winner among the training runs and writes its settings
-and scores as the area's metrics. It then finds every pixel's stage-1 codet hrough an
-HNSW graph and its stage-2 code exactly.
+and scores as the area's metrics. It then gives every pixel the pair of codes whose
+approximation is most similar to it, trying the stage-1 codes an HNSW graph finds most
+similar, each with its exact stage-2 code.
 
 Run from the project root with uv run python -m earth_similarity_explorer.assignment <area id>
 """

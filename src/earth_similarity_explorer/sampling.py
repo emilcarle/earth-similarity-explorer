@@ -1,7 +1,8 @@
 """Rarity scan of every pixel and creation of the sample pools that the codebooks are trained on.
 
 The scan holds out the evaluation pixels, trains coarse scan codes on a pilot of other
-random pixels and measures every pixel's rarity. The sample pools drawn based on the rarity of the pixels.
+random pixels and measures every pixel's rarity. The sample pools are then drawn with
+weights that grow with rarity.
 
 Run from the project root with uv run python -m earth_similarity_explorer.sampling <area id>
 """
