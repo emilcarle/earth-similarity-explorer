@@ -13,10 +13,13 @@ from shapely.geometry.base import BaseGeometry
 
 from earth_similarity_explorer.benchmark import (
     draw_class_queries,
+    draw_halves,
     find_polygon_ids,
+    find_raw_top,
     get_rarity_bands,
     load_class_polygons,
 )
+from earth_similarity_explorer.settings import EMBEDDING_BANDS
 
 CRS: str = "EPSG:32632"
 
@@ -111,3 +114,33 @@ def test_rarity_bands_split_at_percentiles() -> None:
     names, counts = np.unique(ar=bands, return_counts=True)
     assert names.tolist() == ["0-50", "50-90", "90-100"]
     assert counts.tolist() == [50, 40, 10]
+
+
+def test_halves_split_every_group() -> None:
+    """Every class or band puts half its queries into the selection half and half into the report half."""
+    groups: pd.Series = pd.Series(data=["bogs"] * 4 + ["0-50"] * 6)
+
+    halves: np.ndarray = draw_halves(groups=groups, rng=np.random.default_rng(seed=0))
+
+    counts: pd.Series = pd.Series(data=halves).groupby(by=groups).value_counts()
+    assert counts.tolist() == [3, 3, 2, 2]
+
+
+def test_raw_top_lists_the_most_similar_pixels_first() -> None:
+    """The raw search returns the IDs of the evaluation pixels most similar to the query, best first."""
+    # Three evaluation pixels at angles 0°, 90° and 53° from the query in the first two bands
+    evaluation_vectors: np.ndarray = np.zeros(shape=(3, len(EMBEDDING_BANDS)))
+    evaluation_vectors[:, :2] = [[1, 0], [0, 1], [0.6, 0.8]]
+    query: pd.DataFrame = pd.DataFrame(
+        data=np.eye(N=1, M=len(EMBEDDING_BANDS)), columns=EMBEDDING_BANDS
+    )
+
+    top: pd.Series = find_raw_top(
+        queries=query,
+        evaluation_vectors=evaluation_vectors,
+        evaluation_ids=np.array(object=[10, 11, 12]),
+        largest_highlight_size=2,
+    )
+
+    # Similarities 1, 0 and 0.6 put pixel 10 first and 12 second
+    np.testing.assert_array_equal(actual=top.iloc[0], desired=[10, 12])

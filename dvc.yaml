@@ -99,13 +99,15 @@ stages:
   benchmark:
     foreach: ${areas}
     do:
-      desc: Build the benchmark of queries and class labels of the evaluation pixels that codebooks are scored on
+      desc: Build the benchmark that models are scored on, the class and band queries with the raw search's answers and the class labels of the evaluation pixels
       cmd: uv run python -m earth_similarity_explorer.benchmark ${item}
       deps:
         - src/earth_similarity_explorer/benchmark.py
         - src/earth_similarity_explorer/boundary.py
         - src/earth_similarity_explorer/pixel_extraction.py
         - src/earth_similarity_explorer/params.py
+        # For the raw search's answers
+        - src/earth_similarity_explorer/fidelity.py
         # For decode_int8
         - src/earth_similarity_explorer/earth_engine.py
         # For the boundary, the class files and the area's overrides of the parameters
@@ -120,6 +122,8 @@ stages:
         - evaluation.max_queries_per_polygon
         - evaluation.band_percentiles
         - evaluation.queries_per_band
+        - evaluation.shares_percent
+        - evaluation.score_bins
         - src/earth_similarity_explorer/settings.py:
             - BENCHMARK_SEED
             - EXPORT_INT8_SCALE

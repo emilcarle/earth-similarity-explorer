@@ -28,11 +28,12 @@ EMBEDDINGS_DIR: Path = DATA_DIR / "embeddings"
 SAMPLES_DIR: Path = DATA_DIR / "samples"
 EVALUATION_PIXELS_FILE: str = "evaluation.parquet"
 POOL_FILE_PREFIX: str = "alpha_"
-# The benchmark stage writes one folder per area, with the queries and the class labels
-# of the evaluation pixels
+# The benchmark stage writes one folder per area, with the class and band queries and
+# their raw search answers, and the class labels of the evaluation pixels
 BENCHMARK_DIR: Path = DATA_DIR / "benchmark"
+CLASS_QUERIES_FILE: str = "class_queries.parquet"
+BAND_QUERIES_FILE: str = "band_queries.parquet"
 CLASS_LABELS_FILE: str = "class_labels.parquet"
-QUERIES_FILE: str = "queries.parquet"
 
 # The AlphaEarth annual embeddings in Earth Engine, and the years they cover.
 # Raise LAST_EMBEDDING_YEAR by hand when Google publishes a new year on this page
