@@ -4,10 +4,13 @@ Class queries are scored against the class labels of the evaluation pixels,
 and band queries by how much the two highlights agree.
 """
 
+from dataclasses import dataclass
+
 import numpy as np
+import pandas as pd
 
 
-# CLASS FIDELITY
+# CLASS SCORING
 def get_precision_recall(
     similarities: np.ndarray, is_positive: np.ndarray, score_bins: int
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -74,7 +77,7 @@ def get_class_retrieval(
     }
 
 
-# RARITY BAND FIDELITY
+# RARITY BAND SCORING
 def get_highlight_sizes(shares_percent: list[float], pixel_count: int) -> list[int]:
     """Return how many pixels a highlight of each share lights, out of pixel_count pixels."""
     return [round(share / 100 * pixel_count) for share in shares_percent]
@@ -110,3 +113,114 @@ def get_same_size_f1(raw_lit: np.ndarray, model_lit: np.ndarray) -> float:
     )
     # Calculate F1, which for two highlights is twice the shared pixels over both sizes
     return 2 * lit_by_both / (len(raw_lit) + len(model_lit))
+
+
+# FIDELITY SCORE
+@dataclass(frozen=True)
+class ModelScores:
+    """All scores of one model on the benchmark's queries, per query and in total."""
+
+    # One row per class query with class_name, raw_best_f1 and model_best_f1
+    class_scores: pd.DataFrame
+    # One row per band query with band and same_size_f1 (its mean over the shares)
+    band_scores: pd.DataFrame
+    # C, how well the model finds the classes compared with the raw search
+    class_retrieval: float
+    # B, how much the model's highlights agree with the raw search's
+    same_size_overlap: float
+    # F, the fidelity score (half C and half B)
+    fidelity: float
+    # The range F would likely fall in with other queries (low, high), from the bootstrap
+    fidelity_interval: tuple[float, float]
+
+
+def get_class_retrieval_score(class_scores: pd.DataFrame) -> float:
+    """Return C, how well the model finds the classes compared with the raw search (1 = as well).
+
+    A class where the model beats the raw search is capped at 1.
+    """
+    # Average the best F1 of the raw search and of the model over each class's queries
+    class_means: pd.DataFrame = class_scores.groupby(by="class_name")[
+        ["raw_best_f1", "model_best_f1"]
+    ].mean()
+    # Divide the model's by the raw search's, capped at 1
+    class_ratios: pd.Series = (
+        class_means["model_best_f1"] / class_means["raw_best_f1"]
+    ).clip(upper=1)
+    # Average over the classes
+    return float(class_ratios.mean())
+
+
+def get_band_overlap_score(band_scores: pd.DataFrame) -> float:
+    """Return B, how much the model's highlights agree with the raw search's, each rarity band counting equally."""
+    # Average the same-size F1 over each band's queries, then over the bands
+    return float(band_scores.groupby(by="band")["same_size_f1"].mean().mean())
+
+
+def get_fidelity(class_scores: pd.DataFrame, band_scores: pd.DataFrame) -> float:
+    """Return the fidelity score F, half C and half B."""
+    return (
+        get_class_retrieval_score(class_scores=class_scores)
+        + get_band_overlap_score(band_scores=band_scores)
+    ) / 2
+
+
+def draw_bootstrap_rows(groups: pd.Series, rng: np.random.Generator) -> pd.Index:
+    """Return the rows of one bootstrap resample, which draws each class's or band's queries again with replacement."""
+    return (
+        groups.groupby(by=groups).sample(frac=1, replace=True, random_state=rng).index
+    )
+
+
+def get_fidelity_interval(
+    class_scores: pd.DataFrame,
+    band_scores: pd.DataFrame,
+    resamples: int,
+    confidence: float,
+    rng: np.random.Generator,
+) -> tuple[float, float]:
+    """Return the range F would likely fall in if other queries had been drawn (a bootstrap interval)."""
+    resampled_fidelities: list[float] = []
+    for _ in range(resamples):
+        # Draw the queries again with replacement, within each class and each band
+        class_rows: pd.Index = draw_bootstrap_rows(
+            groups=class_scores["class_name"], rng=rng
+        )
+        band_rows: pd.Index = draw_bootstrap_rows(groups=band_scores["band"], rng=rng)
+        # Calculate F on the resampled queries
+        resampled_fidelities.append(
+            get_fidelity(
+                class_scores=class_scores.loc[class_rows],
+                band_scores=band_scores.loc[band_rows],
+            )
+        )
+    # Keep the middle share of the resampled values (95 % at a confidence of 0.95)
+    tail_percent: float = (1 - confidence) / 2 * 100
+    low, high = np.percentile(
+        a=resampled_fidelities, q=[tail_percent, 100 - tail_percent]
+    )
+    return float(low), float(high)
+
+
+def score_model(
+    class_scores: pd.DataFrame,
+    band_scores: pd.DataFrame,
+    resamples: int,
+    confidence: float,
+    rng: np.random.Generator,
+) -> ModelScores:
+    """Return all scores of one model from its score on every class and band query."""
+    return ModelScores(
+        class_scores=class_scores,
+        band_scores=band_scores,
+        class_retrieval=get_class_retrieval_score(class_scores=class_scores),
+        same_size_overlap=get_band_overlap_score(band_scores=band_scores),
+        fidelity=get_fidelity(class_scores=class_scores, band_scores=band_scores),
+        fidelity_interval=get_fidelity_interval(
+            class_scores=class_scores,
+            band_scores=band_scores,
+            resamples=resamples,
+            confidence=confidence,
+            rng=rng,
+        ),
+    )

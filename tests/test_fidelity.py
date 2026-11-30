@@ -1,15 +1,21 @@
 """Tests for the fidelity score of approximated vectors against the raw search."""
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from earth_similarity_explorer.fidelity import (
+    ModelScores,
     find_lit_pixels,
     get_average_precision,
+    get_band_overlap_score,
     get_best_f1,
+    get_class_retrieval_score,
+    get_fidelity,
     get_highlight_sizes,
     get_precision_recall,
     get_same_size_f1,
+    score_model,
 )
 
 # Precision and recall of the ranking in the first test, used by the later tests
@@ -101,3 +107,80 @@ def test_highlight_sizes_follow_the_shares() -> None:
     sizes: list[int] = get_highlight_sizes(shares_percent=[0.01, 5], pixel_count=20_000)
 
     assert sizes == [2, 1000]
+
+
+def test_class_retrieval_caps_each_class_at_one() -> None:
+    """A class where the model beats the raw search counts as 1, not more."""
+    # Bogs: raw mean 0.3, model mean 0.4, a ratio of 1.33. Ponds: 0.5 and 0.25, a ratio of 0.5
+    class_scores: pd.DataFrame = pd.DataFrame(
+        data={
+            "class_name": ["bogs", "bogs", "ponds"],
+            "raw_best_f1": [0.2, 0.4, 0.5],
+            "model_best_f1": [0.3, 0.5, 0.25],
+        }
+    )
+
+    class_retrieval: float = get_class_retrieval_score(class_scores=class_scores)
+
+    # (1 + 0.5) / 2, where 1.33 would give 0.92 without the cap
+    assert class_retrieval == pytest.approx(expected=0.75)
+
+
+def test_band_overlap_counts_each_band_equally() -> None:
+    """A band with one query counts as much as a band with two."""
+    band_scores: pd.DataFrame = pd.DataFrame(
+        data={"band": ["0-50", "0-50", "99.9-100"], "same_size_f1": [0.2, 0.4, 0.9]}
+    )
+
+    same_size_overlap: float = get_band_overlap_score(band_scores=band_scores)
+
+    # (0.3 + 0.9) / 2, where the mean over the queries would give 0.5
+    assert same_size_overlap == pytest.approx(expected=0.6)
+
+
+def test_fidelity_is_half_class_retrieval_and_half_band_overlap() -> None:
+    """F is the mean of C and B."""
+    fidelity: float = get_fidelity(
+        class_scores=pd.DataFrame(
+            data={"class_name": ["bogs"], "raw_best_f1": [0.4], "model_best_f1": [0.2]}
+        ),
+        band_scores=pd.DataFrame(data={"band": ["0-50"], "same_size_f1": [0.8]}),
+    )
+
+    # C = 0.2 / 0.4 = 0.5 and B = 0.8
+    assert fidelity == pytest.approx(expected=0.65)
+
+
+def test_bootstrap_keeps_every_class_and_band_in_each_resample() -> None:
+    """Resampling within each class and band never drops one, so equal scores within each give a zero-width interval."""
+    # Bogs have a ratio of 0.5 on both queries and ponds 1 on their only query, so C = 0.75.
+    # Band 0-50 scores 0.8 on all three queries and band 99.9-100 0.2 on its only one, so B = 0.5
+    class_scores: pd.DataFrame = pd.DataFrame(
+        data={
+            "class_name": ["bogs", "bogs", "ponds"],
+            "raw_best_f1": [0.4, 0.4, 0.5],
+            "model_best_f1": [0.2, 0.2, 0.5],
+        }
+    )
+    band_scores: pd.DataFrame = pd.DataFrame(
+        data={
+            "band": ["0-50", "0-50", "0-50", "99.9-100"],
+            "same_size_f1": [0.8, 0.8, 0.8, 0.2],
+        }
+    )
+
+    model_scores: ModelScores = score_model(
+        class_scores=class_scores,
+        band_scores=band_scores,
+        resamples=50,
+        confidence=0.95,
+        rng=np.random.default_rng(seed=0),
+    )
+
+    assert (
+        model_scores.class_retrieval,
+        model_scores.same_size_overlap,
+        model_scores.fidelity,
+    ) == pytest.approx(expected=(0.75, 0.5, 0.625))
+    # A resample across all queries would sometimes drop ponds or the rare band and move F
+    assert model_scores.fidelity_interval == pytest.approx(expected=(0.625, 0.625))
