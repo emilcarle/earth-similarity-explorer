@@ -33,7 +33,7 @@ stages:
   grid:
     foreach: ${areas}
     do:
-      desc: Average the exported pixels into the grid segmentation of mean embeddings
+      desc: Average the exported pixels into the 100 m grid, one table row per cell with its renormalized vector
       cmd: uv run python -m earth_similarity_explorer.grid ${item}
       deps:
         - src/earth_similarity_explorer/grid.py
@@ -51,19 +51,6 @@ stages:
             - EMBEDDING_PIXEL_SIZE_M
             - EXPORT_INT8_SCALE
             - EXPORT_INT8_NODATA
-            - PIXEL_COUNT_BAND
-      outs:
-        - data/grids/${item}/grid.tif
-
-  vectors:
-    foreach: ${areas}
-    do:
-      desc: One table row per grid cell, with its renormalized vector
-      cmd: uv run python -m earth_similarity_explorer.vectors ${item}
-      deps:
-        - src/earth_similarity_explorer/vectors.py
-        # The grid stage's output, so DVC runs grid first and vectors after it
-        - data/grids/${item}/grid.tif
       outs:
         - data/grids/${item}/grid.parquet
 
@@ -166,3 +153,46 @@ stages:
             x: vector_count
             y: fidelity
             template: scatter
+
+  assignment:
+    foreach: ${areas}
+    do:
+      desc: Choose the winning codebook among the training runs and give every pixel its two codes
+      cmd: uv run python -m earth_similarity_explorer.assignment ${item}
+      deps:
+        - src/earth_similarity_explorer/assignment.py
+        - src/earth_similarity_explorer/codebook.py
+        - src/earth_similarity_explorer/pixel_extraction.py
+        # For decode_int8
+        - src/earth_similarity_explorer/earth_engine.py
+        # For the area's UTM zone and its tiles, defined as the export defined them
+        - src/earth_similarity_explorer/boundary.py
+        - src/earth_similarity_explorer/params.py
+        - areas/${item}.yaml
+        - data/boundaries/${item}/boundary.geojson
+        - data/embeddings/${item}
+        # The evaluation pixels, which the graph is checked on
+        - data/samples/${item}/evaluation.parquet
+        # The training stage's runs and codebooks, so DVC runs training first
+        - data/training/${item}/runs.csv
+        - data/training/${item}/codebooks
+      params:
+        - export.tile_size_m
+        - src/earth_similarity_explorer/settings.py:
+            - EMBEDDING_PIXEL_SIZE_M
+            - HNSW_LINKS
+            - HNSW_BUILD_CANDIDATES
+            - HNSW_SEARCH_CANDIDATES
+            - CODES_NODATA
+            - CODES_BANDS
+            - CODES_GEOTIFF_OPTIONS
+            - EXPORT_INT8_SCALE
+            - EXPORT_INT8_NODATA
+      outs:
+        - data/codebook/${item}/codes.tif
+        - data/codebook/${item}/stage1_codes.parquet
+        - data/codebook/${item}/stage2_codes.parquet
+      metrics:
+        # The winner's settings and scores, shown by dvc metrics show
+        - data/codebook/${item}/metrics.json:
+            cache: false

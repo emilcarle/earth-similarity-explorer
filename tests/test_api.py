@@ -12,8 +12,8 @@ from httpx import Response
 from PIL import Image
 
 from earth_similarity_explorer import api
+from earth_similarity_explorer.grid import build_vector_table
 from earth_similarity_explorer.settings import EMBEDDING_BANDS, GRID_TABLE_FILE
-from earth_similarity_explorer.vectors import build_vector_table
 
 
 # FIXTURES

@@ -11,6 +11,7 @@ from shapely.geometry import mapping, shape
 from shapely.geometry.base import BaseGeometry
 
 from earth_similarity_explorer.boundary import (
+    define_tile_extent,
     define_tiles,
     define_utm_epsg,
     load_boundary,
@@ -36,6 +37,19 @@ def write_geojson(directory: Path, geometries: list[BaseGeometry]) -> Path:
         encoding="utf-8",
     )
     return path
+
+
+def two_squares() -> Any:
+    """Return two 2 × 2 km squares in UTM zone 32N, each on a corner of four 20 km tiles, in longitude/latitude like a boundary file."""
+    squares: MultiPolygon = MultiPolygon(
+        polygons=[
+            box(xmin=659_000, ymin=5_279_000, xmax=661_000, ymax=5_281_000),
+            box(xmin=719_000, ymin=5_279_000, xmax=721_000, ymax=5_281_000),
+        ]
+    )
+    return shape(
+        transform_geom(src_crs="EPSG:32632", dst_crs="EPSG:4326", geom=mapping(squares))
+    )
 
 
 # TESTS
@@ -100,19 +114,19 @@ def test_define_utm_epsg_contains_centroid(
     assert define_utm_epsg(boundary=boundary) == epsg
 
 
+def test_tile_extent_snaps_the_bounding_box_outward_to_the_tiles() -> None:
+    """The extent runs from the west edge of the westernmost tile to the north edge of the northernmost."""
+    extent: tuple[int, int, int, int] = define_tile_extent(
+        boundary=two_squares(), crs="EPSG:32632", tile_size_m=20_000
+    )
+
+    # The squares span 659 000 to 721 000 m east and 5 279 000 to 5 281 000 m north
+    assert extent == (640_000, 5_260_000, 740_000, 5_300_000)
+
+
 def test_tiles_overlap_the_boundary_and_run_north_to_south() -> None:
     """Tiles on a grid anchored at (0, 0) are listed if they overlap the boundary."""
-    # Two 2 × 2 km squares in UTM zone 32N, each on a corner of four 20 km tiles,
-    # given in longitude/latitude like a boundary file
-    squares: MultiPolygon = MultiPolygon(
-        polygons=[
-            box(xmin=659_000, ymin=5_279_000, xmax=661_000, ymax=5_281_000),
-            box(xmin=719_000, ymin=5_279_000, xmax=721_000, ymax=5_281_000),
-        ]
-    )
-    boundary: Any = shape(
-        transform_geom(src_crs="EPSG:32632", dst_crs="EPSG:4326", geom=mapping(squares))
-    )
+    boundary: Any = two_squares()
 
     tiles: list[tuple[int, int]] = define_tiles(
         boundary=boundary, crs="EPSG:32632", tile_size_m=20_000

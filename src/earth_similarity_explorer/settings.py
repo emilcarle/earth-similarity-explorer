@@ -16,10 +16,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 PARAMS_PATH: Path = Path("params.yaml")
 AREAS_DIR: Path = Path("areas")
 DATA_DIR: Path = Path("data")
-# The grid stage writes each area's grid raster and the vectors stage its table into one
-# folder per area, e.g. data/grids/schlehdorf/grid.tif. The paths in dvc.yaml repeat them
+# The grid stage writes each area's grid table into one folder per area, e.g.
+# data/grids/schlehdorf/grid.parquet. The paths in dvc.yaml repeat them
 GRIDS_DIR: Path = DATA_DIR / "grids"
-GRID_RASTER_FILE: str = "grid.tif"
 GRID_TABLE_FILE: str = "grid.parquet"
 EMBEDDINGS_DIR: Path = DATA_DIR / "embeddings"
 # The sampling stage writes one folder per area with its samples, the
@@ -42,6 +41,28 @@ RUNS_FILE: str = "runs.csv"
 RUN_CODEBOOKS_DIR: str = "codebooks"
 CLASS_SCORES_FILE: str = "class_scores.parquet"
 BAND_SCORES_FILE: str = "band_scores.parquet"
+# The assignment stage writes one folder per area, with the winning codebook's settings
+# and scores (a DVC metrics file)
+CODEBOOK_DIR: Path = DATA_DIR / "codebook"
+METRICS_FILE: str = "metrics.json"
+# The assignment stage also writes every pixel's two codes as one raster per area, a band of
+# stage-1 IDs and a band of stage-2 IDs (uint16). Pixels outside the area hold the no-data
+# value, the largest uint16, which is also the stage-1 ID kept free at 16 bits
+CODES_FILE: str = "codes.tif"
+# (2^16 - 1, written as a number because DVC reads only plain values as parameters)
+CODES_NODATA: int = 65535
+CODES_BANDS: tuple[str, str] = ("stage1_id", "stage2_id")
+CODES_GEOTIFF_OPTIONS: dict[str, str | int | bool] = {
+    "compress": "zstd",
+    "zstd_level": 9,
+    "tiled": True,
+    "blockxsize": 512,
+    "blockysize": 512,
+}
+# The assignment stage writes the winning codebook as two tables with one row per code,
+# whose row number is the code's ID
+STAGE1_CODES_FILE: str = "stage1_codes.parquet"
+STAGE2_CODES_FILE: str = "stage2_codes.parquet"
 
 # The AlphaEarth annual embeddings in Earth Engine, and the years they cover.
 # Raise LAST_EMBEDDING_YEAR by hand when Google publishes a new year on this page
@@ -54,8 +75,6 @@ EMBEDDING_PIXEL_SIZE_M: int = 10
 # Names of the 64 embedding bands (A00 to A63), which are also the vector columns
 # of the tables
 EMBEDDING_BANDS: list[str] = [f"A{band:02d}" for band in range(64)]
-# Name of the band that holds each cell's pixel count in the grid GeoTIFF
-PIXEL_COUNT_BAND: str = "pixel_count"
 # The raw export stores AlphaEarth's own integers q without loss. AlphaEarth decodes
 # them as sign(q)·(q / 127.5)², with q between −127 and 127.
 EXPORT_INT8_SCALE: float = 127.5
@@ -103,6 +122,13 @@ BENCHMARK_SEED: int = 0
 # The training stage trains k-means and draws the bootstrap resamples with this seed, so
 # a rerun gives the same codebooks and scores
 TRAINING_SEED: int = 0
+# The assignment stage finds every pixel's stage-1 code through an HNSW graph over the
+# codes, in which each code links to this many similar codes
+HNSW_LINKS: int = 32
+# Codes the graph keeps as candidates while it is built and while it searches. More
+# candidates find the most similar code more often and take longer
+HNSW_BUILD_CANDIDATES: int = 40
+HNSW_SEARCH_CANDIDATES: int = 64
 # Segment IDs are packed into 24 bits (R, G, B), and the largest value marks "no segment".
 # A codebook splits these bits between its stage-1 code and its stage-2 code
 CODE_ID_BITS: int = 24

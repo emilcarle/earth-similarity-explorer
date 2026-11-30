@@ -44,6 +44,28 @@ def define_utm_epsg(boundary: Polygon | MultiPolygon) -> str:
     return f"EPSG:{326 if centroid.y >= 0 else 327}{zone:02d}"
 
 
+def define_tile_extent(
+    boundary: Polygon | MultiPolygon, crs: str, tile_size_m: int
+) -> tuple[int, int, int, int]:
+    """Return the west, south, east and north edges (in the crs) of the tiles that cover the boundary.
+
+    The tiles lie on a grid anchored at (0, 0), so the edges are the boundary's bounding
+    box snapped outward to multiples of the tile size.
+    """
+    # Reproject the boundary from longitude/latitude (EPSG:4326) to the crs
+    projected: BaseGeometry = shape(
+        transform_geom(src_crs="EPSG:4326", dst_crs=crs, geom=mapping(ob=boundary))
+    )
+    # Snap the bounding box outward to the tile grid
+    west, south, east, north = projected.bounds
+    return (
+        math.floor(west / tile_size_m) * tile_size_m,
+        math.floor(south / tile_size_m) * tile_size_m,
+        math.ceil(east / tile_size_m) * tile_size_m,
+        math.ceil(north / tile_size_m) * tile_size_m,
+    )
+
+
 def define_tiles(
     boundary: Polygon | MultiPolygon, crs: str, tile_size_m: int
 ) -> list[tuple[int, int]]:
@@ -56,16 +78,13 @@ def define_tiles(
     projected: BaseGeometry = shape(
         transform_geom(src_crs="EPSG:4326", dst_crs=crs, geom=mapping(ob=boundary))
     )
-    # Snap the bounding box outward to the tile grid
-    west, south, east, north = projected.bounds
-    first_west: int = math.floor(west / tile_size_m) * tile_size_m
-    first_north: int = math.ceil(north / tile_size_m) * tile_size_m
-    last_east: int = math.ceil(east / tile_size_m) * tile_size_m
-    last_south: int = math.floor(south / tile_size_m) * tile_size_m
+    west, south, east, north = define_tile_extent(
+        boundary=boundary, crs=crs, tile_size_m=tile_size_m
+    )
     # Keep the tiles that share area with the boundary, not only an edge
     tiles: list[tuple[int, int]] = []
-    for tile_north in range(first_north, last_south, -tile_size_m):
-        for tile_west in range(first_west, last_east, tile_size_m):
+    for tile_north in range(north, south, -tile_size_m):
+        for tile_west in range(west, east, tile_size_m):
             tile: Polygon = shapely.box(
                 xmin=tile_west,
                 ymin=tile_north - tile_size_m,

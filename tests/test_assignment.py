@@ -1,0 +1,109 @@
+"""Tests for the assignment stage, which chooses the winning codebook and assigns the pixels."""
+
+import numpy as np
+import pandas as pd
+
+from earth_similarity_explorer.assignment import (
+    build_code_tables,
+    build_stage1_graph,
+    find_tile_codes,
+    get_best_model,
+)
+from earth_similarity_explorer.codebook import Codebook, find_pixel_codes
+from earth_similarity_explorer.settings import CODES_NODATA, EXPORT_INT8_NODATA
+
+
+# TESTS
+def test_winner_is_the_first_run_with_the_highest_fidelity() -> None:
+    """The run with the highest F wins, and of two tied runs the first listed."""
+    runs: pd.DataFrame = pd.DataFrame(
+        data={
+            "run": ["bits8_alpha0", "bits9_alpha0", "bits9_alpha1"],
+            "fidelity": [0.73, 0.77, 0.77],
+        }
+    )
+
+    winner: pd.Series = get_best_model(runs=runs)
+
+    assert winner["run"] == "bits9_alpha0"
+
+
+def test_graph_search_finds_the_same_codes_as_exact_search() -> None:
+    """The HNSW graph gives every pixel the same stage-1 and stage-2 codes as exact search."""
+    # 1,000 unit stage-1 codes in 64 dimensions, and 5,000 pixels scattered around them
+    rng: np.random.Generator = np.random.default_rng(seed=0)
+    stage1_codes: np.ndarray = rng.normal(size=(1000, 64))
+    stage1_codes /= np.linalg.norm(x=stage1_codes, axis=1, keepdims=True)
+    vectors: np.ndarray = stage1_codes[rng.integers(low=0, high=1000, size=5000)]
+    vectors = vectors + rng.normal(scale=0.05, size=vectors.shape)
+    vectors /= np.linalg.norm(x=vectors, axis=1, keepdims=True)
+    codebook: Codebook = Codebook(
+        stage1_codes=stage1_codes,
+        stage1_means=0.9 * stage1_codes,
+        stage2_codes=rng.normal(scale=0.1, size=(16, 64)),
+    )
+
+    by_graph: tuple[np.ndarray, np.ndarray] = find_pixel_codes(
+        vectors=vectors,
+        codebook=codebook,
+        stage1_graph=build_stage1_graph(stage1_codes=stage1_codes),
+    )
+    exact: tuple[np.ndarray, np.ndarray] = find_pixel_codes(
+        vectors=vectors, codebook=codebook
+    )
+
+    np.testing.assert_array_equal(actual=by_graph[0], desired=exact[0])
+    np.testing.assert_array_equal(actual=by_graph[1], desired=exact[1])
+
+
+def test_tile_codes_follow_the_pixels_and_mark_pixels_outside() -> None:
+    """Each pixel inside the area gets its codes at its own place, and pixels outside get no-data."""
+    # A 2 × 2 tile. The pixels point along A00, along A01, nowhere (outside the area) and
+    # against A00. The int8 value 127 decodes to about 1
+    stored: np.ndarray = np.zeros(shape=(64, 2, 2), dtype=np.int8)
+    stored[0, 0, 0] = 127
+    stored[1, 0, 1] = 127
+    stored[:, 1, 0] = EXPORT_INT8_NODATA
+    stored[0, 1, 1] = -127
+    # Stage-1 codes along A00, along A01 and against A00, each its own mean
+    stage1_codes: np.ndarray = np.zeros(shape=(3, 64), dtype=np.float32)
+    stage1_codes[[0, 1, 2], [0, 1, 0]] = [1, 1, -1]
+    codebook: Codebook = Codebook(
+        stage1_codes=stage1_codes,
+        stage1_means=stage1_codes,
+        stage2_codes=np.zeros(shape=(2, 64), dtype=np.float32),
+    )
+
+    codes: np.ndarray = find_tile_codes(
+        stored=stored,
+        codebook=codebook,
+        stage1_graph=build_stage1_graph(stage1_codes=stage1_codes),
+    )
+
+    assert codes.dtype == np.uint16
+    np.testing.assert_array_equal(actual=codes[0], desired=[[0, 1], [CODES_NODATA, 2]])
+    np.testing.assert_array_equal(actual=codes[1], desired=[[0, 0], [CODES_NODATA, 0]])
+
+
+def test_code_tables_count_the_pixels_of_every_code() -> None:
+    """Each code's row counts its pixels in the raster, codes without pixels count 0, and pixels outside are not counted."""
+    # Three stage-1 codes whose means have the lengths 1, 0.5 and 1, and two stage-2 codes
+    stage1_means: np.ndarray = np.zeros(shape=(3, 64), dtype=np.float32)
+    stage1_means[[0, 1, 2], [0, 1, 2]] = [1, 0.5, 1]
+    codebook: Codebook = Codebook(
+        stage1_codes=stage1_means,
+        stage1_means=stage1_means,
+        stage2_codes=np.zeros(shape=(2, 64), dtype=np.float32),
+    )
+    # A 2 × 2 raster with one pixel outside the area. No pixel has stage-1 code 2
+    codes: np.ndarray = np.array(
+        object=[[[0, 1], [CODES_NODATA, 0]], [[1, 1], [CODES_NODATA, 0]]],
+        dtype=np.uint16,
+    )
+
+    stage1_table, stage2_table = build_code_tables(codebook=codebook, codes=codes)
+
+    assert stage1_table["pixel_count"].tolist() == [2, 1, 0]
+    assert stage2_table["pixel_count"].tolist() == [1, 2]
+    assert stage1_table["homogeneity"].tolist() == [1, 0.5, 1]
+    assert stage1_table["A01"].tolist() == [0, 0.5, 0]

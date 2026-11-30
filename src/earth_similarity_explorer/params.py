@@ -17,6 +17,7 @@ from pydantic import (
 from earth_similarity_explorer.config import ParamOverrides
 from earth_similarity_explorer.settings import (
     CODE_ID_BITS,
+    CODES_NODATA,
     EMBEDDING_PIXEL_SIZE_M,
     PARAMS_PATH,
 )
@@ -95,6 +96,16 @@ class SweepParams(BaseModel):
         """Check that every split leaves stage 2 at least one bit of the pixel ID."""
         if max(self.stage1_bits) >= self.id_bits:
             raise ValueError("stage1_bits must be smaller than id_bits")
+        return self
+
+    @model_validator(mode="after")
+    def check_codes_fit_the_code_raster(self) -> Self:
+        """Check that every code ID of every split stays below the code raster's no-data value."""
+        # The largest stage-1 ID stays free for pixels outside the area
+        largest_stage1_id: int = 2 ** max(self.stage1_bits) - 2
+        largest_stage2_id: int = 2 ** (self.id_bits - min(self.stage1_bits)) - 1
+        if max(largest_stage1_id, largest_stage2_id) >= CODES_NODATA:
+            raise ValueError("every code ID must be smaller than 65,535")
         return self
 
 
