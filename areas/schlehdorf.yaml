@@ -2,12 +2,12 @@
 id: schlehdorf
 name: Schlehdorf
 year: 2024
-boundary: data/boundaries/schlehdorf/boundary.geojson
+boundary: inputs/boundaries/schlehdorf/boundary.geojson
 # Classes the evaluation searches for, with the file of their OSM polygons. The fixture's
 # only classes with several polygons above 1 ha, enough to test the code
 evaluation_classes:
-  raised bogs: data/evaluation_classes/schlehdorf/raised-bogs.geojson
-  wet meadows: data/evaluation_classes/schlehdorf/wet-meadows.geojson
+  raised bogs: inputs/evaluation_classes/schlehdorf/raised-bogs.geojson
+  wet meadows: inputs/evaluation_classes/schlehdorf/wet-meadows.geojson
 # Smaller codebook settings, since the fixture has 255,657 pixels. They keep every step
 # of the pipeline running in a minute or two. The top rarity band then holds 20
 # evaluation pixels

@@ -30,7 +30,7 @@ def test_area_config_and_boundary_are_valid(config_path: Path) -> None:
 
     load_boundary(path=REPOSITORY_ROOT / config.boundary)
     # dvc.yaml finds the boundary by this name, not by reading the config
-    assert config.boundary == Path("data/boundaries") / config.id / "boundary.geojson"
+    assert config.boundary == Path("inputs/boundaries") / config.id / "boundary.geojson"
 
 
 @pytest.mark.parametrize(
@@ -49,7 +49,7 @@ def test_class_file_is_valid(config_path: Path, class_name: str) -> None:
 
     # dvc.yaml lists the area's class folder as an input, so every file must lie in it
     assert path == (
-        Path("data/evaluation_classes")
+        Path("inputs/evaluation_classes")
         / config.id
         / f"{class_name.replace(' ', '-')}.geojson"
     )
