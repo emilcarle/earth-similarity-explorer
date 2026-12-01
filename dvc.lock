@@ -4,7 +4,7 @@ stages:
     cmd: uv run python -m earth_similarity_explorer.pipeline.stages.export 
       schlehdorf
     deps:
-    - path: areas/schlehdorf.yaml
+    - path: inputs/areas/schlehdorf.yaml
       hash: md5
       md5: 167b2ab0bb95f8cbb2c526bf6e374a5c
       size: 804
@@ -18,8 +18,8 @@ stages:
       size: 4065
     - path: src/earth_similarity_explorer/pipeline/config.py
       hash: md5
-      md5: a8a1bdf061181a68518d64399b3282b2
-      size: 3205
+      md5: c79f544a5590d5c88faaed49ae3a1a37
+      size: 3219
     - path: src/earth_similarity_explorer/pipeline/params.py
       hash: md5
       md5: 610d043a5a9303df3b4b7b65aeee855c
@@ -53,7 +53,7 @@ stages:
     cmd: uv run python -m earth_similarity_explorer.pipeline.stages.export 
       upper-bavaria
     deps:
-    - path: areas/upper-bavaria.yaml
+    - path: inputs/areas/upper-bavaria.yaml
       hash: md5
       md5: 20265ea9008c1bf3251b52b78c70a9e7
       size: 1148
@@ -67,8 +67,8 @@ stages:
       size: 4065
     - path: src/earth_similarity_explorer/pipeline/config.py
       hash: md5
-      md5: a8a1bdf061181a68518d64399b3282b2
-      size: 3205
+      md5: c79f544a5590d5c88faaed49ae3a1a37
+      size: 3219
     - path: src/earth_similarity_explorer/pipeline/params.py
       hash: md5
       md5: 610d043a5a9303df3b4b7b65aeee855c
@@ -102,7 +102,7 @@ stages:
     cmd: uv run python -m earth_similarity_explorer.pipeline.stages.benchmark 
       schlehdorf
     deps:
-    - path: areas/schlehdorf.yaml
+    - path: inputs/areas/schlehdorf.yaml
       hash: md5
       md5: 167b2ab0bb95f8cbb2c526bf6e374a5c
       size: 804
@@ -130,8 +130,8 @@ stages:
       size: 4065
     - path: src/earth_similarity_explorer/pipeline/config.py
       hash: md5
-      md5: a8a1bdf061181a68518d64399b3282b2
-      size: 3205
+      md5: c79f544a5590d5c88faaed49ae3a1a37
+      size: 3219
     - path: src/earth_similarity_explorer/pipeline/embeddings.py
       hash: md5
       md5: 04b528b4f2c10504a2f4309a55f57b23
@@ -167,7 +167,7 @@ stages:
     cmd: uv run python -m earth_similarity_explorer.pipeline.stages.sampling 
       schlehdorf
     deps:
-    - path: areas/schlehdorf.yaml
+    - path: inputs/areas/schlehdorf.yaml
       hash: md5
       md5: 167b2ab0bb95f8cbb2c526bf6e374a5c
       size: 804
@@ -178,8 +178,8 @@ stages:
       nfiles: 2
     - path: src/earth_similarity_explorer/pipeline/config.py
       hash: md5
-      md5: a8a1bdf061181a68518d64399b3282b2
-      size: 3205
+      md5: c79f544a5590d5c88faaed49ae3a1a37
+      size: 3219
     - path: src/earth_similarity_explorer/pipeline/embeddings.py
       hash: md5
       md5: 04b528b4f2c10504a2f4309a55f57b23
@@ -231,7 +231,7 @@ stages:
     cmd: uv run python -m earth_similarity_explorer.pipeline.stages.training 
       schlehdorf
     deps:
-    - path: areas/schlehdorf.yaml
+    - path: inputs/areas/schlehdorf.yaml
       hash: md5
       md5: 167b2ab0bb95f8cbb2c526bf6e374a5c
       size: 804
@@ -251,8 +251,8 @@ stages:
       size: 7552
     - path: src/earth_similarity_explorer/pipeline/config.py
       hash: md5
-      md5: a8a1bdf061181a68518d64399b3282b2
-      size: 3205
+      md5: c79f544a5590d5c88faaed49ae3a1a37
+      size: 3219
     - path: src/earth_similarity_explorer/pipeline/embeddings.py
       hash: md5
       md5: 04b528b4f2c10504a2f4309a55f57b23
@@ -327,7 +327,7 @@ stages:
     cmd: uv run python -m earth_similarity_explorer.pipeline.stages.assignment 
       schlehdorf
     deps:
-    - path: areas/schlehdorf.yaml
+    - path: inputs/areas/schlehdorf.yaml
       hash: md5
       md5: 167b2ab0bb95f8cbb2c526bf6e374a5c
       size: 804
@@ -363,8 +363,8 @@ stages:
       size: 7552
     - path: src/earth_similarity_explorer/pipeline/config.py
       hash: md5
-      md5: a8a1bdf061181a68518d64399b3282b2
-      size: 3205
+      md5: c79f544a5590d5c88faaed49ae3a1a37
+      size: 3219
     - path: src/earth_similarity_explorer/pipeline/embeddings.py
       hash: md5
       md5: 04b528b4f2c10504a2f4309a55f57b23
@@ -423,7 +423,7 @@ stages:
     cmd: uv run python -m earth_similarity_explorer.pipeline.stages.sampling 
       upper-bavaria
     deps:
-    - path: areas/upper-bavaria.yaml
+    - path: inputs/areas/upper-bavaria.yaml
       hash: md5
       md5: 20265ea9008c1bf3251b52b78c70a9e7
       size: 1148
@@ -434,8 +434,8 @@ stages:
       nfiles: 66
     - path: src/earth_similarity_explorer/pipeline/config.py
       hash: md5
-      md5: a8a1bdf061181a68518d64399b3282b2
-      size: 3205
+      md5: c79f544a5590d5c88faaed49ae3a1a37
+      size: 3219
     - path: src/earth_similarity_explorer/pipeline/embeddings.py
       hash: md5
       md5: 04b528b4f2c10504a2f4309a55f57b23
@@ -487,7 +487,7 @@ stages:
     cmd: uv run python -m earth_similarity_explorer.pipeline.stages.benchmark 
       upper-bavaria
     deps:
-    - path: areas/upper-bavaria.yaml
+    - path: inputs/areas/upper-bavaria.yaml
       hash: md5
       md5: 20265ea9008c1bf3251b52b78c70a9e7
       size: 1148
@@ -515,8 +515,8 @@ stages:
       size: 4065
     - path: src/earth_similarity_explorer/pipeline/config.py
       hash: md5
-      md5: a8a1bdf061181a68518d64399b3282b2
-      size: 3205
+      md5: c79f544a5590d5c88faaed49ae3a1a37
+      size: 3219
     - path: src/earth_similarity_explorer/pipeline/embeddings.py
       hash: md5
       md5: 04b528b4f2c10504a2f4309a55f57b23
@@ -552,7 +552,7 @@ stages:
     cmd: uv run python -m earth_similarity_explorer.pipeline.stages.training 
       upper-bavaria
     deps:
-    - path: areas/upper-bavaria.yaml
+    - path: inputs/areas/upper-bavaria.yaml
       hash: md5
       md5: 20265ea9008c1bf3251b52b78c70a9e7
       size: 1148
@@ -572,8 +572,8 @@ stages:
       size: 7552
     - path: src/earth_similarity_explorer/pipeline/config.py
       hash: md5
-      md5: a8a1bdf061181a68518d64399b3282b2
-      size: 3205
+      md5: c79f544a5590d5c88faaed49ae3a1a37
+      size: 3219
     - path: src/earth_similarity_explorer/pipeline/embeddings.py
       hash: md5
       md5: 04b528b4f2c10504a2f4309a55f57b23
@@ -648,7 +648,7 @@ stages:
     cmd: uv run python -m earth_similarity_explorer.pipeline.stages.assignment 
       upper-bavaria
     deps:
-    - path: areas/upper-bavaria.yaml
+    - path: inputs/areas/upper-bavaria.yaml
       hash: md5
       md5: 20265ea9008c1bf3251b52b78c70a9e7
       size: 1148
@@ -684,8 +684,8 @@ stages:
       size: 7552
     - path: src/earth_similarity_explorer/pipeline/config.py
       hash: md5
-      md5: a8a1bdf061181a68518d64399b3282b2
-      size: 3205
+      md5: c79f544a5590d5c88faaed49ae3a1a37
+      size: 3219
     - path: src/earth_similarity_explorer/pipeline/embeddings.py
       hash: md5
       md5: 04b528b4f2c10504a2f4309a55f57b23
