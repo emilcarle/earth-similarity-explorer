@@ -14,7 +14,7 @@ from pydantic import (
     model_validator,
 )
 
-from earth_similarity_explorer.config import ParamOverrides
+from earth_similarity_explorer.pipeline.config import ParamOverrides
 from earth_similarity_explorer.settings import (
     CODE_ID_BITS,
     CODES_NODATA,
@@ -49,15 +49,6 @@ class ExportParams(BaseModel):
 
     # Whole pixels only, so every tile edge lies on the embedding pixel grid
     tile_size_m: int = Field(strict=True, gt=0, multiple_of=EMBEDDING_PIXEL_SIZE_M)
-
-
-class GridParams(BaseModel):
-    """The grid baseline of square cells with mean embeddings."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    # Whole pixels only, so every cell edge lies on the embedding pixel grid
-    cell_size_m: int = Field(strict=True, gt=0, multiple_of=EMBEDDING_PIXEL_SIZE_M)
 
 
 class ScanParams(BaseModel):
@@ -150,20 +141,10 @@ class Params(BaseModel):
 
     areas: list[str] = Field(min_length=1)
     export: ExportParams
-    grid: GridParams
     scan: ScanParams
     sample: SampleParams
     sweep: SweepParams
     evaluation: EvaluationParams
-
-    @model_validator(mode="after")
-    def check_cells_fit_into_tiles(self) -> Self:
-        """Check that whole grid cells fill a tile, so no cell crosses a tile edge."""
-        if self.export.tile_size_m % self.grid.cell_size_m != 0:
-            raise ValueError(
-                "export.tile_size_m must be a multiple of grid.cell_size_m"
-            )
-        return self
 
 
 def load_params(

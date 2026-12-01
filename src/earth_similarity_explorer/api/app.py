@@ -1,6 +1,6 @@
 """Search API that scores every segment of an area against a clicked segment.
 
-Run from the project root with uv run uvicorn earth_similarity_explorer.api:app
+Run from the project root with uv run uvicorn earth_similarity_explorer.api.app:app
 """
 
 from collections.abc import AsyncGenerator
@@ -14,16 +14,16 @@ import pandas as pd
 from fastapi import FastAPI, HTTPException, Query, Response, status
 from pydantic import BaseModel
 
-from earth_similarity_explorer.cloud import PCA, build_cloud, fit_pca
-from earth_similarity_explorer.params import load_params
-from earth_similarity_explorer.search import (
+from earth_similarity_explorer.api.search import (
     encode_scores,
     load_vectors,
     score_similarity,
 )
-from earth_similarity_explorer.serving import build_id_raster, encode_id_png
+from earth_similarity_explorer.api.serving import build_id_raster, encode_id_png
+from earth_similarity_explorer.cloud import PCA, build_cloud, fit_pca
 from earth_similarity_explorer.settings import (
     CLOUD_MIN_SEGMENTS,
+    GRID_CELL_SIZE_M,
     GRID_TABLE_FILE,
     GRIDS_DIR,
 )
@@ -112,11 +112,9 @@ def load_area(path: Path, pixel_size_m: int) -> LoadedArea:
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     """Load every area's grid segmentation once, before the first request."""
-    # Each grid cell is one pixel of the ID raster
-    cell_size_m: int = load_params().grid.cell_size_m
     # One entry per area, keyed by the area id in the folder name
     areas: dict[str, LoadedArea] = {
-        path.parent.name: load_area(path=path, pixel_size_m=cell_size_m)
+        path.parent.name: load_area(path=path, pixel_size_m=GRID_CELL_SIZE_M)
         for path in sorted(GRIDS_DIR.glob(pattern=f"*/{GRID_TABLE_FILE}"))
     }
     app.state.areas = areas

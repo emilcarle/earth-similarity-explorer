@@ -11,8 +11,7 @@ from fastapi.testclient import TestClient
 from httpx import Response
 from PIL import Image
 
-from earth_similarity_explorer import api
-from earth_similarity_explorer.grid import build_vector_table
+from earth_similarity_explorer.api import app as app_module
 from earth_similarity_explorer.settings import EMBEDDING_BANDS, GRID_TABLE_FILE
 
 
@@ -20,22 +19,26 @@ from earth_similarity_explorer.settings import EMBEDDING_BANDS, GRID_TABLE_FILE
 @pytest.fixture
 def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
     """Start the API on one tiny area named test with three segments."""
-    # Three segments in a row from west to east whose means point east, north and west
-    means: np.ndarray = np.zeros(shape=(3, len(EMBEDDING_BANDS)))
-    means[:, :2] = [[1, 0], [0, 1], [-1, 0]]
-    table: pd.DataFrame = build_vector_table(
-        means=means,
-        pixel_counts=np.array(object=[100, 100, 100]),
-        x=np.array(object=[50.0, 150.0, 250.0]),
-        y=np.array(object=[50.0, 50.0, 50.0]),
+    # Three segments in a row from west to east whose vectors point east, north and west
+    vectors: np.ndarray = np.zeros(shape=(3, len(EMBEDDING_BANDS)), dtype=np.float32)
+    vectors[:, :2] = [[1, 0], [0, 1], [-1, 0]]
+    table: pd.DataFrame = pd.DataFrame(
+        data={
+            "segment_id": np.arange(3, dtype=np.int32),
+            "x": [50.0, 150.0, 250.0],
+            "y": [50.0, 50.0, 50.0],
+            "pixel_count": np.full(shape=3, fill_value=100, dtype=np.int32),
+            "homogeneity": np.ones(shape=3, dtype=np.float32),
+            **{band: vectors[:, i] for i, band in enumerate(iterable=EMBEDDING_BANDS)},
+        }
     )
     (tmp_path / "test").mkdir()
     table.to_parquet(path=tmp_path / "test" / GRID_TABLE_FILE, index=False)
 
     # The lifespan loads the tables from tmp_path instead of data/grids
-    monkeypatch.setattr(target=api, name="GRIDS_DIR", value=tmp_path)
+    monkeypatch.setattr(target=app_module, name="GRIDS_DIR", value=tmp_path)
     # Entering the with block runs the lifespan, leaving it shuts the API down
-    with TestClient(app=api.app) as test_client:
+    with TestClient(app=app_module.app) as test_client:
         yield test_client
 
 
@@ -139,7 +142,7 @@ def test_cloud_returns_sorted_ids_then_positions_of_the_segments_in_the_bbox(
 ) -> None:
     """A cloud holds 4 bytes per segment ID, then 3 position bytes per segment."""
     # The test area has only three segments, so allow a cloud of two
-    monkeypatch.setattr(target=api, name="CLOUD_MIN_SEGMENTS", value=2)
+    monkeypatch.setattr(target=app_module, name="CLOUD_MIN_SEGMENTS", value=2)
 
     # The bbox holds the centres of segments 1 and 2 (x 150 and 250) but not of 0
     response: Response = client.get(

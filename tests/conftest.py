@@ -60,3 +60,12 @@ def two_tiles(tmp_path: Path) -> list[Path]:
         west=20,
     )
     return [tmp_path / "a", tmp_path / "b"]
+
+
+@pytest.fixture
+def three_clusters() -> np.ndarray:
+    """300 unit vectors in three tight clusters around the axes of 3D space."""
+    rng: np.random.Generator = np.random.default_rng(seed=0)
+    centres: np.ndarray = np.repeat(a=np.eye(N=3), repeats=100, axis=0)
+    vectors: np.ndarray = centres + rng.normal(scale=0.01, size=centres.shape)
+    return vectors / np.linalg.norm(x=vectors, axis=1, keepdims=True)

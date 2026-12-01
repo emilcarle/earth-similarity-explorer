@@ -18,8 +18,8 @@ from earth_similarity_explorer.settings import (
 class ParamOverrides(BaseModel):
     """Values of params.yaml that differ for one area, by section and key.
 
-    Only the codebook sections can differ, so every area shares one export tile grid
-    and one grid baseline. The values are validated after merging, by load_params.
+    Only the codebook sections can differ, so every area shares one export tile grid.
+    The values are validated after merging, by load_params.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)

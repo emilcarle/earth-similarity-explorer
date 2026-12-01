@@ -5,7 +5,7 @@ from io import BytesIO
 import numpy as np
 from PIL import Image
 
-from earth_similarity_explorer.serving import build_id_raster, encode_id_png
+from earth_similarity_explorer.api.serving import build_id_raster, encode_id_png
 from earth_similarity_explorer.settings import NO_SEGMENT_ID
 
 

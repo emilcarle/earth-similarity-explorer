@@ -3,13 +3,13 @@
 import numpy as np
 import pandas as pd
 
-from earth_similarity_explorer.assignment import (
+from earth_similarity_explorer.pipeline.codebook import Codebook, find_pixel_codes
+from earth_similarity_explorer.pipeline.stages.assignment import (
     build_code_tables,
     build_stage1_graph,
     find_tile_codes,
     get_best_model,
 )
-from earth_similarity_explorer.codebook import Codebook, find_pixel_codes
 from earth_similarity_explorer.settings import CODES_NODATA, EXPORT_INT8_NODATA
 
 

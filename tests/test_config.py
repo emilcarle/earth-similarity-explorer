@@ -6,7 +6,7 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
-from earth_similarity_explorer.config import AreaConfig, load_area_config
+from earth_similarity_explorer.pipeline.config import AreaConfig, load_area_config
 from earth_similarity_explorer.settings import LAST_EMBEDDING_YEAR
 
 VALID_CONFIG: dict[str, object] = {
@@ -49,8 +49,8 @@ def test_valid_config_loads(tmp_path: Path) -> None:
         ("yaer", 2024),
         ("evaluation_classes", {}),
         ("evaluation_classes", {"Solar_Parks": "solar-parks.geojson"}),
-        # Every area shares one grid baseline
-        ("overrides", {"grid": {"cell_size_m": 50}}),
+        # Every area shares one export tile grid
+        ("overrides", {"export": {"tile_size_m": 10000}}),
     ],
     ids=[
         "id-format",

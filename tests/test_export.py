@@ -10,10 +10,10 @@ from pydantic import ValidationError
 from shapely import MultiPolygon, Polygon
 from shapely.geometry import mapping
 
-from earth_similarity_explorer.boundary import define_utm_epsg, load_boundary
-from earth_similarity_explorer.config import AreaConfig, load_area_config
-from earth_similarity_explorer.earth_engine import (
-    decode_int8,
+from earth_similarity_explorer.pipeline.boundary import define_utm_epsg, load_boundary
+from earth_similarity_explorer.pipeline.config import AreaConfig, load_area_config
+from earth_similarity_explorer.pipeline.embeddings import decode_int8
+from earth_similarity_explorer.pipeline.stages.export import (
     encode_int8,
     initialize_earth_engine,
 )

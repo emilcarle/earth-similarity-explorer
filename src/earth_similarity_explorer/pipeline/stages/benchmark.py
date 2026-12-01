@@ -3,7 +3,7 @@
 A query is a simulated click on a pixel inside the area's OSM polygons of an evaluation
 class. The class labels say which evaluation pixels lie inside a polygon of each class.
 
-Run from the project root with uv run python -m earth_similarity_explorer.benchmark <area id>
+Run from the project root with uv run python -m earth_similarity_explorer.pipeline.stages.benchmark <area id>
 """
 
 import argparse
@@ -18,11 +18,9 @@ from rasterio.warp import transform_geom
 from shapely.geometry import shape
 from shapely.geometry.base import BaseGeometry
 
-from earth_similarity_explorer.boundary import define_utm_epsg, load_boundary
-from earth_similarity_explorer.config import load_area_from_command_line
-from earth_similarity_explorer.fidelity import get_class_answers
-from earth_similarity_explorer.params import EvaluationParams, load_params
-from earth_similarity_explorer.pixel_extraction import (
+from earth_similarity_explorer.pipeline.boundary import define_utm_epsg, load_boundary
+from earth_similarity_explorer.pipeline.config import load_area_from_command_line
+from earth_similarity_explorer.pipeline.embeddings import (
     add_stored_values,
     decode_vectors,
     get_inside_mask,
@@ -30,6 +28,8 @@ from earth_similarity_explorer.pixel_extraction import (
     list_tile_dirs,
     read_tile,
 )
+from earth_similarity_explorer.pipeline.evaluation import get_class_answers
+from earth_similarity_explorer.pipeline.params import EvaluationParams, load_params
 from earth_similarity_explorer.settings import (
     BENCHMARK_DIR,
     BENCHMARK_SEED,

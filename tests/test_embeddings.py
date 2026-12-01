@@ -1,13 +1,11 @@
-"""Tests for extracting and drawing pixels."""
+"""Tests for reading, decoding and extracting the pixels of the embedding tiles."""
 
 from pathlib import Path
 
 import numpy as np
 
-from earth_similarity_explorer.pixel_extraction import (
+from earth_similarity_explorer.pipeline.embeddings import (
     decode_vectors,
-    draw_held_out,
-    draw_pools,
     extract_pixels,
     get_pixel_offsets,
 )
@@ -60,37 +58,3 @@ def test_stored_values_decode_to_unit_vectors() -> None:
         actual=decode_vectors(stored=np.asfortranarray(a=random_values)),
         desired=decode_vectors(stored=random_values),
     )
-
-
-def test_evaluation_pixels_and_pilot_never_overlap() -> None:
-    """The evaluation pixels and the pilot have their sizes and share no pixel."""
-    evaluation, pilot = draw_held_out(
-        total=100,
-        evaluation_pixels=40,
-        pilot_pixels=50,
-        rng=np.random.default_rng(seed=0),
-    )
-
-    assert len(evaluation) == 40
-    assert len(pilot) == 50
-    assert len(np.intersect1d(ar1=evaluation, ar2=pilot)) == 0
-
-
-def test_pools_exclude_held_out_pixels() -> None:
-    """A pool never holds a held-out pixel, even when it takes almost all other pixels."""
-    rarity: np.ndarray = np.random.default_rng(seed=0).random(
-        size=1000, dtype=np.float32
-    )
-    held_out_ids: np.ndarray = np.arange(0, stop=1000, step=10)
-
-    pools: dict[float, np.ndarray] = draw_pools(
-        rarity=rarity,
-        held_out_ids=held_out_ids,
-        alphas=[0, 1],
-        pool_size=890,
-        rng=np.random.default_rng(seed=1),
-    )
-
-    for alpha in [0, 1]:
-        assert len(np.unique(pools[alpha])) == 890
-        assert len(np.intersect1d(ar1=pools[alpha], ar2=held_out_ids)) == 0
