@@ -17,7 +17,7 @@ stages:
         - src/earth_similarity_explorer/pipeline/boundary.py
         - src/earth_similarity_explorer/pipeline/config.py
         - src/earth_similarity_explorer/pipeline/params.py
-        - areas/${item}.yaml
+        - inputs/areas/${item}.yaml
         - inputs/boundaries/${item}/boundary.geojson
       params:
         - export.tile_size_m
@@ -46,7 +46,7 @@ stages:
         - src/earth_similarity_explorer/pipeline/config.py
         - src/earth_similarity_explorer/pipeline/params.py
         # For the area's overrides of the parameters
-        - areas/${item}.yaml
+        - inputs/areas/${item}.yaml
         # The export stage's output, so DVC runs export first and this stage after it
         - data/embeddings/${item}
       params:
@@ -75,7 +75,7 @@ stages:
         - src/earth_similarity_explorer/pipeline/config.py
         - src/earth_similarity_explorer/pipeline/params.py
         # For the boundary, the class files and the area's overrides of the parameters
-        - areas/${item}.yaml
+        - inputs/areas/${item}.yaml
         - inputs/boundaries/${item}/boundary.geojson
         - inputs/evaluation_classes/${item}
         - data/embeddings/${item}
@@ -106,7 +106,7 @@ stages:
         - src/earth_similarity_explorer/pipeline/config.py
         - src/earth_similarity_explorer/pipeline/params.py
         # For the area's overrides of the parameters
-        - areas/${item}.yaml
+        - inputs/areas/${item}.yaml
         # The evaluation pixels and sample pools, and the benchmark's queries and labels
         - data/samples/${item}
         - data/benchmark/${item}
@@ -153,7 +153,7 @@ stages:
         - src/earth_similarity_explorer/pipeline/boundary.py
         - src/earth_similarity_explorer/pipeline/config.py
         - src/earth_similarity_explorer/pipeline/params.py
-        - areas/${item}.yaml
+        - inputs/areas/${item}.yaml
         - inputs/boundaries/${item}/boundary.geojson
         - data/embeddings/${item}
         # The evaluation pixels, which the graph and the winner's fidelity are measured on

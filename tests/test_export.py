@@ -39,7 +39,7 @@ def test_embeddings_cover_fixture_area_in_its_utm_zone() -> None:
     """AlphaEarth has 64-band images over the fixture area."""
     initialize_earth_engine()
     config: AreaConfig = load_area_config(
-        config_yaml_path=REPOSITORY_ROOT / "areas" / "schlehdorf.yaml"
+        config_yaml_path=REPOSITORY_ROOT / "inputs" / "areas" / "schlehdorf.yaml"
     )
     boundary: Polygon | MultiPolygon = load_boundary(
         path=REPOSITORY_ROOT / config.boundary

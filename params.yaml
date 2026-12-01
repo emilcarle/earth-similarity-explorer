@@ -2,7 +2,7 @@
 # that use it. Loaded and validated by earth_similarity_explorer/pipeline/params.py.
 
 # Areas
-areas:  # Areas that `dvc repro` builds, each with a config in areas/<id>.yaml
+areas:  # Areas that `dvc repro` builds, each with a config in inputs/areas/<id>.yaml
   - schlehdorf
   - upper-bavaria
 
@@ -10,7 +10,7 @@ areas:  # Areas that `dvc repro` builds, each with a config in areas/<id>.yaml
 export:
   tile_size_m: 20000  # Side of the square export tiles on a grid anchored at (0, 0)
 
-# Rarity scan
+# Sampling
 scan:
   evaluation_pixels: 1000000  # Random pixels held out of all training, for the evaluation
   pilot_pixels: 1000000       # Random other pixels that the scan codebook is trained on

@@ -14,7 +14,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Project files and folders, relative to the project root, where DVC runs every stage
 PARAMS_PATH: Path = Path("params.yaml")
-AREAS_DIR: Path = Path("areas")
+AREAS_DIR: Path = Path("inputs/areas")
 DATA_DIR: Path = Path("data")
 # The API serves each area's 100 m grid table (written by a former pipeline stage) from
 # one folder per area, e.g. data/grids/schlehdorf/grid.parquet, until it serves the codebook
