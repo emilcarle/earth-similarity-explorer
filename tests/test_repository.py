@@ -15,7 +15,7 @@ from earth_similarity_explorer.pipeline.config import AreaConfig, load_area_conf
 from earth_similarity_explorer.pipeline.params import load_params
 
 REPOSITORY_ROOT: Path = Path(__file__).parents[1]
-AREAS_DIR: Path = REPOSITORY_ROOT / "areas"
+AREAS_DIR: Path = REPOSITORY_ROOT / "inputs" / "areas"
 
 
 # TESTS
@@ -25,7 +25,7 @@ AREAS_DIR: Path = REPOSITORY_ROOT / "areas"
     ids=lambda p: p.stem,
 )
 def test_area_config_and_boundary_are_valid(config_path: Path) -> None:
-    """Every area config in areas/ is valid and points to a valid boundary file."""
+    """Every area config in inputs/areas/ is valid and points to a valid boundary file."""
     config: AreaConfig = load_area_config(config_yaml_path=config_path)
 
     load_boundary(path=REPOSITORY_ROOT / config.boundary)

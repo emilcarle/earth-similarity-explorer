@@ -56,7 +56,7 @@ class AreaConfig(BaseModel):
 def load_area_config(config_yaml_path: Path) -> AreaConfig:
     """Read an area config from a YAML file and validate it.
 
-    The file must be named after the area's id, e.g. ``areas/schlehdorf.yaml`` for
+    The file must be named after the area's id, e.g. ``inputs/areas/schlehdorf.yaml`` for
     the id ``schlehdorf``.
 
     Raises:
@@ -85,6 +85,6 @@ def load_area_from_command_line(
 
     The parser comes from the stage, with its description and any options of its own.
     """
-    parser.add_argument("area_id", help="id of an area config in areas/")
+    parser.add_argument("area_id", help="id of an area config in inputs/areas/")
     args: argparse.Namespace = parser.parse_args()
     return load_area_config(config_yaml_path=AREAS_DIR / f"{args.area_id}.yaml"), args
