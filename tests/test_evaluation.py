@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from earth_similarity_explorer.fidelity import (
+from earth_similarity_explorer.pipeline.evaluation import (
     get_approximation_errors,
     get_average_precision,
     get_best_f1,

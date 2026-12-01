@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from earth_similarity_explorer.search import (
+from earth_similarity_explorer.api.search import (
     encode_scores,
     load_vectors,
     score_similarity,

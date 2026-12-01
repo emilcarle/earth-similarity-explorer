@@ -10,9 +10,9 @@ from shapely import MultiPolygon, Polygon
 from shapely.geometry import shape
 from shapely.geometry.base import BaseGeometry
 
-from earth_similarity_explorer.boundary import load_boundary
-from earth_similarity_explorer.config import AreaConfig, load_area_config
-from earth_similarity_explorer.params import load_params
+from earth_similarity_explorer.pipeline.boundary import load_boundary
+from earth_similarity_explorer.pipeline.config import AreaConfig, load_area_config
+from earth_similarity_explorer.pipeline.params import load_params
 
 REPOSITORY_ROOT: Path = Path(__file__).parents[1]
 AREAS_DIR: Path = REPOSITORY_ROOT / "areas"

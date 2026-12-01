@@ -1,18 +1,22 @@
 # The pipeline. `uv run dvc repro` runs every stage whose code, inputs or parameters
 # changed since the last run, and skips the rest. Each stage repeats for every area
 # in the `areas` list of params.yaml.
+#
+# Each stage's deps list its module in pipeline/stages/ and every pipeline module it
+# imports (tests/test_structure.py checks this). settings.py is tracked by the single
+# constants each stage uses, under params.
 
 stages:
   export:
     foreach: ${areas}
     do:
       desc: Export the int8 embeddings of the area from Earth Engine, tile by tile
-      cmd: uv run python -m earth_similarity_explorer.earth_engine ${item}
+      cmd: uv run python -m earth_similarity_explorer.pipeline.stages.export ${item}
       deps:
-        - src/earth_similarity_explorer/earth_engine.py
-        - src/earth_similarity_explorer/boundary.py
-        - src/earth_similarity_explorer/config.py
-        - src/earth_similarity_explorer/params.py
+        - src/earth_similarity_explorer/pipeline/stages/export.py
+        - src/earth_similarity_explorer/pipeline/boundary.py
+        - src/earth_similarity_explorer/pipeline/config.py
+        - src/earth_similarity_explorer/pipeline/params.py
         - areas/${item}.yaml
         - data/boundaries/${item}/boundary.geojson
       params:
@@ -30,42 +34,17 @@ stages:
         - data/embeddings/${item}:
             persist: true
 
-  grid:
-    foreach: ${areas}
-    do:
-      desc: Average the exported pixels into the 100 m grid, one table row per cell with its renormalized vector
-      cmd: uv run python -m earth_similarity_explorer.grid ${item}
-      deps:
-        - src/earth_similarity_explorer/grid.py
-        - src/earth_similarity_explorer/pixel_extraction.py
-        # For decode_int8
-        - src/earth_similarity_explorer/earth_engine.py
-        - src/earth_similarity_explorer/params.py
-        # The export stage's output, so DVC runs export first and grid after it
-        - data/embeddings/${item}
-      params:
-        - grid.cell_size_m
-        # Single constants of settings.py instead of the whole file, so that changes
-        # to other constants don't rerun the stage
-        - src/earth_similarity_explorer/settings.py:
-            - EMBEDDING_PIXEL_SIZE_M
-            - EXPORT_INT8_SCALE
-            - EXPORT_INT8_NODATA
-      outs:
-        - data/grids/${item}/grid.parquet
-
   sampling:
     foreach: ${areas}
     do:
       desc: Hold out the evaluation pixels, scan every pixel's rarity and draw the sample pools
-      cmd: uv run python -m earth_similarity_explorer.sampling ${item}
+      cmd: uv run python -m earth_similarity_explorer.pipeline.stages.sampling ${item}
       deps:
-        - src/earth_similarity_explorer/sampling.py
-        - src/earth_similarity_explorer/pixel_extraction.py
-        - src/earth_similarity_explorer/codebook.py
-        - src/earth_similarity_explorer/params.py
-        # For decode_int8
-        - src/earth_similarity_explorer/earth_engine.py
+        - src/earth_similarity_explorer/pipeline/stages/sampling.py
+        - src/earth_similarity_explorer/pipeline/embeddings.py
+        - src/earth_similarity_explorer/pipeline/kmeans.py
+        - src/earth_similarity_explorer/pipeline/config.py
+        - src/earth_similarity_explorer/pipeline/params.py
         # For the area's overrides of the parameters
         - areas/${item}.yaml
         # The export stage's output, so DVC runs export first and this stage after it
@@ -87,16 +66,14 @@ stages:
     foreach: ${areas}
     do:
       desc: Build the benchmark that models are scored on, the class queries with the raw search's answers and the class labels of the evaluation pixels
-      cmd: uv run python -m earth_similarity_explorer.benchmark ${item}
+      cmd: uv run python -m earth_similarity_explorer.pipeline.stages.benchmark ${item}
       deps:
-        - src/earth_similarity_explorer/benchmark.py
-        - src/earth_similarity_explorer/boundary.py
-        - src/earth_similarity_explorer/pixel_extraction.py
-        - src/earth_similarity_explorer/params.py
-        # For the raw search's answers
-        - src/earth_similarity_explorer/fidelity.py
-        # For decode_int8
-        - src/earth_similarity_explorer/earth_engine.py
+        - src/earth_similarity_explorer/pipeline/stages/benchmark.py
+        - src/earth_similarity_explorer/pipeline/boundary.py
+        - src/earth_similarity_explorer/pipeline/embeddings.py
+        - src/earth_similarity_explorer/pipeline/evaluation.py
+        - src/earth_similarity_explorer/pipeline/config.py
+        - src/earth_similarity_explorer/pipeline/params.py
         # For the boundary, the class files and the area's overrides of the parameters
         - areas/${item}.yaml
         - data/boundaries/${item}/boundary.geojson
@@ -119,14 +96,15 @@ stages:
     foreach: ${areas}
     do:
       desc: Train one two-stage codebook per split and sample pool (the sweep) and score each by its approximation error and its class retrieval
-      cmd: uv run python -m earth_similarity_explorer.codebook ${item}
+      cmd: uv run python -m earth_similarity_explorer.pipeline.stages.training ${item}
       deps:
-        - src/earth_similarity_explorer/codebook.py
-        - src/earth_similarity_explorer/fidelity.py
-        - src/earth_similarity_explorer/params.py
-        # For decode_vectors and decode_int8, since the tables store int8 values
-        - src/earth_similarity_explorer/pixel_extraction.py
-        - src/earth_similarity_explorer/earth_engine.py
+        - src/earth_similarity_explorer/pipeline/stages/training.py
+        - src/earth_similarity_explorer/pipeline/codebook.py
+        - src/earth_similarity_explorer/pipeline/kmeans.py
+        - src/earth_similarity_explorer/pipeline/embeddings.py
+        - src/earth_similarity_explorer/pipeline/evaluation.py
+        - src/earth_similarity_explorer/pipeline/config.py
+        - src/earth_similarity_explorer/pipeline/params.py
         # For the area's overrides of the parameters
         - areas/${item}.yaml
         # The evaluation pixels and sample pools, and the benchmark's queries and labels
@@ -165,16 +143,15 @@ stages:
     foreach: ${areas}
     do:
       desc: Choose the winning codebook among the training runs and give every pixel its two codes
-      cmd: uv run python -m earth_similarity_explorer.assignment ${item}
+      cmd: uv run python -m earth_similarity_explorer.pipeline.stages.assignment ${item}
       deps:
-        - src/earth_similarity_explorer/assignment.py
-        - src/earth_similarity_explorer/codebook.py
-        - src/earth_similarity_explorer/pixel_extraction.py
-        # For decode_int8
-        - src/earth_similarity_explorer/earth_engine.py
-        # For the area's UTM zone and its tiles, defined as the export defined them
-        - src/earth_similarity_explorer/boundary.py
-        - src/earth_similarity_explorer/params.py
+        - src/earth_similarity_explorer/pipeline/stages/assignment.py
+        - src/earth_similarity_explorer/pipeline/codebook.py
+        - src/earth_similarity_explorer/pipeline/kmeans.py
+        - src/earth_similarity_explorer/pipeline/embeddings.py
+        - src/earth_similarity_explorer/pipeline/boundary.py
+        - src/earth_similarity_explorer/pipeline/config.py
+        - src/earth_similarity_explorer/pipeline/params.py
         - areas/${item}.yaml
         - data/boundaries/${item}/boundary.geojson
         - data/embeddings/${item}

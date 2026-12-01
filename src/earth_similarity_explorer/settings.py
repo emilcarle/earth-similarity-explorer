@@ -1,6 +1,6 @@
 """Project settings with fixed values and values read from the environment or .env.
 
-Tuned parameters (e.g. the export tile size or the grid cell size) do not belong here
+Tuned parameters (e.g. the export tile size or the sample pixels per code) do not belong here
 but in params.yaml, so that DVC can track them.
 """
 
@@ -16,10 +16,11 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 PARAMS_PATH: Path = Path("params.yaml")
 AREAS_DIR: Path = Path("areas")
 DATA_DIR: Path = Path("data")
-# The grid stage writes each area's grid table into one folder per area, e.g.
-# data/grids/schlehdorf/grid.parquet. The paths in dvc.yaml repeat them
+# The API serves each area's 100 m grid table (written by a former pipeline stage) from
+# one folder per area, e.g. data/grids/schlehdorf/grid.parquet, until it serves the codebook
 GRIDS_DIR: Path = DATA_DIR / "grids"
 GRID_TABLE_FILE: str = "grid.parquet"
+GRID_CELL_SIZE_M: int = 100
 EMBEDDINGS_DIR: Path = DATA_DIR / "embeddings"
 # The sampling stage writes one folder per area with its samples, the
 # evaluation pixels and one sample pool per alpha, e.g.

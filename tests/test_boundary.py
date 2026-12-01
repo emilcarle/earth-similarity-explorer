@@ -10,7 +10,7 @@ from shapely import MultiPolygon, Point, Polygon, box
 from shapely.geometry import mapping, shape
 from shapely.geometry.base import BaseGeometry
 
-from earth_similarity_explorer.boundary import (
+from earth_similarity_explorer.pipeline.boundary import (
     define_tile_extent,
     define_tiles,
     define_utm_epsg,

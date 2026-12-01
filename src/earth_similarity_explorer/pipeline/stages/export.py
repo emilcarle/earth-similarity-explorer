@@ -1,7 +1,7 @@
-"""The export of the embeddings as int8 from Earth Engine via Google Drive, and their decoding.
+"""The export stage, which exports the embeddings as int8 from Earth Engine via Google Drive.
 
-Run the export stage from the project root with
-uv run python -m earth_similarity_explorer.earth_engine <area id>
+Run from the project root with
+uv run python -m earth_similarity_explorer.pipeline.stages.export <area id>
 """
 
 import argparse
@@ -18,13 +18,13 @@ from requests import Response
 from shapely import MultiPolygon, Polygon
 from shapely.geometry import mapping
 
-from earth_similarity_explorer.boundary import (
+from earth_similarity_explorer.pipeline.boundary import (
     define_tiles,
     define_utm_epsg,
     load_boundary,
 )
-from earth_similarity_explorer.config import load_area_from_command_line
-from earth_similarity_explorer.params import load_params
+from earth_similarity_explorer.pipeline.config import load_area_from_command_line
+from earth_similarity_explorer.pipeline.params import load_params
 from earth_similarity_explorer.settings import (
     DRIVE_EXPORT_FOLDER,
     DRIVE_FILES_URL,
@@ -245,18 +245,6 @@ def compress_geotiff(path: Path) -> None:
     ) as destination:
         destination.write(stored)
         destination.descriptions = band_names
-
-
-# INT8 DECODING
-def decode_int8(stored: np.ndarray) -> np.ndarray:
-    """Return the embedding values of int8 integers as float32, with NaN for no-data."""
-    # Decode by sign(q)·(q / 127.5)² in float64, which rounds to AlphaEarth's float32 values
-    values: np.ndarray = (np.sign(stored) * (stored / EXPORT_INT8_SCALE) ** 2).astype(
-        dtype=np.float32
-    )
-    # Mark the pixels outside the area as NaN
-    values[stored == EXPORT_INT8_NODATA] = np.nan
-    return values
 
 
 # EXPORT STAGE

@@ -4,7 +4,7 @@ The scan holds out the evaluation pixels, trains coarse scan codes on a pilot of
 random pixels and measures every pixel's rarity. The sample pools are then drawn with
 weights that grow with rarity.
 
-Run from the project root with uv run python -m earth_similarity_explorer.sampling <area id>
+Run from the project root with uv run python -m earth_similarity_explorer.pipeline.stages.sampling <area id>
 """
 
 import argparse
@@ -13,28 +13,66 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from earth_similarity_explorer.codebook import find_nearest_codes, train_codes
-from earth_similarity_explorer.config import load_area_from_command_line
-from earth_similarity_explorer.params import Params, load_params
-from earth_similarity_explorer.pixel_extraction import (
+from earth_similarity_explorer.pipeline.config import load_area_from_command_line
+from earth_similarity_explorer.pipeline.embeddings import (
     add_stored_values,
     decode_tile,
     decode_vectors,
-    draw_held_out,
-    draw_pools,
     extract_pixels,
     get_pixel_offsets,
     list_tile_dirs,
     read_tile,
 )
+from earth_similarity_explorer.pipeline.kmeans import find_nearest_codes, train_codes
+from earth_similarity_explorer.pipeline.params import Params, load_params
 from earth_similarity_explorer.settings import (
     EVALUATION_PIXELS_FILE,
+    MIN_RARITY,
     POOL_FILE_PREFIX,
     SAMPLES_DIR,
     SAMPLING_SEED,
 )
 
 
+# DRAWING PIXELS
+def draw_held_out(
+    total: int, evaluation_pixels: int, pilot_pixels: int, rng: np.random.Generator
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return the sorted pixel IDs of the evaluation pixels and of the pilot."""
+    # Draw both sets in one draw without replacement, so no pixel is in both
+    drawn: np.ndarray = rng.choice(
+        a=total, size=evaluation_pixels + pilot_pixels, replace=False
+    )
+    return np.sort(a=drawn[:evaluation_pixels]), np.sort(a=drawn[evaluation_pixels:])
+
+
+def draw_pools(
+    rarity: np.ndarray,
+    held_out_ids: np.ndarray,
+    alphas: list[float],
+    pool_size: int,
+    rng: np.random.Generator,
+) -> dict[float, np.ndarray]:
+    """Return for each alpha the IDs of pool_size pixels drawn by the weight rarity^alpha.
+
+    Pixels are drawn one after another without replacement, so the first n pixels of a
+    pool are a sample of n. The held-out pixels never enter a pool.
+    """
+    pools: dict[float, np.ndarray] = {}
+    for alpha in alphas:
+        # Calculate the sample weight rarity^alpha of every pixel (float64, so the weights sum precisely)
+        # Dividing rarity by its median would scale all weights alike and change no draw
+        weights: np.ndarray = np.maximum(rarity, MIN_RARITY).astype(np.float64) ** alpha
+        # Exclude the held-out pixels by a weight of 0
+        weights[held_out_ids] = 0
+        # Draw pool_size pixels one after another by weight, without replacement
+        pools[alpha] = rng.choice(
+            a=len(rarity), size=pool_size, replace=False, p=weights / weights.sum()
+        )
+    return pools
+
+
+# RARITY SCAN
 def scan_rarity(tile_dirs: list[Path], scan_codes: np.ndarray) -> np.ndarray:
     """Return the rarity of every pixel, 1 minus its cosine similarity to the nearest scan code.
 

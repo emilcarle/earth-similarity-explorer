@@ -11,7 +11,7 @@ from rasterio.warp import transform_geom
 from shapely.geometry import mapping
 from shapely.geometry.base import BaseGeometry
 
-from earth_similarity_explorer.benchmark import (
+from earth_similarity_explorer.pipeline.stages.benchmark import (
     draw_class_queries,
     find_polygon_ids,
     load_class_polygons,

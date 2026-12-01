@@ -5,7 +5,7 @@ and scores as the area's metrics. It then gives every pixel the pair of codes wh
 approximation is most similar to it, trying the stage-1 codes an HNSW graph finds most
 similar, each with its exact stage-2 code.
 
-Run from the project root with uv run python -m earth_similarity_explorer.assignment <area id>
+Run from the project root with uv run python -m earth_similarity_explorer.pipeline.stages.assignment <area id>
 """
 
 import argparse
@@ -20,21 +20,21 @@ import rasterio
 from rasterio.transform import from_origin
 from shapely.geometry import MultiPolygon, Polygon
 
-from earth_similarity_explorer.boundary import (
+from earth_similarity_explorer.pipeline.boundary import (
     define_tile_extent,
     define_utm_epsg,
     load_boundary,
 )
-from earth_similarity_explorer.codebook import Codebook, find_pixel_codes
-from earth_similarity_explorer.config import load_area_from_command_line
-from earth_similarity_explorer.params import load_params
-from earth_similarity_explorer.pixel_extraction import (
+from earth_similarity_explorer.pipeline.codebook import Codebook, find_pixel_codes
+from earth_similarity_explorer.pipeline.config import load_area_from_command_line
+from earth_similarity_explorer.pipeline.embeddings import (
     decode_tile,
     decode_vectors,
     get_inside_mask,
     list_tile_dirs,
     read_tile,
 )
+from earth_similarity_explorer.pipeline.params import load_params
 from earth_similarity_explorer.settings import (
     CODEBOOK_DIR,
     CODES_BANDS,

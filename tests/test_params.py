@@ -7,13 +7,12 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
-from earth_similarity_explorer.config import ParamOverrides
-from earth_similarity_explorer.params import Params, load_params
+from earth_similarity_explorer.pipeline.config import ParamOverrides
+from earth_similarity_explorer.pipeline.params import Params, load_params
 
 VALID_PARAMS: dict[str, Any] = {
     "areas": ["test-area"],
     "export": {"tile_size_m": 20000},
-    "grid": {"cell_size_m": 100},
     "scan": {
         "evaluation_pixels": 1000,
         "pilot_pixels": 1000,
@@ -49,11 +48,8 @@ def changed(section: str, **values: object) -> dict[str, Any]:
 @pytest.mark.parametrize(
     argnames="changes",
     argvalues=[
-        changed(section="grid", cell_size_m=105),
-        changed(section="grid", cell_size_m="100"),
         changed(section="export", tile_size_m=20005),
-        # 20 km is not a multiple of 300 m, so a cell would cross a tile edge
-        changed(section="grid", cell_size_m=300),
+        changed(section="export", tile_size_m="20000"),
         {"areas": []},
         {"segmentation": {}},
         # 24 stage-1 bits would leave no bit for stage 2
@@ -77,10 +73,8 @@ def changed(section: str, **values: object) -> dict[str, Any]:
         changed(section="evaluation", max_queries_per_polygon=31),
     ],
     ids=[
-        "cell-cuts-pixels",
-        "cell-size-as-string",
         "tile-cuts-pixels",
-        "cell-crosses-tiles",
+        "tile-size-as-string",
         "no-areas",
         "unknown-section",
         "no-stage2-bits",

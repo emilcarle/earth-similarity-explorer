@@ -1,4 +1,4 @@
-"""Extraction of pixels from the embedding tiles of an area and random sample draws.
+"""Reading, decoding and extracting the pixels of an area's exported embedding tiles.
 
 Every pixel inside the area has a global pixel ID. Tiles count in the order of their
 folder names, and pixels count row by row inside each tile, skipping no-data.
@@ -12,13 +12,24 @@ import numpy as np
 import pandas as pd
 from rasterio.merge import merge
 
-from earth_similarity_explorer.earth_engine import decode_int8
 from earth_similarity_explorer.settings import (
     EMBEDDING_BANDS,
     EMBEDDINGS_DIR,
     EXPORT_INT8_NODATA,
-    MIN_RARITY,
+    EXPORT_INT8_SCALE,
 )
+
+
+# INT8 DECODING
+def decode_int8(stored: np.ndarray) -> np.ndarray:
+    """Return the embedding values of int8 integers as float32, with NaN for no-data."""
+    # Decode by sign(q)·(q / 127.5)² in float64, which rounds to AlphaEarth's float32 values
+    values: np.ndarray = (np.sign(stored) * (stored / EXPORT_INT8_SCALE) ** 2).astype(
+        dtype=np.float32
+    )
+    # Mark the pixels outside the area as NaN
+    values[stored == EXPORT_INT8_NODATA] = np.nan
+    return values
 
 
 # READING THE TILES
@@ -138,41 +149,3 @@ def add_stored_values(
         )
         for table, block in zip(tables, blocks, strict=True)
     ]
-
-
-# DRAWING PIXELS FOR SAMPLING
-def draw_held_out(
-    total: int, evaluation_pixels: int, pilot_pixels: int, rng: np.random.Generator
-) -> tuple[np.ndarray, np.ndarray]:
-    """Return the sorted pixel IDs of the evaluation pixels and of the pilot."""
-    # Draw both sets in one draw without replacement, so no pixel is in both
-    drawn: np.ndarray = rng.choice(
-        a=total, size=evaluation_pixels + pilot_pixels, replace=False
-    )
-    return np.sort(a=drawn[:evaluation_pixels]), np.sort(a=drawn[evaluation_pixels:])
-
-
-def draw_pools(
-    rarity: np.ndarray,
-    held_out_ids: np.ndarray,
-    alphas: list[float],
-    pool_size: int,
-    rng: np.random.Generator,
-) -> dict[float, np.ndarray]:
-    """Return for each alpha the IDs of pool_size pixels drawn by the weight rarity^alpha.
-
-    Pixels are drawn one after another without replacement, so the first n pixels of a
-    pool are a sample of n. The held-out pixels never enter a pool.
-    """
-    pools: dict[float, np.ndarray] = {}
-    for alpha in alphas:
-        # Calculate the sample weight rarity^alpha of every pixel (float64, so the weights sum precisely)
-        # Dividing rarity by its median would scale all weights alike and change no draw
-        weights: np.ndarray = np.maximum(rarity, MIN_RARITY).astype(np.float64) ** alpha
-        # Exclude the held-out pixels by a weight of 0
-        weights[held_out_ids] = 0
-        # Draw pool_size pixels one after another by weight, without replacement
-        pools[alpha] = rng.choice(
-            a=len(rarity), size=pool_size, replace=False, p=weights / weights.sum()
-        )
-    return pools
