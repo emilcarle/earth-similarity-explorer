@@ -47,6 +47,8 @@ CLASS_SCORES_FILE: str = "class_scores.parquet"
 # and scores (a DVC metrics file)
 CODEBOOK_DIR: Path = DATA_DIR / "codebook"
 METRICS_FILE: str = "metrics.json"
+# Per class query, both searches' best-F1 thresholds and the overlap of their retrieved pixels
+QUERY_OVERLAPS_FILE: str = "query_overlaps.parquet"
 # The assignment stage also writes every pixel's two codes as one raster per area, a band of
 # stage-1 IDs and a band of stage-2 IDs (uint16). Pixels outside the area hold the no-data
 # value, the largest uint16, which is also the stage-1 ID kept free at 16 bits

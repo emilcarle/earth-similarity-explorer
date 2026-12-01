@@ -2,13 +2,17 @@
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from earth_similarity_explorer.pipeline.codebook import Codebook, find_pixel_codes
+from earth_similarity_explorer.pipeline.evaluation import get_class_retrieval
 from earth_similarity_explorer.pipeline.stages.assignment import (
     build_code_tables,
     build_stage1_graph,
     find_tile_codes,
+    get_best_f1_threshold,
     get_best_model,
+    get_overlap_shares,
 )
 from earth_similarity_explorer.settings import CODES_NODATA, EXPORT_INT8_NODATA
 
@@ -83,6 +87,41 @@ def test_tile_codes_follow_the_pixels_and_mark_pixels_outside() -> None:
     assert codes.dtype == np.uint16
     np.testing.assert_array_equal(actual=codes[0], desired=[[0, 1], [CODES_NODATA, 2]])
     np.testing.assert_array_equal(actual=codes[1], desired=[[0, 0], [CODES_NODATA, 0]])
+
+
+def test_pixels_at_the_best_f1_threshold_reach_the_scored_best_f1() -> None:
+    """Retrieving the pixels at or above the threshold gives the same best F1 as the class scoring."""
+    # 2,000 pixels with random similarities, the 100 most similar of them mostly positive
+    rng: np.random.Generator = np.random.default_rng(seed=0)
+    similarities: np.ndarray = rng.uniform(low=-1, high=1, size=2000)
+    is_positive: np.ndarray = (similarities > 0.9) & (rng.uniform(size=2000) < 0.8)
+    is_positive |= rng.uniform(size=2000) < 0.02
+
+    threshold: float = get_best_f1_threshold(
+        similarities=similarities, is_positive=is_positive, score_bins=1024
+    )
+
+    retrieved: np.ndarray = similarities >= threshold
+    true_positives: int = int((retrieved & is_positive).sum())
+    f1: float = 2 * true_positives / (retrieved.sum() + is_positive.sum())
+    scored: dict[str, float] = get_class_retrieval(
+        similarities=similarities, is_positive=is_positive, score_bins=1024
+    )
+    # Equal up to rounding, since the scoring computes F1 from precision and recall
+    assert f1 == pytest.approx(expected=scored["best_f1"], rel=1e-12)
+
+
+def test_overlap_shares_split_the_pixels_retrieved_by_either_search() -> None:
+    """Of the pixels either search retrieves, the shares retrieved by both, by raw search only and by the model only."""
+    # Five pixels. Raw search retrieves the first three, the model the second to fifth
+    raw_retrieved: np.ndarray = np.array(object=[True, True, True, False, False])
+    model_retrieved: np.ndarray = np.array(object=[False, True, True, True, True])
+
+    shares: dict[str, float] = get_overlap_shares(
+        raw_retrieved=raw_retrieved, model_retrieved=model_retrieved
+    )
+
+    assert shares == {"same_share": 0.4, "raw_only_share": 0.2, "model_only_share": 0.4}
 
 
 def test_code_tables_count_the_pixels_of_every_code() -> None:

@@ -331,6 +331,11 @@ stages:
       hash: md5
       md5: 167b2ab0bb95f8cbb2c526bf6e374a5c
       size: 804
+    - path: data/benchmark/schlehdorf
+      hash: md5
+      md5: 895d32bfa4f31628943c419fd0bb2160.dir
+      size: 49268
+      nfiles: 2
     - path: data/embeddings/schlehdorf
       hash: md5
       md5: 0c3130bbc0260797871e964cb8124fbd.dir
@@ -369,6 +374,10 @@ stages:
       hash: md5
       md5: 04b528b4f2c10504a2f4309a55f57b23
       size: 5908
+    - path: src/earth_similarity_explorer/pipeline/evaluation.py
+      hash: md5
+      md5: 81edc5b328f6719a18e9069b1dda4b40
+      size: 8069
     - path: src/earth_similarity_explorer/pipeline/kmeans.py
       hash: md5
       md5: b33feb88393a1a478527cff4ef5b5c9c
@@ -379,10 +388,18 @@ stages:
       size: 5890
     - path: src/earth_similarity_explorer/pipeline/stages/assignment.py
       hash: md5
-      md5: 6812d569b2bbba6fc6e91e50a2f36d47
-      size: 10126
+      md5: 2b547c8922acd9262b5a9a18e7dd4900
+      size: 20702
     params:
       params.yaml:
+        evaluation.band_percentiles:
+        - 0
+        - 50
+        - 90
+        - 99
+        - 99.9
+        - 100
+        evaluation.score_bins: 16384
         export.tile_size_m: 20000
       src/earth_similarity_explorer/settings.py:
         CODES_BANDS:
@@ -409,8 +426,12 @@ stages:
       size: 219962
     - path: data/codebook/schlehdorf/metrics.json
       hash: md5
-      md5: 57a692e26c50876ab172d89940f196c7
-      size: 751
+      md5: 64d6b5332e23e28be1e6605ee920f1aa
+      size: 1461
+    - path: data/codebook/schlehdorf/query_overlaps.parquet
+      hash: md5
+      md5: 2e8a8aea66b9b520ceffc92384dee3b2
+      size: 6369
     - path: data/codebook/schlehdorf/stage1_codes.parquet
       hash: md5
       md5: f848d105f3cea187f0a16c95821dce58
@@ -652,6 +673,11 @@ stages:
       hash: md5
       md5: 20265ea9008c1bf3251b52b78c70a9e7
       size: 1148
+    - path: data/benchmark/upper-bavaria
+      hash: md5
+      md5: 81276e8c76da1f8c02cd959924597b0f.dir
+      size: 549826
+      nfiles: 2
     - path: data/embeddings/upper-bavaria
       hash: md5
       md5: 907380fe6e98de55e244eda94df9ca11.dir
@@ -690,6 +716,10 @@ stages:
       hash: md5
       md5: 04b528b4f2c10504a2f4309a55f57b23
       size: 5908
+    - path: src/earth_similarity_explorer/pipeline/evaluation.py
+      hash: md5
+      md5: 81edc5b328f6719a18e9069b1dda4b40
+      size: 8069
     - path: src/earth_similarity_explorer/pipeline/kmeans.py
       hash: md5
       md5: b33feb88393a1a478527cff4ef5b5c9c
@@ -700,10 +730,18 @@ stages:
       size: 5890
     - path: src/earth_similarity_explorer/pipeline/stages/assignment.py
       hash: md5
-      md5: 6812d569b2bbba6fc6e91e50a2f36d47
-      size: 10126
+      md5: 2b547c8922acd9262b5a9a18e7dd4900
+      size: 20702
     params:
       params.yaml:
+        evaluation.band_percentiles:
+        - 0
+        - 50
+        - 90
+        - 99
+        - 99.9
+        - 100
+        evaluation.score_bins: 16384
         export.tile_size_m: 20000
       src/earth_similarity_explorer/settings.py:
         CODES_BANDS:
@@ -730,8 +768,12 @@ stages:
       size: 299541254
     - path: data/codebook/upper-bavaria/metrics.json
       hash: md5
-      md5: 7de19711a380c83f2ffa0b6fb6864828
-      size: 1057
+      md5: 0846a7004ef54b0b937a77e33d6144c7
+      size: 3403
+    - path: data/codebook/upper-bavaria/query_overlaps.parquet
+      hash: md5
+      md5: eb0fee095dbf366d19d853a11bffb7e6
+      size: 132610
     - path: data/codebook/upper-bavaria/stage1_codes.parquet
       hash: md5
       md5: 14a474370c8cf5419f7056e6f28ece50
