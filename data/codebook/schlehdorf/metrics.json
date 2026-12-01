@@ -23,5 +23,21 @@
   "approximation_error_99.9-100":0.0461723022,
   "class_ratio_raised bogs":1.0,
   "class_ratio_wet meadows":0.9908702063,
-  "stage1_agreement":1.0
+  "stage1_agreement":1.0,
+  "approximation_error":0.0169517361,
+  "approximation_error_all_pixels":0.0168384269,
+  "retrieval_overlap":0.5181683297,
+  "scan_error_0-50":0.0122646512,
+  "scan_error_50-90":0.0365284346,
+  "scan_error_90-99":0.0677899942,
+  "scan_error_99-99.9":0.1113577187,
+  "scan_error_99.9-100":0.1615668833,
+  "class_approximation_error_raised bogs":0.0223879199,
+  "class_approximation_error_wet meadows":0.0139774326,
+  "retrieval_overlap_raised bogs":0.4502362612,
+  "retrieval_raw_only_raised bogs":0.1535609512,
+  "retrieval_model_only_raised bogs":0.3962027875,
+  "retrieval_overlap_wet meadows":0.5861003982,
+  "retrieval_raw_only_wet meadows":0.1490379376,
+  "retrieval_model_only_wet meadows":0.2648616641
 }
