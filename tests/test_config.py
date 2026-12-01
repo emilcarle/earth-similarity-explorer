@@ -13,9 +13,9 @@ VALID_CONFIG: dict[str, object] = {
     "id": "test-area",
     "name": "Test area",
     "year": 2024,
-    "boundary": "data/boundaries/test-area/boundary.geojson",
+    "boundary": "inputs/boundaries/test-area/boundary.geojson",
     "evaluation_classes": {
-        "solar parks": "data/evaluation_classes/test-area/solar-parks.geojson"
+        "solar parks": "inputs/evaluation_classes/test-area/solar-parks.geojson"
     },
 }
 
@@ -37,7 +37,7 @@ def test_valid_config_loads(tmp_path: Path) -> None:
 
     assert config.id == "test-area"
     assert config.year == 2024
-    assert config.boundary == Path("data/boundaries/test-area/boundary.geojson")
+    assert config.boundary == Path("inputs/boundaries/test-area/boundary.geojson")
 
 
 @pytest.mark.parametrize(

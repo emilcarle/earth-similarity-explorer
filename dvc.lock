@@ -6,9 +6,9 @@ stages:
     deps:
     - path: areas/schlehdorf.yaml
       hash: md5
-      md5: 59105805179c9ea069e986a8a6ea7126
-      size: 798
-    - path: data/boundaries/schlehdorf/boundary.geojson
+      md5: 167b2ab0bb95f8cbb2c526bf6e374a5c
+      size: 804
+    - path: inputs/boundaries/schlehdorf/boundary.geojson
       hash: md5
       md5: bd1ca954d1393efb0d0933991491aa76
       size: 22594
@@ -55,9 +55,9 @@ stages:
     deps:
     - path: areas/upper-bavaria.yaml
       hash: md5
-      md5: 463eb4991c51a4a286d97be7f6ebd095
-      size: 1126
-    - path: data/boundaries/upper-bavaria/boundary.geojson
+      md5: 20265ea9008c1bf3251b52b78c70a9e7
+      size: 1148
+    - path: inputs/boundaries/upper-bavaria/boundary.geojson
       hash: md5
       md5: c7ff9bc6f2b653e0868b85fa0087ee27
       size: 1154812
@@ -104,26 +104,26 @@ stages:
     deps:
     - path: areas/schlehdorf.yaml
       hash: md5
-      md5: 59105805179c9ea069e986a8a6ea7126
-      size: 798
-    - path: data/boundaries/schlehdorf/boundary.geojson
-      hash: md5
-      md5: bd1ca954d1393efb0d0933991491aa76
-      size: 22594
+      md5: 167b2ab0bb95f8cbb2c526bf6e374a5c
+      size: 804
     - path: data/embeddings/schlehdorf
       hash: md5
       md5: 0c3130bbc0260797871e964cb8124fbd.dir
       size: 9189170
       nfiles: 2
-    - path: data/evaluation_classes/schlehdorf
-      hash: md5
-      md5: dfbda513b432b6d32a2adc3dbebe9a1b.dir
-      size: 24557
-      nfiles: 2
     - path: data/samples/schlehdorf/evaluation.parquet
       hash: md5
       md5: da864116bcd1cf91dadbbed8e40d18c0
       size: 1485531
+    - path: inputs/boundaries/schlehdorf/boundary.geojson
+      hash: md5
+      md5: bd1ca954d1393efb0d0933991491aa76
+      size: 22594
+    - path: inputs/evaluation_classes/schlehdorf
+      hash: md5
+      md5: dfbda513b432b6d32a2adc3dbebe9a1b.dir
+      size: 24557
+      nfiles: 2
     - path: src/earth_similarity_explorer/pipeline/boundary.py
       hash: md5
       md5: 96c63fd60c8a2585083fe385cb35d40a
@@ -169,8 +169,8 @@ stages:
     deps:
     - path: areas/schlehdorf.yaml
       hash: md5
-      md5: 59105805179c9ea069e986a8a6ea7126
-      size: 798
+      md5: 167b2ab0bb95f8cbb2c526bf6e374a5c
+      size: 804
     - path: data/embeddings/schlehdorf
       hash: md5
       md5: 0c3130bbc0260797871e964cb8124fbd.dir
@@ -233,8 +233,8 @@ stages:
     deps:
     - path: areas/schlehdorf.yaml
       hash: md5
-      md5: 59105805179c9ea069e986a8a6ea7126
-      size: 798
+      md5: 167b2ab0bb95f8cbb2c526bf6e374a5c
+      size: 804
     - path: data/benchmark/schlehdorf
       hash: md5
       md5: 895d32bfa4f31628943c419fd0bb2160.dir
@@ -329,12 +329,8 @@ stages:
     deps:
     - path: areas/schlehdorf.yaml
       hash: md5
-      md5: 59105805179c9ea069e986a8a6ea7126
-      size: 798
-    - path: data/boundaries/schlehdorf/boundary.geojson
-      hash: md5
-      md5: bd1ca954d1393efb0d0933991491aa76
-      size: 22594
+      md5: 167b2ab0bb95f8cbb2c526bf6e374a5c
+      size: 804
     - path: data/embeddings/schlehdorf
       hash: md5
       md5: 0c3130bbc0260797871e964cb8124fbd.dir
@@ -353,6 +349,10 @@ stages:
       hash: md5
       md5: 1435f5fdf5eba2158e14055403a33e0e
       size: 2071
+    - path: inputs/boundaries/schlehdorf/boundary.geojson
+      hash: md5
+      md5: bd1ca954d1393efb0d0933991491aa76
+      size: 22594
     - path: src/earth_similarity_explorer/pipeline/boundary.py
       hash: md5
       md5: 96c63fd60c8a2585083fe385cb35d40a
@@ -425,8 +425,8 @@ stages:
     deps:
     - path: areas/upper-bavaria.yaml
       hash: md5
-      md5: 463eb4991c51a4a286d97be7f6ebd095
-      size: 1126
+      md5: 20265ea9008c1bf3251b52b78c70a9e7
+      size: 1148
     - path: data/embeddings/upper-bavaria
       hash: md5
       md5: 907380fe6e98de55e244eda94df9ca11.dir
@@ -489,26 +489,26 @@ stages:
     deps:
     - path: areas/upper-bavaria.yaml
       hash: md5
-      md5: 463eb4991c51a4a286d97be7f6ebd095
-      size: 1126
-    - path: data/boundaries/upper-bavaria/boundary.geojson
-      hash: md5
-      md5: c7ff9bc6f2b653e0868b85fa0087ee27
-      size: 1154812
+      md5: 20265ea9008c1bf3251b52b78c70a9e7
+      size: 1148
     - path: data/embeddings/upper-bavaria
       hash: md5
       md5: 907380fe6e98de55e244eda94df9ca11.dir
       size: 6231112908
       nfiles: 66
-    - path: data/evaluation_classes/upper-bavaria
-      hash: md5
-      md5: 1f539c52201370ca0845e811603f9fe2.dir
-      size: 5458741
-      nfiles: 10
     - path: data/samples/upper-bavaria/evaluation.parquet
       hash: md5
       md5: 8dbf4903259631f8f0c8f244301850f3
       size: 73036360
+    - path: inputs/boundaries/upper-bavaria/boundary.geojson
+      hash: md5
+      md5: c7ff9bc6f2b653e0868b85fa0087ee27
+      size: 1154812
+    - path: inputs/evaluation_classes/upper-bavaria
+      hash: md5
+      md5: 1f539c52201370ca0845e811603f9fe2.dir
+      size: 5458741
+      nfiles: 10
     - path: src/earth_similarity_explorer/pipeline/boundary.py
       hash: md5
       md5: 96c63fd60c8a2585083fe385cb35d40a
@@ -554,8 +554,8 @@ stages:
     deps:
     - path: areas/upper-bavaria.yaml
       hash: md5
-      md5: 463eb4991c51a4a286d97be7f6ebd095
-      size: 1126
+      md5: 20265ea9008c1bf3251b52b78c70a9e7
+      size: 1148
     - path: data/benchmark/upper-bavaria
       hash: md5
       md5: 81276e8c76da1f8c02cd959924597b0f.dir
@@ -650,12 +650,8 @@ stages:
     deps:
     - path: areas/upper-bavaria.yaml
       hash: md5
-      md5: 463eb4991c51a4a286d97be7f6ebd095
-      size: 1126
-    - path: data/boundaries/upper-bavaria/boundary.geojson
-      hash: md5
-      md5: c7ff9bc6f2b653e0868b85fa0087ee27
-      size: 1154812
+      md5: 20265ea9008c1bf3251b52b78c70a9e7
+      size: 1148
     - path: data/embeddings/upper-bavaria
       hash: md5
       md5: 907380fe6e98de55e244eda94df9ca11.dir
@@ -674,6 +670,10 @@ stages:
       hash: md5
       md5: f621603ff9df36e89111c60198f4c250
       size: 6287
+    - path: inputs/boundaries/upper-bavaria/boundary.geojson
+      hash: md5
+      md5: c7ff9bc6f2b653e0868b85fa0087ee27
+      size: 1154812
     - path: src/earth_similarity_explorer/pipeline/boundary.py
       hash: md5
       md5: 96c63fd60c8a2585083fe385cb35d40a
