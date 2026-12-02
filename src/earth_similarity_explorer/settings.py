@@ -1,8 +1,4 @@
-"""Project settings with fixed values and values read from the environment or .env.
-
-Tuned parameters (e.g. the export tile size or the sample pixels per code) do not belong here
-but in params.yaml, so that DVC can track them.
-"""
+"""Project settings with fixed values and values read from the environment or .env."""
 
 from pathlib import Path
 
@@ -67,6 +63,21 @@ CODES_GEOTIFF_OPTIONS: dict[str, str | int | bool] = {
 # whose row number is the code's ID
 STAGE1_CODES_FILE: str = "stage1_codes.parquet"
 STAGE2_CODES_FILE: str = "stage2_codes.parquet"
+# The release stage writes one folder per area with the files that the API and the web
+# page serve, in the layout a published release keeps
+RELEASE_DIR: Path = DATA_DIR / "release"
+RELEASE_METADATA_FILE: str = "metadata.json"
+# The codebook as one binary file, the stage-1 means and then the stage-2 codes, each code
+# 64 float32 values in little-endian byte order (the order a browser's Float32Array reads)
+CODEBOOK_BIN_FILE: str = "codebook.bin"
+CODEBOOK_DTYPE: str = "<f4"
+# The code tiles are square RGBA PNGs of this many pixels (5 km at 10 m) in a subfolder of
+# the release, named <col>_<row>.png after their place in the code raster
+CODE_TILE_SIZE_PX: int = 500
+CODE_TILES_DIR: str = "codes"
+# A code tile stores the inverse length of each pixel's approximation as one byte, from 0
+# for the release's smallest inverse length to this value for its largest
+INVERSE_LENGTH_BYTE_MAX: int = 255
 
 # The AlphaEarth annual embeddings in Earth Engine, and the years they cover.
 # Raise LAST_EMBEDDING_YEAR by hand when Google publishes a new year on this page

@@ -17,6 +17,7 @@ from pydantic import (
 from earth_similarity_explorer.pipeline.config import ParamOverrides
 from earth_similarity_explorer.settings import (
     CODE_ID_BITS,
+    CODE_TILE_SIZE_PX,
     CODES_NODATA,
     EMBEDDING_PIXEL_SIZE_M,
     PARAMS_PATH,
@@ -47,8 +48,11 @@ class ExportParams(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    # Whole pixels only, so every tile edge lies on the embedding pixel grid
-    tile_size_m: int = Field(strict=True, gt=0, multiple_of=EMBEDDING_PIXEL_SIZE_M)
+    # Whole code tiles only, so every export tile divides into code tiles and every tile
+    # edge lies on the embedding pixel grid
+    tile_size_m: int = Field(
+        strict=True, gt=0, multiple_of=CODE_TILE_SIZE_PX * EMBEDDING_PIXEL_SIZE_M
+    )
 
 
 class ScanParams(BaseModel):

@@ -188,3 +188,28 @@ stages:
         # The winner's settings, scores and fidelity, shown by dvc metrics show
         - data/codebook/${item}/metrics.json:
             cache: false
+
+  release:
+    foreach: ${areas}
+    do:
+      desc: Write the files that the API and the web page serve
+      cmd: uv run python -m earth_similarity_explorer.pipeline.stages.release ${item}
+      deps:
+        - src/earth_similarity_explorer/pipeline/stages/release.py
+        - src/earth_similarity_explorer/release_format.py
+        - src/earth_similarity_explorer/pipeline/config.py
+        # The assignment stage's code raster and codebook, and the winner's split of the ID bits
+        - data/codebook/${item}/codes.tif
+        - data/codebook/${item}/stage1_codes.parquet
+        - data/codebook/${item}/stage2_codes.parquet
+        - data/codebook/${item}/metrics.json
+      params:
+        - src/earth_similarity_explorer/settings.py:
+            - CODEBOOK_DTYPE
+            - CODE_TILE_SIZE_PX
+            - CODES_NODATA
+            # NO_SEGMENT_ID is calculated from it, and DVC reads only plain values
+            - CODE_ID_BITS
+            - INVERSE_LENGTH_BYTE_MAX
+      outs:
+        - data/release/${item}
