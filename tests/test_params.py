@@ -48,7 +48,8 @@ def changed(section: str, **values: object) -> dict[str, Any]:
 @pytest.mark.parametrize(
     argnames="changes",
     argvalues=[
-        changed(section="export", tile_size_m=20005),
+        # Whole pixels, but not whole code tiles of 5 km
+        changed(section="export", tile_size_m=20010),
         changed(section="export", tile_size_m="20000"),
         {"areas": []},
         {"segmentation": {}},
