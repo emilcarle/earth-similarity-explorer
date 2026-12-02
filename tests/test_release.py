@@ -4,21 +4,50 @@ from io import BytesIO
 from pathlib import Path
 
 import numpy as np
+import pytest
+import rasterio
 from PIL import Image
+from rasterio.transform import from_origin
 
 from earth_similarity_explorer.pipeline.stages.release import (
     encode_code_tile,
     get_inverse_length_bytes,
     get_inverse_lengths,
+    get_level_count,
     get_score_bound,
     pack_code_ids,
+    read_tile_codes,
     write_codebook,
 )
 from earth_similarity_explorer.settings import (
+    CODE_TILE_SIZE_PX,
     CODEBOOK_DTYPE,
     CODES_NODATA,
     NO_SEGMENT_ID,
 )
+
+
+# HELPER FUNCTIONS
+def write_code_raster(path: Path, size: int) -> np.ndarray:
+    """Write a square code raster whose pixels all have different codes, and return its codes."""
+    # Stage-1 code from the row and stage-2 code from the column, so every pixel's pair
+    # tells where it lies
+    rows, cols = np.indices(dimensions=(size, size))
+    codes: np.ndarray = np.stack(arrays=[rows, cols]).astype(dtype=np.uint16)
+    with rasterio.open(
+        fp=path,
+        mode="w",
+        driver="GTiff",
+        width=size,
+        height=size,
+        count=2,
+        dtype="uint16",
+        crs="EPSG:32632",
+        transform=from_origin(west=0, north=0, xsize=10, ysize=10),
+        nodata=CODES_NODATA,
+    ) as destination:
+        destination.write(codes)
+    return codes
 
 
 # TESTS
@@ -131,3 +160,40 @@ def test_score_bound_holds_every_score() -> None:
     assert np.abs(queries @ codes.T).max() <= bound
     longest: np.ndarray = codes[np.argmax(a=np.linalg.norm(x=codes, axis=1))]
     assert np.isclose(a=longest @ (longest / np.linalg.norm(x=longest)), b=bound)
+
+
+@pytest.mark.parametrize(
+    argnames=("width", "height", "level_count"),
+    argvalues=[(500, 500, 1), (2000, 4000, 4), (20000, 20000, 7)],
+)
+def test_levels_halve_the_resolution_until_one_tile_holds_the_raster(
+    width: int, height: int, level_count: int
+) -> None:
+    """The pyramid adds levels until a single 500 px tile covers the whole raster."""
+    assert get_level_count(width=width, height=height) == level_count
+
+
+def test_coarse_tile_keeps_one_real_pixel_per_block(tmp_path: Path) -> None:
+    """At level 1 every tile pixel holds the codes of the raster pixel just below and right of its 2 × 2 block's centre."""
+    codes: np.ndarray = write_code_raster(path=tmp_path / "codes.tif", size=1000)
+
+    with rasterio.open(fp=tmp_path / "codes.tif") as source:
+        tile: np.ndarray = read_tile_codes(source=source, level=1, col=0, row=0)
+
+    np.testing.assert_array_equal(actual=tile, desired=codes[:, 1::2, 1::2])
+
+
+def test_tile_beyond_the_raster_edge_is_outside_the_area(tmp_path: Path) -> None:
+    """The part of a tile that reaches beyond the raster's edge holds the no-data value, the rest the raster's codes."""
+    codes: np.ndarray = write_code_raster(path=tmp_path / "codes.tif", size=700)
+
+    with rasterio.open(fp=tmp_path / "codes.tif") as source:
+        tile: np.ndarray = read_tile_codes(source=source, level=0, col=1, row=1)
+
+    # Raster pixels 500 to 699 fill the first 200 rows and columns of the tile
+    inside: int = 700 - CODE_TILE_SIZE_PX
+    np.testing.assert_array_equal(
+        actual=tile[:, :inside, :inside], desired=codes[:, 500:, 500:]
+    )
+    assert np.all(tile[:, inside:, :] == CODES_NODATA)
+    assert np.all(tile[:, :, inside:] == CODES_NODATA)

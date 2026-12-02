@@ -808,12 +808,12 @@ stages:
       size: 3219
     - path: src/earth_similarity_explorer/pipeline/stages/release.py
       hash: md5
-      md5: 485c754c91dadf0aff7f89346dd8ffe9
-      size: 10593
+      md5: d5c9d87b0e23a21b426d91a5bdf1fded
+      size: 12358
     - path: src/earth_similarity_explorer/release_format.py
       hash: md5
-      md5: 62e8d3827d291a1221f1b71f8430c129
-      size: 1681
+      md5: 7b1d35646a88d40e04ebf550e44de848
+      size: 1780
     params:
       src/earth_similarity_explorer/settings.py:
         CODEBOOK_DTYPE: <f4
@@ -824,6 +824,51 @@ stages:
     outs:
     - path: data/release/schlehdorf
       hash: md5
-      md5: 16970ba66cbf1b218ab04f5061abb742.dir
-      size: 485086
-      nfiles: 6
+      md5: 55f7120629f0f834ee120e9c799b13e7.dir
+      size: 690979
+      nfiles: 11
+  release@upper-bavaria:
+    cmd: uv run python -m earth_similarity_explorer.pipeline.stages.release 
+      upper-bavaria
+    deps:
+    - path: data/codebook/upper-bavaria/codes.tif
+      hash: md5
+      md5: 852ecb6209eff716d06ebb21c352df3e
+      size: 299541254
+    - path: data/codebook/upper-bavaria/metrics.json
+      hash: md5
+      md5: 0846a7004ef54b0b937a77e33d6144c7
+      size: 3403
+    - path: data/codebook/upper-bavaria/stage1_codes.parquet
+      hash: md5
+      md5: 14a474370c8cf5419f7056e6f28ece50
+      size: 25569015
+    - path: data/codebook/upper-bavaria/stage2_codes.parquet
+      hash: md5
+      md5: ed55597a09f3302ff1e2389849c894bc
+      size: 116698
+    - path: src/earth_similarity_explorer/pipeline/config.py
+      hash: md5
+      md5: c79f544a5590d5c88faaed49ae3a1a37
+      size: 3219
+    - path: src/earth_similarity_explorer/pipeline/stages/release.py
+      hash: md5
+      md5: d5c9d87b0e23a21b426d91a5bdf1fded
+      size: 12358
+    - path: src/earth_similarity_explorer/release_format.py
+      hash: md5
+      md5: 7b1d35646a88d40e04ebf550e44de848
+      size: 1780
+    params:
+      src/earth_similarity_explorer/settings.py:
+        CODEBOOK_DTYPE: <f4
+        CODES_NODATA: 65535
+        CODE_ID_BITS: 24
+        CODE_TILE_SIZE_PX: 500
+        INVERSE_LENGTH_BYTE_MAX: 255
+    outs:
+    - path: data/release/upper-bavaria
+      hash: md5
+      md5: 848c89e18e51d6dd1d2771eb653e03aa.dir
+      size: 642277672
+      nfiles: 1123

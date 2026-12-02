@@ -30,10 +30,11 @@ class ReleaseMetadata(BaseModel):
     # A pixel's packed ID holds its stage-2 code in this many lowest bits and its
     # stage-1 code in the bits above them
     stage2_bits: PositiveInt
-    # Side of the square code tiles in pixels, and the column and row of every tile that
+    # Side of the square code tiles in pixels, and per pyramid level (from full resolution
+    # up, each level half as fine as the one before) the column and row of every tile that
     # holds pixels of the area, counted from the code raster's top-left corner
     tile_size_px: PositiveInt
-    tiles: list[tuple[NonNegativeInt, NonNegativeInt]]
+    tiles: list[list[tuple[NonNegativeInt, NonNegativeInt]]]
     # The inverse lengths that a code tile's alpha byte stands for at 0 and at 255
     inverse_length_min: PositiveFloat
     inverse_length_max: PositiveFloat

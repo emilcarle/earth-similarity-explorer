@@ -9,13 +9,16 @@ Run from the project root with uv run python -m earth_similarity_explorer.pipeli
 
 import argparse
 import json
+import math
 from io import BytesIO
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
 import rasterio
 from PIL import Image
+from rasterio.enums import Resampling
 from rasterio.windows import Window
 
 from earth_similarity_explorer.pipeline.config import load_area_from_command_line
@@ -45,7 +48,7 @@ def build_metadata(
     stage1_codes: int,
     stage2_codes: int,
     stage2_bits: int,
-    tiles: list[tuple[int, int]],
+    tiles: list[list[tuple[int, int]]],
     inverse_length_min: float,
     inverse_length_max: float,
     stage1_score_bound: float,
@@ -161,28 +164,57 @@ def encode_code_tile(packed_ids: np.ndarray, inverse_length_bytes: np.ndarray) -
     return buffer.getvalue()
 
 
+# TILE PYRAMID
+def get_level_count(width: int, height: int) -> int:
+    """Return how many pyramid levels the code raster needs,
+    halving the resolution from level to level until one tile holds the whole raster."""
+    # The raster is at least one tile wide, since export tiles are whole code tiles
+    return math.ceil(math.log2(max(width, height) / CODE_TILE_SIZE_PX)) + 1
+
+
+def read_tile_codes(source: Any, level: int, col: int, row: int) -> np.ndarray:
+    """Return both codes of every pixel of one tile (2 × 500 × 500).
+
+    At level L a tile pixel stands for a block of 2^L × 2^L raster pixels and keeps the
+    codes of one real pixel in it (the one just below and right of the block's centre).
+    Pixels beyond the raster's edge are outside the area.
+    """
+    # Read the raster window the tile covers (500 · 2^L pixels wide) into 500 × 500 pixels,
+    # where nearest-neighbour resampling keeps one pixel per block and the boundless read
+    # fills the part beyond the edge with the no-data value
+    span: int = CODE_TILE_SIZE_PX * 2**level
+    return source.read(
+        window=Window.from_slices(
+            rows=(row * span, (row + 1) * span), cols=(col * span, (col + 1) * span)
+        ),
+        out_shape=(2, CODE_TILE_SIZE_PX, CODE_TILE_SIZE_PX),
+        resampling=Resampling.nearest,
+        boundless=True,
+        fill_value=CODES_NODATA,
+    )
+
+
 def write_code_tiles(
     codes_path: Path,
+    level: int,
     stage2_bits: int,
     inverse_lengths: np.ndarray,
     inverse_length_min: float,
     inverse_length_max: float,
     out_dir: Path,
 ) -> list[tuple[int, int]]:
-    """Write every code tile that holds pixels of the area as a PNG, and return the column and row of each, row by row."""
-    out_dir.mkdir(parents=True, exist_ok=True)
+    """Write every tile of one pyramid level that holds pixels of the area as a PNG, and return the column and row of each, row by row."""
+    level_dir: Path = out_dir / str(level)
+    level_dir.mkdir(parents=True, exist_ok=True)
     tiles: list[tuple[int, int]] = []
     with rasterio.open(fp=codes_path) as source:
-        # The raster divides into whole code tiles, since params.py allows only export
-        # tiles that do
-        for row in range(source.height // CODE_TILE_SIZE_PX):
-            for col in range(source.width // CODE_TILE_SIZE_PX):
-                # Read both code bands of the tile (2 × 500 × 500)
-                codes: np.ndarray = source.read(
-                    window=Window.from_slices(
-                        rows=(row * CODE_TILE_SIZE_PX, (row + 1) * CODE_TILE_SIZE_PX),
-                        cols=(col * CODE_TILE_SIZE_PX, (col + 1) * CODE_TILE_SIZE_PX),
-                    )
+        # Cover the raster with tiles of 500 · 2^L raster pixels, the last ones reaching
+        # beyond its edge
+        span: int = CODE_TILE_SIZE_PX * 2**level
+        for row in range(math.ceil(source.height / span)):
+            for col in range(math.ceil(source.width / span)):
+                codes: np.ndarray = read_tile_codes(
+                    source=source, level=level, col=col, row=row
                 )
                 # Skip tiles without a pixel of the area
                 if np.all(codes[0] == CODES_NODATA):
@@ -196,7 +228,7 @@ def write_code_tiles(
                         inverse_length_max=inverse_length_max,
                     ),
                 )
-                (out_dir / f"{col}_{row}.png").write_bytes(data=png)
+                (level_dir / f"{col}_{row}.png").write_bytes(data=png)
                 tiles.append((col, row))
     return tiles
 
@@ -238,17 +270,23 @@ def main() -> None:
     inverse_length_min: float = float(inverse_lengths.min())
     inverse_length_max: float = float(inverse_lengths.max())
 
-    # Write the code tiles
-    tiles: list[tuple[int, int]] = write_code_tiles(
-        codes_path=codebook_dir / CODES_FILE,
-        stage2_bits=stage2_bits,
-        inverse_lengths=inverse_lengths,
-        inverse_length_min=inverse_length_min,
-        inverse_length_max=inverse_length_max,
-        out_dir=out_dir / CODE_TILES_DIR,
-    )
+    # Write the code tiles of every pyramid level, from full resolution (level 0) up
+    with rasterio.open(fp=codebook_dir / CODES_FILE) as source:
+        level_count: int = get_level_count(width=source.width, height=source.height)
+    tiles: list[list[tuple[int, int]]] = [
+        write_code_tiles(
+            codes_path=codebook_dir / CODES_FILE,
+            level=level,
+            stage2_bits=stage2_bits,
+            inverse_lengths=inverse_lengths,
+            inverse_length_min=inverse_length_min,
+            inverse_length_max=inverse_length_max,
+            out_dir=out_dir / CODE_TILES_DIR,
+        )
+        for level in range(level_count)
+    ]
 
-    # Write the metadata
+    # Write the metadata as compact JSON, since it lists every tile of every level
     metadata: ReleaseMetadata = build_metadata(
         codes_path=codebook_dir / CODES_FILE,
         stage1_codes=len(stage1_means),
@@ -261,11 +299,12 @@ def main() -> None:
         stage2_score_bound=get_score_bound(codes=stage2_codes),
     )
     (out_dir / RELEASE_METADATA_FILE).write_text(
-        data=metadata.model_dump_json(indent=2), encoding="utf-8"
+        data=metadata.model_dump_json(), encoding="utf-8"
     )
     print(
         f"Wrote the metadata, a codebook of {metadata.stage1_codes} stage-1 and "
-        f"{metadata.stage2_codes} stage-2 codes and {len(tiles)} code tiles to {out_dir}",
+        f"{metadata.stage2_codes} stage-2 codes and {sum(map(len, tiles))} code tiles "
+        f"on {level_count} levels to {out_dir}",
         flush=True,
     )
 
