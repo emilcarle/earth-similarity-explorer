@@ -123,6 +123,10 @@ CLOUD_FIT_SEED: int = 0
 # Below this many segments a PCA is degenerate or unstable (a 100 m pan turns its axes),
 # so the API refuses to build a cloud
 CLOUD_MIN_SEGMENTS: int = 100
+# A selection holds at most this many polygons and vertices in all its rings, so a
+# request can't make the API mask with huge geometries
+SELECTION_MAX_POLYGONS: int = 50
+SELECTION_MAX_VERTICES: int = 10_000
 # The sampling stage draws the evaluation pixels, the pilot, the scan codes and the
 # random numbers of the sample pools with this seed, so a rerun draws the same pixels
 SAMPLING_SEED: int = 0

@@ -1,16 +1,93 @@
 """Tests for selections, which read the codes of the pixels inside polygons from an area's code tiles."""
 
-import numpy as np
+import math
 
-from earth_similarity_explorer.api.selection import decode_code_tile, split_code_ids
+import numpy as np
+import pytest
+from pydantic import ValidationError
+
+from earth_similarity_explorer.api.selection import (
+    Selection,
+    decode_code_tile,
+    split_code_ids,
+)
 from earth_similarity_explorer.pipeline.stages.release import (
     encode_code_tile,
     pack_code_ids,
 )
-from earth_similarity_explorer.settings import CODES_NODATA, NO_SEGMENT_ID
+from earth_similarity_explorer.settings import (
+    CODES_NODATA,
+    NO_SEGMENT_ID,
+    SELECTION_MAX_POLYGONS,
+    SELECTION_MAX_VERTICES,
+)
+
+
+# HELPER FUNCTIONS
+def build_polygons(
+    polygon_count: int, vertices_per_polygon: int, x: float = 0.0
+) -> list[list[list[list[float]]]]:
+    """Return the coordinates of a MultiPolygon with this many closed rings of this many vertices each, the second vertex at x."""
+    # A ring that starts and ends at 0, 0, with its other vertices along y = 10
+    ring: list[list[float]] = [
+        [0.0, 0.0],
+        [x, 10.0],
+        *[[float(step), 10.0] for step in range(1, vertices_per_polygon - 2)],
+        [0.0, 0.0],
+    ]
+    return [[ring] for _ in range(polygon_count)]
 
 
 # TESTS
+@pytest.mark.parametrize(
+    argnames=("coordinates", "expected_error"),
+    argvalues=[
+        # Exactly at both caps
+        (
+            build_polygons(
+                polygon_count=SELECTION_MAX_POLYGONS,
+                vertices_per_polygon=SELECTION_MAX_VERTICES // SELECTION_MAX_POLYGONS,
+            ),
+            None,
+        ),
+        # One polygon too many
+        (
+            build_polygons(
+                polygon_count=SELECTION_MAX_POLYGONS + 1, vertices_per_polygon=4
+            ),
+            f"At most {SELECTION_MAX_POLYGONS} polygons",
+        ),
+        # One vertex too many
+        (
+            build_polygons(
+                polygon_count=1, vertices_per_polygon=SELECTION_MAX_VERTICES + 1
+            ),
+            f"At most {SELECTION_MAX_VERTICES} vertices",
+        ),
+        # Coordinates that aren't finite numbers
+        (
+            build_polygons(polygon_count=1, vertices_per_polygon=4, x=math.nan),
+            "finite number",
+        ),
+        (
+            build_polygons(polygon_count=1, vertices_per_polygon=4, x=math.inf),
+            "finite number",
+        ),
+    ],
+)
+def test_selection_accepts_only_polygons_within_the_caps_and_with_finite_coordinates(
+    coordinates: list[list[list[list[float]]]], expected_error: str | None
+) -> None:
+    """A selection with at most the capped number of polygons and vertices is accepted, one beyond either cap or with a NaN or infinite coordinate is rejected."""
+    selection: dict[str, object] = {"type": "MultiPolygon", "coordinates": coordinates}
+
+    if expected_error is None:
+        Selection.model_validate(obj=selection)
+    else:
+        with pytest.raises(expected_exception=ValidationError, match=expected_error):
+            Selection.model_validate(obj=selection)
+
+
 def test_code_tile_decodes_to_every_id_and_byte_the_release_stage_wrote() -> None:
     """A code tile written by the release stage decodes in the API to exactly its packed IDs and inverse length bytes, also where the byte is 0."""
     # A 2 × 3 tile with IDs across the 24 bits, the outside value and bytes from 0 to 255
