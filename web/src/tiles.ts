@@ -48,6 +48,25 @@ export function getTileBounds(
   return [left, top - span, left + span, top];
 }
 
+/** Return the keys of the tiles at coarser levels that contain this tile, nearest first. */
+export function getAncestorKeys(
+  metadata: ReleaseMetadata,
+  level: number,
+  col: number,
+  row: number,
+): string[] {
+  // A tile at level L + k spans 2^k × 2^k tiles of level L and contains those whose
+  // column and row, divided by 2^k and rounded down, are its own
+  return Array.from({ length: metadata.tiles.length - 1 - level }, (_, i) => {
+    const k = i + 1;
+    return getTileKey(
+      level + k,
+      Math.floor(col / 2 ** k),
+      Math.floor(row / 2 ** k),
+    );
+  });
+}
+
 /** Return the column and row of every tile of a level that holds pixels of the area and lies in view. */
 export function findVisibleTiles(
   metadata: ReleaseMetadata,
@@ -74,9 +93,11 @@ export async function loadCodeTile(
   level: number,
   col: number,
   row: number,
+  signal: AbortSignal,
 ): Promise<CodeTile> {
   const response = await fetch(
     `${RELEASE_URL}/${area}/codes/${getTileKey(level, col, row)}.png`,
+    { signal },
   );
   if (!response.ok) {
     throw new Error(

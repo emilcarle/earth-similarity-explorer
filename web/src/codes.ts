@@ -4,7 +4,6 @@ import type { Device, Texture } from "@luma.gl/core";
 import type { ShaderModule } from "@luma.gl/shadertools";
 import type { ReleaseMetadata } from "./release";
 import {
-  AREA_COLOR,
   CODE_TEXTURE_WIDTH,
   DEFAULT_THRESHOLD,
   HIGHLIGHT_COLOR,
@@ -33,7 +32,6 @@ export type CodeExtensionProps = {
 type Vec4 = [number, number, number, number];
 // Values the GPU code reads. Uniforms are single values, bindings are textures.
 type CodeUniforms = {
-  areaColor: Vec4;
   highlightColor: Vec4;
   queryColor: Vec4;
   threshold: number;
@@ -55,7 +53,6 @@ type CodeBindings = {
 // uniform block must match uniformTypes below.
 const fs = /* glsl */ `\
 layout(std140) uniform codesUniforms {
-  vec4 areaColor;
   vec4 highlightColor;
   vec4 queryColor;
   float threshold;
@@ -159,13 +156,14 @@ const codesModule = {
       if (shown == codes_OUTSIDE) {
         discard;
       }
+      // Other pixels of the area are drawn fully transparent, so the imagery shows
+      // through and a click still reaches the tile
       color = shown == codes_QUERY ? codes.queryColor
         : shown == codes_HIGHLIGHTED ? codes.highlightColor
-        : codes.areaColor;
+        : vec4(0.0);
     `,
   },
   uniformTypes: {
-    areaColor: "vec4<f32>",
     highlightColor: "vec4<f32>",
     queryColor: "vec4<f32>",
     threshold: "f32",
@@ -232,7 +230,6 @@ export class CodeExtension extends LayerExtension {
         // −1 matches no code, so before the first click nothing is highlighted
         queryStage1Code: queryCodes?.[0] ?? -1,
         queryStage2Code: queryCodes?.[1] ?? -1,
-        areaColor: toVec4(AREA_COLOR),
         highlightColor: toVec4(HIGHLIGHT_COLOR),
         queryColor: toVec4(QUERY_COLOR),
       },

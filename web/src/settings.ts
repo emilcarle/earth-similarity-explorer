@@ -21,6 +21,24 @@ export const MAX_CACHED_TILES = 48;
 // doesn't load every tile it passes
 export const TILE_UPDATE_DELAY_MS = 100;
 
+// True-colour imagery: EOX Sentinel-2 cloudless 2024, in Web Mercator tiles of 256 × 256
+// pixels. Zoom z splits the world into 2^z × 2^z tiles.
+export const EOX_TILE_URL =
+  "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2024_3857/default/GoogleMapsCompatible/{z}/{y}/{x}.jpg";
+export const EOX_TILE_SIZE_PX = 256;
+// Zoom 14 pixels are about 6.5 m wide in Bavaria, finer than Sentinel-2's 10 m, so
+// finer zooms would only show the same pixels larger
+export const EOX_MAX_ZOOM = 14;
+// Width of the Web Mercator world in metres (the equator's length on a sphere of 6,378,137 m)
+export const MERCATOR_WORLD_WIDTH_M = 2 * Math.PI * 6378137;
+// EOX answers a burst of parallel requests with errors, so the page sends at most this many
+// at a time and retries a failed one a few times, waiting 300 ms, then 600 ms, then 1.2 s
+export const EOX_MAX_PARALLEL_REQUESTS = 6;
+export const EOX_RETRIES = 3;
+export const EOX_FIRST_RETRY_DELAY_MS = 300;
+// Loaded imagery tiles kept on the GPU (about 0.25 MB each)
+export const MAX_CACHED_IMAGERY_TILES = 96;
+
 // The API sends each score as a 16-bit level, with minus the stage's score bound as 0 and
 // plus the bound as this value
 export const SCORE_LEVEL_MAX = 65535;
@@ -42,8 +60,10 @@ export const MAP_ROTATION_X = 90;
 export const THRESHOLD_STEP = 0.001;
 export const DEFAULT_THRESHOLD = 0.8;
 
-// Colours (red, green, blue from 0 to 255) of pixels that are not highlighted,
-// highlighted pixels and the pixels with the clicked code pair
+// The cloud still colours points that are not highlighted in this colour (red, green, blue
+// from 0 to 255)
 export const AREA_COLOR: [number, number, number] = [62, 68, 74];
+// Colours of highlighted pixels and of the pixels with the clicked code pair. Other pixels
+// of the map show the imagery.
 export const HIGHLIGHT_COLOR: [number, number, number] = [224, 103, 157];
 export const QUERY_COLOR: [number, number, number] = [255, 255, 255];

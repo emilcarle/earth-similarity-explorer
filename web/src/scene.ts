@@ -1,8 +1,15 @@
 import type { OrbitViewState, PickingInfo } from "@deck.gl/core";
 import { Deck, OrbitView } from "@deck.gl/core";
+import { ClipExtension, type ClipExtensionProps } from "@deck.gl/extensions";
 import { BitmapLayer } from "@deck.gl/layers";
 import type { Device } from "@luma.gl/core";
 import { CodeExtension, type CodeExtensionProps } from "./codes";
+import {
+  getImageryCorners,
+  getImageryKey,
+  type ImageryTile,
+  type Projection,
+} from "./imagery";
 import type { ReleaseMetadata } from "./release";
 import { MAP_ROTATION_X } from "./settings";
 import { type CodeTile, getTileKey } from "./tiles";
@@ -88,5 +95,40 @@ export function codeTileLayer(
     parameters: { depthCompare: "always" },
     extensions: [new CodeExtension()],
     ...props,
+  });
+}
+
+/** A loaded coarser code tile that stands in for a missing tile, drawn only over the missing tile's square. */
+export function standInLayer(
+  tile: CodeTile,
+  bounds: Bounds,
+  missingKey: string,
+  missingBounds: Bounds,
+  props: CodeExtensionProps,
+): BitmapLayer<CodeExtensionProps & ClipExtensionProps> {
+  return new BitmapLayer<CodeExtensionProps & ClipExtensionProps>({
+    id: `stand-in-${missingKey}`,
+    image: tile.texture,
+    bounds,
+    parameters: { depthCompare: "always" },
+    // Cut the coarser tile to the missing tile's square, so it doesn't cover the
+    // transparent pixels of loaded tiles next to it with its own highlights
+    extensions: [new CodeExtension(), new ClipExtension()],
+    clipBounds: missingBounds,
+    ...props,
+  });
+}
+
+/** An imagery tile drawn as a quad between its four corners projected into the scene. */
+export function imageryTileLayer(
+  tile: ImageryTile,
+  projection: Projection,
+): BitmapLayer {
+  return new BitmapLayer({
+    id: `imagery-${getImageryKey(tile.z, tile.x, tile.y)}`,
+    image: tile.texture,
+    bounds: getImageryCorners(projection, tile.z, tile.x, tile.y),
+    // Drawn in the order of the layers, under the code tiles
+    parameters: { depthCompare: "always" },
   });
 }
