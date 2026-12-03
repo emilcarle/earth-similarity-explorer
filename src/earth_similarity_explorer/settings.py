@@ -127,6 +127,11 @@ CLOUD_MIN_SEGMENTS: int = 100
 # request can't make the API mask with huge geometries
 SELECTION_MAX_POLYGONS: int = 50
 SELECTION_MAX_VERTICES: int = 10_000
+# The API reads a selection at the finest pyramid level where it holds at most this many
+# pixels and reaches into at most this many tiles, so a large or scattered selection is
+# read more coarsely instead of refused
+SELECTION_MAX_PIXELS: int = 1_000_000
+SELECTION_MAX_TILES: int = 30
 # The sampling stage draws the evaluation pixels, the pilot, the scan codes and the
 # random numbers of the sample pools with this seed, so a rerun draws the same pixels
 SAMPLING_SEED: int = 0

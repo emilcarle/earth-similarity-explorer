@@ -1,17 +1,24 @@
 """Selections of pixels by polygons read from an area's code tiles."""
 
+from functools import cached_property
 from io import BytesIO
 from typing import Self
 
 import numpy as np
+import shapely
 from geojson_pydantic import MultiPolygon
 from PIL import Image
 from pydantic import ConfigDict, model_validator
+from shapely.geometry import shape
+from shapely.geometry.base import BaseGeometry
 
 from earth_similarity_explorer.settings import (
+    SELECTION_MAX_PIXELS,
     SELECTION_MAX_POLYGONS,
+    SELECTION_MAX_TILES,
     SELECTION_MAX_VERTICES,
 )
+from earth_similarity_explorer.shared import ReleaseMetadata
 
 
 # SELECTION MODEL
@@ -33,6 +40,70 @@ class Selection(MultiPolygon):
         if vertex_count > SELECTION_MAX_VERTICES:
             raise ValueError(f"At most {SELECTION_MAX_VERTICES} vertices")
         return self
+
+    @cached_property
+    def geometry(self) -> BaseGeometry:
+        """The ground the selection covers as one valid shapely geometry, with overlapping polygons merged and self-crossing rings repaired, built once on first use."""
+        # The structure method merges overlapping polygons, splits a ring that crosses
+        # itself (a lasso drawn as a figure eight) into the parts it encloses and drops
+        # rings that enclose nothing
+        return shapely.make_valid(
+            geometry=shape(context=self), method="structure", keep_collapsed=False
+        )
+
+
+# LEVEL CHOICE
+def get_tile_boxes(metadata: ReleaseMetadata, level: int) -> np.ndarray:
+    """Return the square each tile of a pyramid level covers in UTM metres, in the order of the level's tile list."""
+    # A tile at level L spans 500 · 2^L raster pixels in each direction, counted from the
+    # raster's top-left corner
+    span_m: float = metadata.tile_size_px * 2**level * metadata.pixel_size_m
+    cols, rows = np.array(object=metadata.tiles[level]).T
+    return shapely.box(
+        xmin=metadata.west + cols * span_m,
+        ymin=metadata.north - (rows + 1) * span_m,
+        xmax=metadata.west + (cols + 1) * span_m,
+        ymax=metadata.north - rows * span_m,
+    )
+
+
+def find_touched_tiles(
+    metadata: ReleaseMetadata, geometry: BaseGeometry, level: int
+) -> list[tuple[int, int]]:
+    """Return the column and row of every tile of a pyramid level that the selection reaches into."""
+    tile_boxes: np.ndarray = get_tile_boxes(metadata=metadata, level=level)
+    # Count a tile when the selection reaches into it, not when it only meets its edge
+    is_touched: np.ndarray = shapely.intersects(
+        a=geometry, b=tile_boxes
+    ) & ~shapely.touches(a=geometry, b=tile_boxes)
+    return [
+        tile
+        for tile, tile_is_touched in zip(metadata.tiles[level], is_touched, strict=True)
+        if tile_is_touched
+    ]
+
+
+def choose_selection_level(metadata: ReleaseMetadata, geometry: BaseGeometry) -> int:
+    """Return the finest pyramid level at which the selection holds at most SELECTION_MAX_PIXELS pixels and reaches into at most SELECTION_MAX_TILES tiles."""
+    # Measure the selection's ground inside the full-resolution tiles (in m²), since
+    # squares of the raster without a pixel of the area have no tile
+    selected_area_m2: float = shapely.area(
+        geometry=shapely.intersection(
+            a=geometry, b=get_tile_boxes(metadata=metadata, level=0)
+        )
+    ).sum()
+    for level in range(len(metadata.tiles)):
+        # Estimate the pixels from that ground, since a pixel at level L covers
+        # 2^L × 2^L full-resolution pixels
+        pixel_count: float = selected_area_m2 / (metadata.pixel_size_m * 2**level) ** 2
+        tile_count: int = len(
+            find_touched_tiles(metadata=metadata, geometry=geometry, level=level)
+        )
+        if pixel_count <= SELECTION_MAX_PIXELS and tile_count <= SELECTION_MAX_TILES:
+            return level
+    # The coarsest level holds the whole raster in one tile, so it is within both budgets
+    # unless SELECTION_MAX_PIXELS is set below one tile's pixels
+    return len(metadata.tiles) - 1
 
 
 # CODE TILES
