@@ -21,10 +21,10 @@ from earth_similarity_explorer.pipeline.stages.release import (
 )
 from earth_similarity_explorer.settings import (
     CODE_TILE_SIZE_PX,
+    CODEBOOK_DTYPE,
     CODES_NODATA,
     NO_SEGMENT_ID,
 )
-from earth_similarity_explorer.shared import load_codebook
 
 
 # HELPER FUNCTIONS
@@ -54,7 +54,7 @@ def write_code_raster(path: Path, size: int) -> np.ndarray:
 def test_codebook_file_holds_the_stage1_means_then_the_stage2_codes(
     tmp_path: Path,
 ) -> None:
-    """The codebook file that the release stage writes reads back as the same stage-1 means and stage-2 codes."""
+    """Read back row by row, the codebook file gives the stage-1 means and then the stage-2 codes, each in ID order."""
     # Three stage-1 means and two stage-2 codes of 64 values
     rng: np.random.Generator = np.random.default_rng(seed=0)
     stage1_means: np.ndarray = rng.normal(size=(3, 64)).astype(dtype=np.float32)
@@ -62,12 +62,10 @@ def test_codebook_file_holds_the_stage1_means_then_the_stage2_codes(
     path: Path = tmp_path / "codebook.bin"
 
     write_codebook(stage1_means=stage1_means, stage2_codes=stage2_codes, path=path)
-    loaded_means, loaded_codes = load_codebook(
-        path=path, stage1_codes=3, stage2_codes=2
-    )
+    stored: np.ndarray = np.fromfile(file=path, dtype=CODEBOOK_DTYPE).reshape(-1, 64)
 
-    np.testing.assert_array_equal(actual=loaded_means, desired=stage1_means)
-    np.testing.assert_array_equal(actual=loaded_codes, desired=stage2_codes)
+    np.testing.assert_array_equal(actual=stored[:3], desired=stage1_means)
+    np.testing.assert_array_equal(actual=stored[3:], desired=stage2_codes)
 
 
 def test_inverse_lengths_are_one_over_the_length_of_each_pair() -> None:

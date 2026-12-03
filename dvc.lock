@@ -812,8 +812,8 @@ stages:
       size: 12350
     - path: src/earth_similarity_explorer/shared.py
       hash: md5
-      md5: 401eef823400b25b2906491f1cef36d1
-      size: 2526
+      md5: 8ddebfb884e7155ab096e8b228d93313
+      size: 1759
     params:
       src/earth_similarity_explorer/settings.py:
         CODEBOOK_DTYPE: <f4
@@ -857,8 +857,8 @@ stages:
       size: 12350
     - path: src/earth_similarity_explorer/shared.py
       hash: md5
-      md5: 401eef823400b25b2906491f1cef36d1
-      size: 2526
+      md5: 8ddebfb884e7155ab096e8b228d93313
+      size: 1759
     params:
       src/earth_similarity_explorer/settings.py:
         CODEBOOK_DTYPE: <f4

@@ -7,17 +7,21 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Annotated
 
 import numpy as np
-from fastapi import FastAPI, HTTPException, status
+from fastapi import FastAPI, HTTPException, Query, Response, status
 from pydantic import BaseModel
 
+from earth_similarity_explorer.api.search import encode_scores, score_codes
 from earth_similarity_explorer.settings import (
     CODEBOOK_BIN_FILE,
+    CODEBOOK_DTYPE,
+    EMBEDDING_BANDS,
     RELEASE_DIR,
     RELEASE_METADATA_FILE,
 )
-from earth_similarity_explorer.shared import ReleaseMetadata, load_codebook
+from earth_similarity_explorer.shared import ReleaseMetadata
 
 
 # RESPONSE MODELS
@@ -52,13 +56,17 @@ def load_area(release_dir: Path) -> LoadedArea:
     metadata: ReleaseMetadata = ReleaseMetadata.model_validate_json(
         json_data=(release_dir / RELEASE_METADATA_FILE).read_text(encoding="utf-8")
     )
-    stage1_means, stage2_codes = load_codebook(
-        path=release_dir / CODEBOOK_BIN_FILE,
-        stage1_codes=metadata.stage1_codes,
-        stage2_codes=metadata.stage2_codes,
+    # Read the codebook's float32 values as one code per row ((K1 + K2) × 64)
+    # The reshape fails if the file doesn't hold exactly K1 + K2 codes
+    codebook: np.ndarray = np.reshape(
+        np.fromfile(file=release_dir / CODEBOOK_BIN_FILE, dtype=CODEBOOK_DTYPE),
+        shape=(metadata.stage1_codes + metadata.stage2_codes, len(EMBEDDING_BANDS)),
     )
+    # Split the stage-1 means (first K1 rows) from the stage-2 codes (the rest)
     return LoadedArea(
-        metadata=metadata, stage1_means=stage1_means, stage2_codes=stage2_codes
+        metadata=metadata,
+        stage1_means=codebook[: metadata.stage1_codes],
+        stage2_codes=codebook[metadata.stage1_codes :],
     )
 
 
@@ -101,4 +109,41 @@ def health() -> Health:
             )
             for area, loaded in app.state.areas.items()
         },
+    )
+
+
+@app.get(path="/areas/{area}/similar")
+def similar(
+    area: str,
+    stage1_code: Annotated[int, Query(ge=0)],
+    stage2_code: Annotated[int, Query(ge=0)],
+) -> Response:
+    """Return the similarity of every stage-1 code and then every stage-2 code to the clicked code pair."""
+    # Check that both codes exist in the area's codebook
+    loaded: LoadedArea = get_area(area=area)
+    if (
+        stage1_code >= loaded.metadata.stage1_codes
+        or stage2_code >= loaded.metadata.stage2_codes
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Area {area} has no code pair ({stage1_code}, {stage2_code})",
+        )
+
+    # Score every code and send the stage-1 scores, then the stage-2 scores, each on
+    # its own bound
+    stage1_scores, stage2_scores = score_codes(
+        stage1_means=loaded.stage1_means,
+        stage2_codes=loaded.stage2_codes,
+        stage1_code=stage1_code,
+        stage2_code=stage2_code,
+    )
+    return Response(
+        content=encode_scores(
+            scores=stage1_scores, score_bound=loaded.metadata.stage1_score_bound
+        )
+        + encode_scores(
+            scores=stage2_scores, score_bound=loaded.metadata.stage2_score_bound
+        ),
+        media_type="application/octet-stream",
     )
