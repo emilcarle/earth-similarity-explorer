@@ -12,11 +12,6 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 PARAMS_PATH: Path = Path("params.yaml")
 AREAS_DIR: Path = Path("inputs/areas")
 DATA_DIR: Path = Path("data")
-# The API serves each area's 100 m grid table (written by a former pipeline stage) from
-# one folder per area, e.g. data/grids/schlehdorf/grid.parquet, until it serves the codebook
-GRIDS_DIR: Path = DATA_DIR / "grids"
-GRID_TABLE_FILE: str = "grid.parquet"
-GRID_CELL_SIZE_M: int = 100
 EMBEDDINGS_DIR: Path = DATA_DIR / "embeddings"
 # The sampling stage writes one folder per area with its samples, the
 # evaluation pixels and one sample pool per alpha, e.g.

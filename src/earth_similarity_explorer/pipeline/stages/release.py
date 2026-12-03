@@ -22,7 +22,6 @@ from rasterio.enums import Resampling
 from rasterio.windows import Window
 
 from earth_similarity_explorer.pipeline.config import load_area_from_command_line
-from earth_similarity_explorer.release_format import ReleaseMetadata
 from earth_similarity_explorer.settings import (
     CODE_TILE_SIZE_PX,
     CODE_TILES_DIR,
@@ -40,6 +39,7 @@ from earth_similarity_explorer.settings import (
     STAGE1_CODES_FILE,
     STAGE2_CODES_FILE,
 )
+from earth_similarity_explorer.shared import ReleaseMetadata
 
 
 # METADATA

@@ -1,5 +1,8 @@
-"""The format of a release's files, wirtten by the release stage."""
+"""Code that the pipeline and the API share."""
 
+from pathlib import Path
+
+import numpy as np
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -7,6 +10,8 @@ from pydantic import (
     PositiveFloat,
     PositiveInt,
 )
+
+from earth_similarity_explorer.settings import CODEBOOK_DTYPE, EMBEDDING_BANDS
 
 
 class ReleaseMetadata(BaseModel):
@@ -43,3 +48,17 @@ class ReleaseMetadata(BaseModel):
     # 16-bit integers on the same ranges
     stage1_score_bound: PositiveFloat
     stage2_score_bound: PositiveFloat
+
+
+def load_codebook(
+    path: Path, stage1_codes: int, stage2_codes: int
+) -> tuple[np.ndarray, np.ndarray]:
+    """Read a release's codebook file into its stage-1 means and its stage-2 codes."""
+    # Read the float32 values as one code per row ((K1 + K2) × 64)
+    # The reshape fails if the file doesn't hold exactly K1 + K2 codes
+    codebook: np.ndarray = np.reshape(
+        np.fromfile(file=path, dtype=CODEBOOK_DTYPE),
+        shape=(stage1_codes + stage2_codes, len(EMBEDDING_BANDS)),
+    )
+    # Split the stage-1 means (first K1 rows) from the stage-2 codes (the rest)
+    return codebook[:stage1_codes], codebook[stage1_codes:]

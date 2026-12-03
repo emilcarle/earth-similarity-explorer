@@ -1,19 +1,8 @@
 """Similarity search over an area's vectors table."""
 
-from pathlib import Path
-
 import numpy as np
-import pandas as pd
 
-from earth_similarity_explorer.settings import EMBEDDING_BANDS, SCORE_BYTE_MAX
-
-
-def load_vectors(path: Path) -> np.ndarray:
-    """Read the float32 unit vectors (N × 64) of a vectors table in segment_id order."""
-    # Read only the 64 vector columns because search needs nothing else
-    vectors: pd.DataFrame = pd.read_parquet(path=path, columns=EMBEDDING_BANDS)
-    # The rows are stored in segment_id order, so row number i is segment i
-    return vectors.to_numpy()
+from earth_similarity_explorer.settings import SCORE_BYTE_MAX
 
 
 def score_similarity(vectors: np.ndarray, query_id: int) -> np.ndarray:
