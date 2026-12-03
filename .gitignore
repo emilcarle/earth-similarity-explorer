@@ -23,3 +23,5 @@ spike/
 
 # Packages of the web page, installed by npm from web/package-lock.json
 web/node_modules/
+# Screenshots Vitest takes of failed browser tests
+web/.vitest/

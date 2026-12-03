@@ -9,14 +9,19 @@
     "dev": "vite",
     "build": "vite build",
     "check": "tsc --noEmit",
+    "test": "vitest run",
     "lint": "biome check",
     "fix": "biome check --write"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.8",
+    "@luma.gl/webgl": "^9.4.2",
+    "@vitest/browser-playwright": "^5.1.2",
+    "playwright": "^1.65.2",
     "sirv": "^3.0.2",
     "typescript": "^7.0.2",
-    "vite": "^8.3.8"
+    "vite": "^8.3.8",
+    "vitest": "^5.1.2"
   },
   "dependencies": {
     "@deck.gl/core": "^9.4.1",

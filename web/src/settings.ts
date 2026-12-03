@@ -5,7 +5,7 @@ export const API_URL = "/api";
 // The dev server serves each area's release folder below this path (see vite.config.ts)
 export const RELEASE_URL = "/release";
 // The area the page shows
-export const AREA_ID = "schlehdorf";
+export const AREA_ID = "upper-bavaria";
 // A code tile packs each pixel's two codes into 24 bits (R, G, B), and the largest value
 // marks pixels outside the area
 export const NO_CODE_ID = 2 ** 24 - 1;

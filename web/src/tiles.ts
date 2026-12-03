@@ -67,7 +67,7 @@ export function findVisibleTiles(
   });
 }
 
-/** Load a code tile from the release into a GPU texture whose bytes are exactly the PNG's. */
+/** Load a code tile from the release onto the GPU, keeping its PNG for clicks. */
 export async function loadCodeTile(
   device: Device,
   area: string,
@@ -84,7 +84,15 @@ export async function loadCodeTile(
     );
   }
   const png = await response.arrayBuffer();
+  const texture = await createTileTexture(device, png);
+  return { level, col, row, texture, png };
+}
 
+/** Decode a code tile's PNG into a GPU texture whose bytes are exactly the PNG's. */
+export async function createTileTexture(
+  device: Device,
+  png: ArrayBuffer,
+): Promise<Texture> {
   // Decode off the main thread. The pixels are codes and not colours, so the browser
   // must neither adjust their colours nor multiply them by alpha.
   const bitmap = await createImageBitmap(new Blob([png]), {
@@ -101,7 +109,7 @@ export async function loadCodeTile(
   });
   texture.copyExternalImage({ image: bitmap });
   bitmap.close();
-  return { level, col, row, texture, png };
+  return texture;
 }
 
 /** Return the stage-1 and stage-2 code of a tile pixel, or null if it lies outside the area. */

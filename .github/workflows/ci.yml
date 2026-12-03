@@ -73,6 +73,11 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run check
 
+      # In the runner's own Google Chrome, with WebGL in software since it has no GPU
+      - name: Browser tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm test
+
       - name: Building
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run build
