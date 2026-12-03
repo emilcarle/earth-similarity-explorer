@@ -28,6 +28,11 @@ export type CodeExtensionProps = {
   threshold: number;
   // The clicked stage-1 and stage-2 code, or null before the first click
   queryCodes: [number, number] | null;
+  // The part of the tile's texture the layer shows, as its top-left corner and its width,
+  // both as a share of the texture. A loaded tile shows all of it, a stand-in only the
+  // part that the missing tile covers.
+  textureOffset?: [number, number];
+  textureScale?: number;
 };
 
 type Vec4 = [number, number, number, number];
@@ -36,6 +41,8 @@ type CodeUniforms = {
   backgroundColor: Vec4;
   highlightColor: Vec4;
   queryColor: Vec4;
+  textureOffset: [number, number];
+  textureScale: number;
   threshold: number;
   stage1ScoreBound: number;
   stage2ScoreBound: number;
@@ -58,6 +65,8 @@ layout(std140) uniform codesUniforms {
   vec4 backgroundColor;
   vec4 highlightColor;
   vec4 queryColor;
+  vec2 textureOffset;
+  float textureScale;
   float threshold;
   float stage1ScoreBound;
   float stage2ScoreBound;
@@ -125,9 +134,10 @@ const codesModule = {
     // Runs for every screen pixel just before its colour is written
     "fs:DECKGL_FILTER_COLOR": /* glsl */ `
       // Find the tile pixels whose centres lie in this screen pixel, from first to last
-      // in each direction (fwidth gives the screen pixel's width in tile pixels)
+      // in each direction (fwidth gives the screen pixel's width in tile pixels), within
+      // the part of the tile the layer shows
       ivec2 size = textureSize(codes_tileTexture, 0);
-      vec2 position = geometry.uv * vec2(size);
+      vec2 position = (codes.textureOffset + geometry.uv * codes.textureScale) * vec2(size);
       vec2 footprint = fwidth(position);
       ivec2 first = ivec2(ceil(position - 0.5 * footprint - 0.5));
       ivec2 last = ivec2(floor(position + 0.5 * footprint - 0.5));
@@ -168,6 +178,8 @@ const codesModule = {
     backgroundColor: "vec4<f32>",
     highlightColor: "vec4<f32>",
     queryColor: "vec4<f32>",
+    textureOffset: "vec2<f32>",
+    textureScale: "f32",
     threshold: "f32",
     stage1ScoreBound: "f32",
     stage2ScoreBound: "f32",
@@ -198,6 +210,8 @@ export class CodeExtension extends LayerExtension {
     stage2ScoreTexture: null,
     threshold: DEFAULT_THRESHOLD,
     queryCodes: null,
+    textureOffset: [0, 0],
+    textureScale: 1,
   };
 
   /** Add the codes module to the layer's shaders. */
@@ -214,6 +228,8 @@ export class CodeExtension extends LayerExtension {
       stage2ScoreTexture,
       threshold,
       queryCodes,
+      textureOffset,
+      textureScale,
     } = this.props;
     if (!release || !stage1ScoreTexture || !stage2ScoreTexture) {
       return;
@@ -235,6 +251,8 @@ export class CodeExtension extends LayerExtension {
         backgroundColor: toVec4(BACKGROUND_COLOR),
         highlightColor: toVec4(HIGHLIGHT_COLOR),
         queryColor: toVec4(QUERY_COLOR),
+        textureOffset: textureOffset ?? [0, 0],
+        textureScale: textureScale ?? 1,
       },
     });
   }

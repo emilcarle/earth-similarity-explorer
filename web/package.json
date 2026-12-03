@@ -25,7 +25,6 @@
   },
   "dependencies": {
     "@deck.gl/core": "^9.4.1",
-    "@deck.gl/extensions": "~9.4.1",
     "@deck.gl/layers": "^9.4.1",
     "@luma.gl/core": "^9.4.2",
     "@luma.gl/shadertools": "^9.4.2",

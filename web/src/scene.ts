@@ -1,6 +1,5 @@
-import type { OrbitViewState, PickingInfo } from "@deck.gl/core";
+import type { OrbitViewState, PickingInfo, Viewport } from "@deck.gl/core";
 import { Deck, OrbitView } from "@deck.gl/core";
-import { ClipExtension, type ClipExtensionProps } from "@deck.gl/extensions";
 import { BitmapLayer, SolidPolygonLayer } from "@deck.gl/layers";
 import type { Device } from "@luma.gl/core";
 import { CodeExtension, type CodeExtensionProps } from "./codes";
@@ -53,24 +52,43 @@ export function createDeck(
   bounds: Bounds,
   onDeviceInitialized: (device: Device) => void,
   onClick: (info: PickingInfo) => void,
-  onViewStateChange: () => void,
+  onViewportChange: (viewport: Viewport) => void,
 ): Deck<OrbitView> {
   // One 3D camera that orbits around the Z axis, for both the map and the cloud.
   // On the map it looks straight down, and dragging pans instead of rotating.
-  return new Deck({
-    views: new OrbitView({ orbitAxis: "Z", fovy: 30 }),
-    initialViewState: areaViewState(bounds, MAP_ROTATION_X),
+  const view = new OrbitView({ orbitAxis: "Z", fovy: 30 });
+  // The camera's latest view state. The viewports are built from it here, since deck.gl
+  // updates its own only in its next frame (after a camera move or a resize).
+  let viewState = areaViewState(bounds, MAP_ROTATION_X);
+  /** Hand the viewport of the latest view state on a canvas of this size to onViewportChange. */
+  const reportViewport = (width: number, height: number) => {
+    const viewport = view.makeViewport({ width, height, viewState });
+    if (viewport) {
+      onViewportChange(viewport);
+    }
+  };
+  const deck: Deck<OrbitView> = new Deck({
+    views: view,
+    initialViewState: viewState,
     controller: { dragMode: "pan" },
     onDeviceInitialized,
     onClick,
-    onViewStateChange,
+    // The first viewport, and a new one when the window changes its size
+    onLoad: () => reportViewport(deck.width, deck.height),
+    onResize: ({ width, height }) => reportViewport(width, height),
+    // deck.gl moves the camera after this call, and the layers set for the new viewport
+    // are drawn in the same frame
+    onViewStateChange: ({ viewState: newViewState }) => {
+      viewState = newViewState;
+      reportViewport(deck.width, deck.height);
+    },
   });
+  return deck;
 }
 
-/** Return the part of the map plane that the camera sees from straight above, in scene coordinates. */
-export function visibleBounds(deck: Deck<OrbitView>): Bounds {
+/** Return the part of the map plane that a viewport sees from straight above, in scene coordinates. */
+export function visibleBounds(viewport: Viewport): Bounds {
   // Project the four screen corners back onto the map plane (z 0)
-  const viewport = deck.getViewports()[0];
   const corners = [
     [0, 0],
     [viewport.width, 0],
@@ -102,24 +120,29 @@ export function codeTileLayer(
   });
 }
 
-/** A loaded coarser code tile that stands in for a missing tile, drawn only over the missing tile's square. */
+/** A loaded coarser code tile that stands in for the missing tile at level, col and row, drawn on the missing tile's square. */
 export function standInLayer(
   tile: CodeTile,
+  level: number,
+  col: number,
+  row: number,
   bounds: Bounds,
-  missingKey: string,
-  missingBounds: Bounds,
   props: CodeExtensionProps,
-): BitmapLayer<CodeExtensionProps & ClipExtensionProps> {
-  return new BitmapLayer<CodeExtensionProps & ClipExtensionProps>({
-    id: `stand-in-${missingKey}`,
+): BitmapLayer<CodeExtensionProps> {
+  // The missing tile is 1 / 2^k as wide as the coarser tile (k levels finer), and its
+  // column and row times that share, minus the coarser tile's own, give its place there
+  const share = 2 ** (level - tile.level);
+  return new BitmapLayer<CodeExtensionProps>({
+    id: `stand-in-${getTileKey(level, col, row)}`,
     image: tile.texture,
+    // Drawn on the missing tile's square like a loaded tile, so its edges meet those of
+    // the tiles and background squares next to it without a gap
     bounds,
     parameters: { depthCompare: "always" },
-    // Cut the coarser tile to the missing tile's square, so it doesn't cover the
-    // transparent pixels of loaded tiles next to it with its own highlights
-    extensions: [new CodeExtension(), new ClipExtension()],
-    clipBounds: missingBounds,
+    extensions: [new CodeExtension()],
     ...props,
+    textureOffset: [col * share - tile.col, row * share - tile.row],
+    textureScale: share,
   });
 }
 

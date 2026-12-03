@@ -1,5 +1,5 @@
 import "./style.css";
-import type { Layer, PickingInfo } from "@deck.gl/core";
+import type { Layer, PickingInfo, Viewport } from "@deck.gl/core";
 import type { BitmapLayerPickingInfo } from "@deck.gl/layers";
 import type { Device, Texture } from "@luma.gl/core";
 import { fetchScores } from "./api";
@@ -7,6 +7,7 @@ import { TileCache } from "./cache";
 import { createScoreTexture } from "./codes";
 import { initThresholdSlider, showStatus } from "./controls";
 import {
+  chooseBackdropZoom,
   chooseImageryZoom,
   createProjection,
   findImageryTiles,
@@ -30,7 +31,7 @@ import {
   AREA_ID,
   MAX_CACHED_IMAGERY_TILES,
   MAX_CACHED_TILES,
-  TILE_UPDATE_DELAY_MS,
+  TILE_LOAD_DELAY_MS,
 } from "./settings";
 import {
   type CodeTile,
@@ -51,6 +52,15 @@ async function main(): Promise<void> {
   const rasterBounds = sceneBounds(metadata);
   // The coarsest level's tiles stay loaded, so a missing tile always has a stand-in
   const coarsestLevel = metadata.tiles.length - 1;
+  // The imagery tiles of a coarse zoom over the whole area also stay loaded and are drawn
+  // under all others, so a tile still loading never leaves a hole
+  const backdropZoom = chooseBackdropZoom(projection, rasterBounds);
+  const backdropTiles = findImageryTiles(
+    projection,
+    rasterBounds,
+    rasterBounds,
+    backdropZoom,
+  );
 
   // What the page shows. Clicks, the slider and the camera change it, then render() redraws.
   let device: Device | null = null;
@@ -74,9 +84,9 @@ async function main(): Promise<void> {
   let emptyTiles: [number, number][] = [];
   let imageryZoom = 0;
   let neededImageryTiles: [number, number][] = [];
-  let updateTimer: number | undefined;
+  let loadTimer: number | undefined;
 
-  /** Return the imagery layers, with loaded coarser tiles standing in under missing ones. */
+  /** Return the imagery layers over the backdrop, with loaded coarser tiles standing in under missing ones. */
   function imageryLayers(): Layer[] {
     // The code tiles cover the imagery outside the area, so none is drawn before the
     // coarsest tiles have loaded
@@ -102,10 +112,26 @@ async function main(): Promise<void> {
         standIns.set(getImageryKey(standIn.z, standIn.x, standIn.y), standIn);
       }
     }
-    // Coarsest first, so finer tiles are drawn on top
-    return [...[...standIns.values()].sort((a, b) => a.z - b.z), ...needed].map(
-      (tile) => imageryTileLayer(tile, projection),
-    );
+    // The loaded backdrop tiles under the stand-ins, coarsest first, and the needed tiles
+    // on top, so finer tiles are drawn over coarser ones
+    const backdrop = backdropTiles
+      .map(([x, y]) => imageryTiles.get(getImageryKey(backdropZoom, x, y)))
+      .filter((tile) => tile !== undefined);
+    const ordered = [
+      ...backdrop,
+      ...[...standIns.values()].sort((a, b) => a.z - b.z),
+      ...needed,
+    ];
+    // A backdrop tile can also be a stand-in or needed, and gets only one layer, at its
+    // first place in the order (a Map keeps where a key was first set)
+    const layers = new Map<string, Layer>();
+    for (const tile of ordered) {
+      const key = getImageryKey(tile.z, tile.x, tile.y);
+      if (!layers.has(key)) {
+        layers.set(key, imageryTileLayer(tile, projection));
+      }
+    }
+    return [...layers.values()];
   }
 
   /** Return the code tile layers, with loaded coarser tiles standing in for missing ones. */
@@ -131,13 +157,7 @@ async function main(): Promise<void> {
       if (!standIn) {
         return [];
       }
-      return standInLayer(
-        standIn,
-        getTileBounds(metadata, standIn.level, standIn.col, standIn.row),
-        key,
-        bounds,
-        props,
-      );
+      return standInLayer(standIn, level, col, row, bounds, props);
     });
   }
 
@@ -157,21 +177,36 @@ async function main(): Promise<void> {
     });
   }
 
-  /** Find the code and imagery tiles the view needs, load the missing ones and redraw. */
-  function updateTiles(): void {
+  /** Find the tiles a new view needs, redraw at once with those loaded and schedule loading the others. */
+  function showView(viewport: Viewport): void {
+    const view = visibleBounds(viewport);
+    // Code tiles of the pyramid level that suits the zoom, and the squares of its grid
+    // without pixels of the area
+    level = chooseLevel(metadata, viewport.zoom);
+    neededCodeTiles = findVisibleTiles(metadata, level, view);
+    emptyTiles = findEmptyTiles(metadata, level, view);
+    // Imagery tiles of the EOX zoom that suits the zoom, over the code raster's extent
+    imageryZoom = chooseImageryZoom(projection, viewport.zoom);
+    neededImageryTiles = findImageryTiles(
+      projection,
+      rasterBounds,
+      view,
+      imageryZoom,
+    );
+    // Redraw in the same frame as the camera, so the mask covers every part of the area
+    // that comes into view, with stand-ins until the tiles load
+    render();
+    window.clearTimeout(loadTimer);
+    loadTimer = window.setTimeout(loadTiles, TILE_LOAD_DELAY_MS);
+  }
+
+  /** Load the missing tiles the view needs, with the coarsest code tiles and the backdrop, and stop loading the others. */
+  function loadTiles(): void {
     // The tiles load onto the GPU, so wait until it's ready
     const readyDevice = device;
     if (!readyDevice) {
       return;
     }
-    const viewport = deck.getViewports()[0];
-    const view = visibleBounds(deck);
-
-    // Code tiles of the pyramid level that suits the zoom, the squares of its grid
-    // without pixels of the area, and the coarsest level's tiles
-    level = chooseLevel(metadata, viewport.zoom);
-    neededCodeTiles = findVisibleTiles(metadata, level, view);
-    emptyTiles = findEmptyTiles(metadata, level, view);
     const requestCodeTile = (tileLevel: number, col: number, row: number) => ({
       key: getTileKey(tileLevel, col, row),
       load: (signal: AbortSignal) =>
@@ -183,24 +218,17 @@ async function main(): Promise<void> {
         requestCodeTile(coarsestLevel, col, row),
       ),
     ]);
-
-    // Imagery tiles of the EOX zoom that suits the zoom, over the code raster's extent
-    imageryZoom = chooseImageryZoom(projection, viewport.zoom);
-    const z = imageryZoom;
-    neededImageryTiles = findImageryTiles(projection, rasterBounds, view, z);
-    imageryTiles.need(
-      neededImageryTiles.map(([x, y]) => ({
-        key: getImageryKey(z, x, y),
-        load: (signal) => loadImageryTile(readyDevice, z, x, y, signal),
-      })),
-    );
-    render();
-  }
-
-  /** Look for the tiles in view once the camera has rested for TILE_UPDATE_DELAY_MS. */
-  function scheduleTileUpdate(): void {
-    window.clearTimeout(updateTimer);
-    updateTimer = window.setTimeout(updateTiles, TILE_UPDATE_DELAY_MS);
+    const requestImageryTile = (z: number, x: number, y: number) => ({
+      key: getImageryKey(z, x, y),
+      load: (signal: AbortSignal) =>
+        loadImageryTile(readyDevice, z, x, y, signal),
+    });
+    imageryTiles.need([
+      ...neededImageryTiles.map(([x, y]) =>
+        requestImageryTile(imageryZoom, x, y),
+      ),
+      ...backdropTiles.map(([x, y]) => requestImageryTile(backdropZoom, x, y)),
+    ]);
   }
 
   /** Search for the code pair of the clicked pixel and colour the map by its scores. */
@@ -240,7 +268,7 @@ async function main(): Promise<void> {
 
   const deck = createDeck(
     sceneBounds(metadata),
-    // The GPU is ready, so the score textures for "no search yet" and the tiles can load
+    // The GPU is ready, so the score textures for "no search yet" can be made
     (readyDevice) => {
       device = readyDevice;
       stage1ScoreTexture = createScoreTexture(
@@ -251,14 +279,13 @@ async function main(): Promise<void> {
         readyDevice,
         new Uint16Array(metadata.stage2_codes),
       );
-      scheduleTileUpdate();
     },
     (info) => {
       search(info).catch((error: unknown) =>
         showStatus(`Search failed. ${error}`),
       );
     },
-    scheduleTileUpdate,
+    showView,
   );
   showStatus("Click a place to find similar ones");
 }
