@@ -1,31 +1,9 @@
 import { API_URL } from "./settings";
 
-/** Where an area's ID raster lies in UTM metres, and how many segments it has. */
-export type AreaMetadata = {
-  west: number;
-  north: number;
-  pixel_size_m: number;
-  width: number;
-  height: number;
-  segment_count: number;
-};
-
-/** A rectangle in the area's UTM coordinates (metres). */
-export type BoundingBox = {
-  west: number;
-  south: number;
-  east: number;
-  north: number;
-};
-
-/** The 3D cloud of the segments in a bbox. */
-export type Cloud = {
-  // The selected segment IDs in ascending order
-  segmentIds: Uint32Array;
-  // Three bytes (x, y, z) per selected segment, in the same order, centred at 128
-  positions: Uint8Array;
-  // Share of the variation along each of the three axes
-  explainedVariance: number[];
+/** The scores of one search, one 16-bit level per code in ID order, for each stage. */
+export type Scores = {
+  stage1: Uint16Array;
+  stage2: Uint16Array;
 };
 
 /** Ask the search API for a path, and fail with its message if it answers with an error. */
@@ -44,55 +22,21 @@ async function get(path: string): Promise<Response> {
   return response;
 }
 
-/** Load where the area's ID raster lies and how many segments it has. */
-export async function fetchAreaMetadata(area: string): Promise<AreaMetadata> {
-  const response = await get(`/areas/${area}`);
-  return response.json();
-}
-
-/** Load the area's ID raster as an image whose bytes reach the GPU unchanged. */
-export async function fetchSegmentIds(area: string): Promise<ImageBitmap> {
-  const response = await get(`/areas/${area}/segment_ids.png`);
-  // The pixels are IDs and not colours, so the browser must not adjust them
-  return createImageBitmap(await response.blob(), {
-    premultiplyAlpha: "none",
-    colorSpaceConversion: "none",
-  });
-}
-
-/** Load each segment's pixel count in segment_id order. */
-export async function fetchPixelCounts(area: string): Promise<Uint32Array> {
-  const response = await get(`/areas/${area}/pixel_counts`);
-  return new Uint32Array(await response.arrayBuffer());
-}
-
-/** Score every segment against one, as one byte per segment in segment_id order. */
+/** Score every stage-1 and every stage-2 code of an area against a clicked code pair. */
 export async function fetchScores(
   area: string,
-  segment: number,
-): Promise<Uint8Array> {
-  const response = await get(`/areas/${area}/similar?segment=${segment}`);
-  return new Uint8Array(await response.arrayBuffer());
-}
-
-/** Load the 3D cloud of the segments whose centre lies in the bbox. */
-export async function fetchCloud(
-  area: string,
-  bbox: BoundingBox,
-): Promise<Cloud> {
-  // The bbox goes into the query string as ?west=…&south=…&east=…&north=…
-  const query = new URLSearchParams(
-    Object.entries(bbox).map(([key, value]) => [key, String(value)]),
+  stage1Code: number,
+  stage2Code: number,
+  stage1Codes: number,
+): Promise<Scores> {
+  const response = await get(
+    `/areas/${area}/similar?stage1_code=${stage1Code}&stage2_code=${stage2Code}`,
   );
-  const response = await get(`/areas/${area}/cloud?${query}`);
-  // The body holds 4 bytes per ID, then 3 bytes per position
-  const bytes = await response.arrayBuffer();
-  const count = bytes.byteLength / (Uint32Array.BYTES_PER_ELEMENT + 3);
+  // The body holds the K1 stage-1 levels, then the stage-2 levels, as little-endian
+  // uint16, the byte order a Uint16Array reads on every common processor
+  const levels = new Uint16Array(await response.arrayBuffer());
   return {
-    segmentIds: new Uint32Array(bytes, 0, count),
-    positions: new Uint8Array(bytes, Uint32Array.BYTES_PER_ELEMENT * count),
-    explainedVariance: (response.headers.get("X-Explained-Variance") ?? "")
-      .split(",")
-      .map(Number),
+    stage1: levels.subarray(0, stage1Codes),
+    stage2: levels.subarray(stage1Codes),
   };
 }

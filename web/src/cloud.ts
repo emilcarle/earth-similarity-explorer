@@ -2,7 +2,6 @@ import type { Layer } from "@deck.gl/core";
 import { LayerExtension } from "@deck.gl/core";
 import type { Device, Texture } from "@luma.gl/core";
 import type { ShaderModule } from "@luma.gl/shadertools";
-import type { Cloud } from "./api";
 import {
   AREA_COLOR,
   CLOUD_JITTER,
@@ -13,6 +12,16 @@ import {
   SCORE_BYTE_MAX,
   SEGMENT_TEXTURE_WIDTH,
 } from "./settings";
+
+/** The 3D cloud of the segments in a bbox. */
+export type Cloud = {
+  // The selected segment IDs in ascending order
+  segmentIds: Uint32Array;
+  // Three bytes (x, y, z) per selected segment, in the same order, centred at 128
+  positions: Uint8Array;
+  // Share of the variation along each of the three axes
+  explainedVariance: number[];
+};
 
 // This extension adds GPU code to a PointCloudLayer of pixels. It moves each point
 // between its map position and its segment's cloud position, and colours it by its
