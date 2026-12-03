@@ -1,6 +1,7 @@
 """Tests for selections, which read the codes of the pixels inside polygons from an area's code tiles."""
 
 import math
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -12,6 +13,8 @@ from earth_similarity_explorer.api.selection import (
     Selection,
     choose_selection_level,
     decode_code_tile,
+    find_selected_pixels,
+    get_code_weights,
     split_code_ids,
 )
 from earth_similarity_explorer.pipeline.stages.release import (
@@ -19,6 +22,7 @@ from earth_similarity_explorer.pipeline.stages.release import (
     pack_code_ids,
 )
 from earth_similarity_explorer.settings import (
+    CODE_TILES_DIR,
     CODES_NODATA,
     NO_SEGMENT_ID,
     SELECTION_MAX_POLYGONS,
@@ -171,6 +175,84 @@ def test_selection_level_is_the_finest_within_the_pixel_and_tile_budgets(
     level: int = choose_selection_level(metadata=build_metadata(), geometry=geometry)
 
     assert level == expected_level
+
+
+def test_golden_polygon_weighs_each_code_by_the_inverse_lengths_of_its_pixels(
+    tmp_path: Path,
+) -> None:
+    """The pixels of the area whose centres lie inside the polygons, across tiles, add their inverse lengths to the weights of their stage-1 and stage-2 codes."""
+    # A raster of 4 × 2 pixels of 10 m in two tiles of 2 × 2, with its top-left corner at
+    # 0, 20 m, 10 stage-1 and 8 stage-2 codes (3 bits), and inverse lengths whose bytes
+    # are steps of 0.001 from 0.9
+    metadata: ReleaseMetadata = ReleaseMetadata(
+        epsg=32632,
+        west=0.0,
+        north=20.0,
+        pixel_size_m=10.0,
+        width=4,
+        height=2,
+        stage1_codes=10,
+        stage2_codes=8,
+        stage2_bits=3,
+        tile_size_px=2,
+        tiles=[[(0, 0), (1, 0)], [(0, 0)]],
+        inverse_length_min=0.9,
+        inverse_length_max=1.155,
+        stage1_score_bound=1.0,
+        stage2_score_bound=0.1,
+    )
+    # Codes (2 bands × 2 × 2) and inverse length bytes of each tile. The selected pixels
+    # are (c1, c2, inverse length) = (5, 2, 1.01), (5, 7, 0.99) and an outside pixel in
+    # the left tile and (9, 2, 1.02) in the right one, and the others are (1, 1) and (3, 3).
+    tiles: dict[int, tuple[list[list[list[int]]], list[list[int]]]] = {
+        0: (
+            [[[5, 5], [CODES_NODATA, 1]], [[2, 7], [CODES_NODATA, 1]]],
+            [[110, 90], [0, 100]],
+        ),
+        1: ([[[9, 3], [3, 3]], [[2, 3], [3, 3]]], [[120, 100], [100, 100]]),
+    }
+    level_dir: Path = tmp_path / CODE_TILES_DIR / "0"
+    level_dir.mkdir(parents=True)
+    for col, (codes, inverse_length_bytes) in tiles.items():
+        (level_dir / f"{col}_0.png").write_bytes(
+            data=encode_code_tile(
+                packed_ids=pack_code_ids(
+                    codes=np.array(object=codes, dtype=np.uint16), stage2_bits=3
+                ),
+                inverse_length_bytes=np.array(
+                    object=inverse_length_bytes, dtype=np.uint8
+                ),
+            )
+        )
+    # The top row of the left tile and of the right tile's first column (y 10 to 20 m,
+    # x 0 to 30 m), and the left tile's bottom-left pixel
+    selection: Selection = Selection.model_validate(
+        obj={
+            "type": "MultiPolygon",
+            "coordinates": [
+                [[[0, 10], [30, 10], [30, 20], [0, 20], [0, 10]]],
+                [[[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]],
+            ],
+        }
+    )
+
+    stage1_codes, stage2_codes, inverse_lengths = find_selected_pixels(
+        release_dir=tmp_path, metadata=metadata, geometry=selection.geometry, level=0
+    )
+    stage1_weights: np.ndarray = get_code_weights(
+        codes=stage1_codes, inverse_lengths=inverse_lengths, code_count=10
+    )
+    stage2_weights: np.ndarray = get_code_weights(
+        codes=stage2_codes, inverse_lengths=inverse_lengths, code_count=8
+    )
+
+    # W1[5] = 1.01 + 0.99, W1[9] = 1.02, W2[2] = 1.01 + 1.02 and W2[7] = 0.99
+    np.testing.assert_allclose(
+        actual=stage1_weights, desired=[0, 0, 0, 0, 0, 2.00, 0, 0, 0, 1.02]
+    )
+    np.testing.assert_allclose(
+        actual=stage2_weights, desired=[0, 0, 2.03, 0, 0, 0, 0, 0.99]
+    )
 
 
 def test_code_tile_decodes_to_every_id_and_byte_the_release_stage_wrote() -> None:

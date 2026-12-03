@@ -2,6 +2,7 @@
 
 from functools import cached_property
 from io import BytesIO
+from pathlib import Path
 from typing import Self
 
 import numpy as np
@@ -9,10 +10,15 @@ import shapely
 from geojson_pydantic import MultiPolygon
 from PIL import Image
 from pydantic import ConfigDict, model_validator
+from rasterio.features import geometry_mask
+from rasterio.transform import from_origin
 from shapely.geometry import shape
 from shapely.geometry.base import BaseGeometry
 
 from earth_similarity_explorer.settings import (
+    CODE_TILES_DIR,
+    INVERSE_LENGTH_BYTE_MAX,
+    NO_SEGMENT_ID,
     SELECTION_MAX_PIXELS,
     SELECTION_MAX_POLYGONS,
     SELECTION_MAX_TILES,
@@ -104,6 +110,60 @@ def choose_selection_level(metadata: ReleaseMetadata, geometry: BaseGeometry) ->
     # The coarsest level holds the whole raster in one tile, so it is within both budgets
     # unless SELECTION_MAX_PIXELS is set below one tile's pixels
     return len(metadata.tiles) - 1
+
+
+# SELECTED PIXELS
+def find_selected_pixels(
+    release_dir: Path, metadata: ReleaseMetadata, geometry: BaseGeometry, level: int
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Return the stage-1 code, the stage-2 code and the inverse length of every pixel of the area whose centre lies inside the selection, read from the code tiles of one pyramid level."""
+    # A pixel at level L is 2^L full-resolution pixels wide, and a tile 500 such pixels
+    pixel_size_m: float = metadata.pixel_size_m * 2**level
+    span_m: float = metadata.tile_size_px * pixel_size_m
+    # Start from an empty array, so a selection outside every tile gives no pixels
+    selected_ids: list[np.ndarray] = [np.empty(shape=0, dtype=np.uint32)]
+    selected_bytes: list[np.ndarray] = [np.empty(shape=0, dtype=np.uint8)]
+    for col, row in find_touched_tiles(
+        metadata=metadata, geometry=geometry, level=level
+    ):
+        packed_ids, inverse_length_bytes = decode_code_tile(
+            png=(
+                release_dir / CODE_TILES_DIR / str(level) / f"{col}_{row}.png"
+            ).read_bytes()
+        )
+        # Mark the tile pixels whose centres lie inside the selection, on the tile's own
+        # grid from its top-left corner
+        is_inside: np.ndarray = geometry_mask(
+            geometries=[geometry],
+            out_shape=packed_ids.shape,
+            transform=from_origin(
+                west=metadata.west + col * span_m,
+                north=metadata.north - row * span_m,
+                xsize=pixel_size_m,
+                ysize=pixel_size_m,
+            ),
+            invert=True,
+        )
+        # Keep the marked pixels that belong to the area
+        is_selected: np.ndarray = is_inside & (packed_ids != NO_SEGMENT_ID)
+        selected_ids.append(packed_ids[is_selected])
+        selected_bytes.append(inverse_length_bytes[is_selected])
+    stage1_codes, stage2_codes = split_code_ids(
+        packed_ids=np.concatenate(selected_ids), stage2_bits=metadata.stage2_bits
+    )
+    # Map the bytes 0 to 255 linearly back onto the release's range of inverse lengths
+    byte_shares: np.ndarray = np.concatenate(selected_bytes) / INVERSE_LENGTH_BYTE_MAX
+    inverse_lengths: np.ndarray = metadata.inverse_length_min + byte_shares * (
+        metadata.inverse_length_max - metadata.inverse_length_min
+    )
+    return stage1_codes, stage2_codes, inverse_lengths
+
+
+def get_code_weights(
+    codes: np.ndarray, inverse_lengths: np.ndarray, code_count: int
+) -> np.ndarray:
+    """Return the sum of the inverse lengths of the selected pixels with each code of one stage, one weight per code in ID order."""
+    return np.bincount(codes, weights=inverse_lengths, minlength=code_count)
 
 
 # CODE TILES
