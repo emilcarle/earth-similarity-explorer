@@ -10,8 +10,11 @@ export const AREA_ID = "upper-bavaria";
 // marks pixels outside the area
 export const NO_CODE_ID = 2 ** 24 - 1;
 // The page loads the coarsest pyramid level whose pixels appear at most this many screen
-// pixels wide
-export const MAX_TILE_PIXEL_WIDTH_PX = 1;
+// pixels wide. Finer than the screen, so small features keep a pixel when zoomed out.
+export const MAX_TILE_PIXEL_WIDTH_PX = 0.5;
+// A screen pixel then covers at most this many tile pixels in each direction (tile pixels
+// between a quarter and a half screen pixel wide), and is lit if any of them is
+export const MAX_TILE_PIXELS_PER_AXIS = 4;
 // Loaded code tiles kept on the GPU (about 1 MB each). The least recently needed go first.
 export const MAX_CACHED_TILES = 48;
 // The page looks for the tiles in view this long after the camera last moved, so a pan

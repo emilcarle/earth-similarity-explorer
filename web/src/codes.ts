@@ -8,6 +8,7 @@ import {
   CODE_TEXTURE_WIDTH,
   DEFAULT_THRESHOLD,
   HIGHLIGHT_COLOR,
+  MAX_TILE_PIXELS_PER_AXIS,
   NO_CODE_ID,
   QUERY_COLOR,
   SCORE_LEVEL_MAX,
@@ -79,6 +80,42 @@ float codes_score(highp usampler2D scores, int code, float bound) {
   uint level = texelFetch(scores, ivec2(code % width, code / width), 0).r;
   return float(level) / ${SCORE_LEVEL_MAX}.0 * 2.0 * bound - bound;
 }
+
+// What a tile pixel shows, in order of importance
+const int codes_OUTSIDE = 0;
+const int codes_AREA = 1;
+const int codes_HIGHLIGHTED = 2;
+const int codes_QUERY = 3;
+
+// Decide what a tile pixel shows. texelFetch reads exactly one pixel, so neighbouring
+// codes are never blended.
+int codes_classify(ivec2 pixel) {
+  vec4 texel = texelFetch(codes_tileTexture, pixel, 0);
+  // Decode the packed ID (R holds the high byte and B the low byte)
+  ivec3 rgb = ivec3(round(texel.rgb * 255.0));
+  int id = (rgb.r << 16) | (rgb.g << 8) | rgb.b;
+  if (id == ${NO_CODE_ID}) {
+    return codes_OUTSIDE;
+  }
+  // Split the ID into the stage-1 code (high bits) and the stage-2 code (low bits)
+  int stage1Code = id >> codes.stage2Bits;
+  int stage2Code = id & ((1 << codes.stage2Bits) - 1);
+  if (stage1Code == codes.queryStage1Code && stage2Code == codes.queryStage2Code) {
+    return codes_QUERY;
+  }
+  // Before the first click nothing is highlighted
+  if (codes.queryStage1Code < 0) {
+    return codes_AREA;
+  }
+  // Add the pixel's two scores and multiply by its inverse length (the alpha byte on the
+  // release's range) to get its similarity
+  float inverseLength = mix(codes.inverseLengthMin, codes.inverseLengthMax, texel.a);
+  float similarity = (
+    codes_score(codes_stage1Scores, stage1Code, codes.stage1ScoreBound)
+    + codes_score(codes_stage2Scores, stage2Code, codes.stage2ScoreBound)
+  ) * inverseLength;
+  return similarity >= codes.threshold ? codes_HIGHLIGHTED : codes_AREA;
+}
 `;
 
 const codesModule = {
@@ -87,39 +124,44 @@ const codesModule = {
   inject: {
     // Runs for every screen pixel just before its colour is written
     "fs:DECKGL_FILTER_COLOR": /* glsl */ `
-      // Read the tile pixel under the screen pixel. texelFetch reads exactly one pixel,
-      // so neighbouring codes are never blended.
+      // Find the tile pixels whose centres lie in this screen pixel, from first to last
+      // in each direction (fwidth gives the screen pixel's width in tile pixels)
       ivec2 size = textureSize(codes_tileTexture, 0);
-      ivec2 pixel = clamp(ivec2(geometry.uv * vec2(size)), ivec2(0), size - 1);
-      vec4 texel = texelFetch(codes_tileTexture, pixel, 0);
-      // Decode the packed ID (R holds the high byte and B the low byte)
-      ivec3 rgb = ivec3(round(texel.rgb * 255.0));
-      int id = (rgb.r << 16) | (rgb.g << 8) | rgb.b;
-      // Pixels outside the area are not drawn and can't be clicked
-      if (id == ${NO_CODE_ID}) {
+      vec2 position = geometry.uv * vec2(size);
+      vec2 footprint = fwidth(position);
+      ivec2 first = ivec2(ceil(position - 0.5 * footprint - 0.5));
+      ivec2 last = ivec2(floor(position + 0.5 * footprint - 0.5));
+      // Zoomed in, a screen pixel may hold no tile pixel centre, so it shows the tile
+      // pixel under it
+      ivec2 under = ivec2(floor(position));
+      if (last.x < first.x) {
+        first.x = under.x;
+        last.x = under.x;
+      }
+      if (last.y < first.y) {
+        first.y = under.y;
+        last.y = under.y;
+      }
+      first = clamp(first, ivec2(0), size - 1);
+      last = clamp(last, ivec2(0), size - 1);
+      // Show the most important of these tile pixels (the clicked code pair, then a
+      // highlight, then the area), so a small feature stays visible when zoomed out
+      int shown = codes_OUTSIDE;
+      for (int dy = 0; dy < ${MAX_TILE_PIXELS_PER_AXIS}; dy++) {
+        for (int dx = 0; dx < ${MAX_TILE_PIXELS_PER_AXIS}; dx++) {
+          ivec2 pixel = first + ivec2(dx, dy);
+          if (pixel.x <= last.x && pixel.y <= last.y) {
+            shown = max(shown, codes_classify(pixel));
+          }
+        }
+      }
+      // Screen pixels without a tile pixel of the area are not drawn and can't be clicked
+      if (shown == codes_OUTSIDE) {
         discard;
       }
-      // Split the ID into the stage-1 code (high bits) and the stage-2 code (low bits)
-      int stage1Code = id >> codes.stage2Bits;
-      int stage2Code = id & ((1 << codes.stage2Bits) - 1);
-      // The clicked code pair gets its own colour
-      if (stage1Code == codes.queryStage1Code && stage2Code == codes.queryStage2Code) {
-        color = codes.queryColor;
-      }
-      // After a click, add the pixel's two scores and multiply by its inverse length
-      // (the alpha byte on the release's range) to get its similarity
-      else if (codes.queryStage1Code >= 0) {
-        float inverseLength = mix(codes.inverseLengthMin, codes.inverseLengthMax, texel.a);
-        float similarity = (
-          codes_score(codes_stage1Scores, stage1Code, codes.stage1ScoreBound)
-          + codes_score(codes_stage2Scores, stage2Code, codes.stage2ScoreBound)
-        ) * inverseLength;
-        color = similarity >= codes.threshold ? codes.highlightColor : codes.areaColor;
-      }
-      // Before the first click every pixel gets the area colour
-      else {
-        color = codes.areaColor;
-      }
+      color = shown == codes_QUERY ? codes.queryColor
+        : shown == codes_HIGHLIGHTED ? codes.highlightColor
+        : codes.areaColor;
     `,
   },
   uniformTypes: {
