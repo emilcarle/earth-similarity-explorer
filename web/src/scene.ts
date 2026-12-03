@@ -1,10 +1,14 @@
-import type { OrbitViewState } from "@deck.gl/core";
+import type { OrbitViewState, PickingInfo } from "@deck.gl/core";
 import { Deck, OrbitView } from "@deck.gl/core";
+import { BitmapLayer } from "@deck.gl/layers";
+import type { Device } from "@luma.gl/core";
+import { CodeExtension, type CodeExtensionProps } from "./codes";
 import type { ReleaseMetadata } from "./release";
 import { MAP_ROTATION_X } from "./settings";
+import { type CodeTile, getTileKey } from "./tiles";
 
 /** [left, bottom, right, top] in scene coordinates */
-type Bounds = [number, number, number, number];
+export type Bounds = [number, number, number, number];
 
 /** Return the code raster's extent in scene coordinates. */
 export function sceneBounds(metadata: ReleaseMetadata): Bounds {
@@ -34,13 +38,21 @@ export function areaViewState(
 }
 
 /** Create the 3D scene seen from straight above. Its layers are set later with setProps. */
-export function createDeck(bounds: Bounds): Deck<OrbitView> {
+export function createDeck(
+  bounds: Bounds,
+  onDeviceInitialized: (device: Device) => void,
+  onClick: (info: PickingInfo) => void,
+  onViewStateChange: () => void,
+): Deck<OrbitView> {
   // One 3D camera that orbits around the Z axis, for both the map and the cloud.
   // On the map it looks straight down, and dragging pans instead of rotating.
   return new Deck({
     views: new OrbitView({ orbitAxis: "Z", fovy: 30 }),
     initialViewState: areaViewState(bounds, MAP_ROTATION_X),
     controller: { dragMode: "pan" },
+    onDeviceInitialized,
+    onClick,
+    onViewStateChange,
   });
 }
 
@@ -57,4 +69,24 @@ export function visibleBounds(deck: Deck<OrbitView>): Bounds {
   const xs = corners.map(([x]) => x);
   const ys = corners.map(([, y]) => y);
   return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+}
+
+/** A code tile placed over its part of the area and coloured by the code extension. */
+export function codeTileLayer(
+  tile: CodeTile,
+  bounds: Bounds,
+  props: CodeExtensionProps,
+): BitmapLayer<CodeExtensionProps> {
+  return new BitmapLayer<CodeExtensionProps>({
+    id: `codes-${getTileKey(tile.level, tile.col, tile.row)}`,
+    image: tile.texture,
+    bounds,
+    // Clicks report which pixel of the tile was hit
+    pickable: true,
+    // Tiles lie in one plane, so the drawing order decides which one shows where a
+    // coarser tile stands in under finer ones
+    parameters: { depthCompare: "always" },
+    extensions: [new CodeExtension()],
+    ...props,
+  });
 }

@@ -5,12 +5,12 @@ import type { ShaderModule } from "@luma.gl/shadertools";
 import {
   AREA_COLOR,
   CLOUD_JITTER,
+  CODE_TEXTURE_WIDTH,
   HIGHLIGHT_COLOR,
   POSITION_BYTE_CENTRE,
   POSITION_BYTE_HALF_RANGE,
   QUERY_COLOR,
   SCORE_BYTE_MAX,
-  SEGMENT_TEXTURE_WIDTH,
 } from "./settings";
 
 /** The 3D cloud of the segments in a bbox. */
@@ -81,7 +81,7 @@ in vec3 instanceJitters;
 
 // The texel of a segment, which sits at column id % width and row id / width
 ivec2 cloud_texel(int id) {
-  return ivec2(id % ${SEGMENT_TEXTURE_WIDTH}, id / ${SEGMENT_TEXTURE_WIDTH});
+  return ivec2(id % ${CODE_TEXTURE_WIDTH}, id / ${CODE_TEXTURE_WIDTH});
 }
 `;
 
@@ -203,10 +203,10 @@ export function createPositionTexture(
   segmentCount: number,
   cloud: Cloud,
 ): Texture {
-  // Four bytes (x, y, z, selected) per segment in rows of SEGMENT_TEXTURE_WIDTH. All
+  // Four bytes (x, y, z, selected) per segment in rows of CODE_TEXTURE_WIDTH. All
   // start at 0, so segments outside the selection have alpha 0.
-  const height = Math.ceil(segmentCount / SEGMENT_TEXTURE_WIDTH);
-  const data = new Uint8Array(SEGMENT_TEXTURE_WIDTH * height * 4);
+  const height = Math.ceil(segmentCount / CODE_TEXTURE_WIDTH);
+  const data = new Uint8Array(CODE_TEXTURE_WIDTH * height * 4);
   // Copy the three bytes of each selected segment to its texel and mark it selected
   cloud.segmentIds.forEach((id, index) => {
     data.set(cloud.positions.subarray(3 * index, 3 * index + 3), 4 * id);
@@ -216,7 +216,7 @@ export function createPositionTexture(
   // No mipmaps and no blending of neighbours, so each texel stays one segment
   const texture = device.createTexture({
     format: "rgba8unorm",
-    width: SEGMENT_TEXTURE_WIDTH,
+    width: CODE_TEXTURE_WIDTH,
     height,
     mipLevels: 1,
     sampler: { minFilter: "nearest", magFilter: "nearest" },

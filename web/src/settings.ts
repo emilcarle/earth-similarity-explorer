@@ -6,13 +6,25 @@ export const API_URL = "/api";
 export const RELEASE_URL = "/release";
 // The area the page shows
 export const AREA_ID = "schlehdorf";
-// Segment IDs are packed into 24 bits (R, G, B), and the largest value marks "no segment"
-export const NO_SEGMENT_ID = 2 ** 24 - 1;
+// A code tile packs each pixel's two codes into 24 bits (R, G, B), and the largest value
+// marks pixels outside the area
+export const NO_CODE_ID = 2 ** 24 - 1;
+// The page loads the coarsest pyramid level whose pixels appear at most this many screen
+// pixels wide
+export const MAX_TILE_PIXEL_WIDTH_PX = 1;
+// Loaded code tiles kept on the GPU (about 1 MB each). The least recently needed go first.
+export const MAX_CACHED_TILES = 48;
+// The page looks for the tiles in view this long after the camera last moved, so a pan
+// doesn't load every tile it passes
+export const TILE_UPDATE_DELAY_MS = 100;
 
-// The API sends each score as one byte, with −1 as 0 and 1 as this value
+// The API sends each score as a 16-bit level, with minus the stage's score bound as 0 and
+// plus the bound as this value
+export const SCORE_LEVEL_MAX = 65535;
+// The cloud still colours by one score byte per segment, with −1 as 0 and 1 as this value
 export const SCORE_BYTE_MAX = 255;
-// The score and position textures hold one texel per segment in rows of this many segments
-export const SEGMENT_TEXTURE_WIDTH = 4096;
+// The score and position textures hold one texel per code in rows of this many codes
+export const CODE_TEXTURE_WIDTH = 4096;
 // The API sends each cloud position as one byte per axis, with the centre of the cloud
 // at 128 and the edge of its range at 128 ± 127
 export const POSITION_BYTE_CENTRE = 128;
@@ -22,11 +34,13 @@ export const POSITION_BYTE_HALF_RANGE = 127;
 export const CLOUD_JITTER = 0.02;
 // Camera tilt (rotationX in degrees) on the map, which looks straight down
 export const MAP_ROTATION_X = 90;
-// The slider starts at byte 230, which stands for a similarity of 0.80
-export const DEFAULT_THRESHOLD_BYTE = 230;
+// The slider moves the similarity threshold in steps of this size from −1 to one step
+// above 1, which highlights nothing. It starts at the default.
+export const THRESHOLD_STEP = 0.001;
+export const DEFAULT_THRESHOLD = 0.8;
 
-// Colours (red, green, blue from 0 to 255) of segments that are not highlighted,
-// highlighted segments and the clicked segment
+// Colours (red, green, blue from 0 to 255) of pixels that are not highlighted,
+// highlighted pixels and the pixels with the clicked code pair
 export const AREA_COLOR: [number, number, number] = [62, 68, 74];
 export const HIGHLIGHT_COLOR: [number, number, number] = [224, 103, 157];
 export const QUERY_COLOR: [number, number, number] = [255, 255, 255];
