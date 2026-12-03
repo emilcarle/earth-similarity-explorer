@@ -1,7 +1,7 @@
 import type { OrbitViewState, PickingInfo } from "@deck.gl/core";
 import { Deck, OrbitView } from "@deck.gl/core";
 import { ClipExtension, type ClipExtensionProps } from "@deck.gl/extensions";
-import { BitmapLayer } from "@deck.gl/layers";
+import { BitmapLayer, SolidPolygonLayer } from "@deck.gl/layers";
 import type { Device } from "@luma.gl/core";
 import { CodeExtension, type CodeExtensionProps } from "./codes";
 import {
@@ -11,7 +11,11 @@ import {
   type Projection,
 } from "./imagery";
 import type { ReleaseMetadata } from "./release";
-import { MAP_ROTATION_X } from "./settings";
+import {
+  BACKGROUND_COLOR,
+  MAP_ROTATION_X,
+  MERCATOR_WORLD_WIDTH_M,
+} from "./settings";
 import { type CodeTile, getTileKey } from "./tiles";
 
 /** [left, bottom, right, top] in scene coordinates */
@@ -129,6 +133,38 @@ export function imageryTileLayer(
     image: tile.texture,
     bounds: getImageryCorners(projection, tile.z, tile.x, tile.y),
     // Drawn in the order of the layers, under the code tiles
+    parameters: { depthCompare: "always" },
+  });
+}
+
+/** Return four strips around the code raster, as wide as the world, that cover the imagery beyond it. */
+export function getFrameAround(raster: Bounds): Bounds[] {
+  // The strips meet the raster's edges, where the tile grid begins, so no pixel at an
+  // edge shows imagery between them
+  const [left, bottom, right, top] = raster;
+  const width = MERCATOR_WORLD_WIDTH_M;
+  return [
+    [left - width, bottom - width, left, top + width],
+    [right, bottom - width, right + width, top + width],
+    [left, bottom - width, right, bottom],
+    [left, top, right, top + width],
+  ];
+}
+
+/** Rectangles in the page's background colour that cover the imagery outside the area (the frame and the empty squares of the tile grid). */
+export function backgroundLayer(
+  rectangles: Bounds[],
+): SolidPolygonLayer<Bounds> {
+  return new SolidPolygonLayer<Bounds>({
+    id: "background",
+    data: rectangles,
+    getPolygon: ([left, bottom, right, top]) => [
+      [left, bottom],
+      [left, top],
+      [right, top],
+      [right, bottom],
+    ],
+    getFillColor: BACKGROUND_COLOR,
     parameters: { depthCompare: "always" },
   });
 }

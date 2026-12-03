@@ -64,6 +64,9 @@ export const DEFAULT_THRESHOLD = 0.8;
 // from 0 to 255)
 export const AREA_COLOR: [number, number, number] = [62, 68, 74];
 // Colours of highlighted pixels and of the pixels with the clicked code pair. Other pixels
-// of the map show the imagery.
+// of the area show the imagery.
 export const HIGHLIGHT_COLOR: [number, number, number] = [224, 103, 157];
 export const QUERY_COLOR: [number, number, number] = [255, 255, 255];
+// Colour of the page around the area (the same as the background in style.css), which
+// also covers the imagery outside the area
+export const BACKGROUND_COLOR: [number, number, number] = [5, 7, 10];

@@ -17,8 +17,10 @@ import {
 } from "./imagery";
 import { fetchReleaseMetadata } from "./release";
 import {
+  backgroundLayer,
   codeTileLayer,
   createDeck,
+  getFrameAround,
   imageryTileLayer,
   sceneBounds,
   standInLayer,
@@ -33,6 +35,7 @@ import {
 import {
   type CodeTile,
   chooseLevel,
+  findEmptyTiles,
   findVisibleTiles,
   getAncestorKeys,
   getTileBounds,
@@ -45,6 +48,9 @@ import {
 async function main(): Promise<void> {
   const metadata = await fetchReleaseMetadata(AREA_ID);
   const projection = createProjection(metadata);
+  const rasterBounds = sceneBounds(metadata);
+  // The coarsest level's tiles stay loaded, so a missing tile always has a stand-in
+  const coarsestLevel = metadata.tiles.length - 1;
 
   // What the page shows. Clicks, the slider and the camera change it, then render() redraws.
   let device: Device | null = null;
@@ -65,12 +71,21 @@ async function main(): Promise<void> {
   );
   let level = 0;
   let neededCodeTiles: [number, number][] = [];
+  let emptyTiles: [number, number][] = [];
   let imageryZoom = 0;
   let neededImageryTiles: [number, number][] = [];
   let updateTimer: number | undefined;
 
   /** Return the imagery layers, with loaded coarser tiles standing in under missing ones. */
   function imageryLayers(): Layer[] {
+    // The code tiles cover the imagery outside the area, so none is drawn before the
+    // coarsest tiles have loaded
+    const coarsestLoaded = metadata.tiles[coarsestLevel].every(([col, row]) =>
+      codeTiles.get(getTileKey(coarsestLevel, col, row)),
+    );
+    if (!coarsestLoaded) {
+      return [];
+    }
     const needed: ImageryTile[] = [];
     const standIns = new Map<string, ImageryTile>();
     for (const [x, y] of neededImageryTiles) {
@@ -126,9 +141,20 @@ async function main(): Promise<void> {
     });
   }
 
-  /** Hand the loaded tiles and the search state to deck.gl, the imagery under the code tiles. */
+  /** Hand the loaded tiles and the search state to deck.gl, the imagery under the background and the code tiles. */
   function render(): void {
-    deck.setProps({ layers: [...imageryLayers(), ...codeLayers()] });
+    // Outside the area the page's background covers the imagery, around the raster,
+    // in the squares of the tile grid without area and in the code tiles' outside pixels
+    const emptySquares = emptyTiles.map(([col, row]) =>
+      getTileBounds(metadata, level, col, row),
+    );
+    deck.setProps({
+      layers: [
+        ...imageryLayers(),
+        backgroundLayer([...getFrameAround(rasterBounds), ...emptySquares]),
+        ...codeLayers(),
+      ],
+    });
   }
 
   /** Find the code and imagery tiles the view needs, load the missing ones and redraw. */
@@ -141,27 +167,27 @@ async function main(): Promise<void> {
     const viewport = deck.getViewports()[0];
     const view = visibleBounds(deck);
 
-    // Code tiles of the pyramid level that suits the zoom
+    // Code tiles of the pyramid level that suits the zoom, the squares of its grid
+    // without pixels of the area, and the coarsest level's tiles
     level = chooseLevel(metadata, viewport.zoom);
-    const codeLevel = level;
-    neededCodeTiles = findVisibleTiles(metadata, codeLevel, view);
-    codeTiles.need(
-      neededCodeTiles.map(([col, row]) => ({
-        key: getTileKey(codeLevel, col, row),
-        load: (signal) =>
-          loadCodeTile(readyDevice, AREA_ID, codeLevel, col, row, signal),
-      })),
-    );
+    neededCodeTiles = findVisibleTiles(metadata, level, view);
+    emptyTiles = findEmptyTiles(metadata, level, view);
+    const requestCodeTile = (tileLevel: number, col: number, row: number) => ({
+      key: getTileKey(tileLevel, col, row),
+      load: (signal: AbortSignal) =>
+        loadCodeTile(readyDevice, AREA_ID, tileLevel, col, row, signal),
+    });
+    codeTiles.need([
+      ...neededCodeTiles.map(([col, row]) => requestCodeTile(level, col, row)),
+      ...metadata.tiles[coarsestLevel].map(([col, row]) =>
+        requestCodeTile(coarsestLevel, col, row),
+      ),
+    ]);
 
     // Imagery tiles of the EOX zoom that suits the zoom, over the code raster's extent
     imageryZoom = chooseImageryZoom(projection, viewport.zoom);
     const z = imageryZoom;
-    neededImageryTiles = findImageryTiles(
-      projection,
-      sceneBounds(metadata),
-      view,
-      z,
-    );
+    neededImageryTiles = findImageryTiles(projection, rasterBounds, view, z);
     imageryTiles.need(
       neededImageryTiles.map(([x, y]) => ({
         key: getImageryKey(z, x, y),

@@ -67,23 +67,51 @@ export function getAncestorKeys(
   });
 }
 
+/** Return whether a tile's square lies at least partly in view. */
+function isInView(tile: Bounds, view: Bounds): boolean {
+  const [left, bottom, right, top] = tile;
+  const [viewLeft, viewBottom, viewRight, viewTop] = view;
+  // Two rectangles overlap unless one lies wholly beside, above or below the other
+  return (
+    left < viewRight && right > viewLeft && bottom < viewTop && top > viewBottom
+  );
+}
+
 /** Return the column and row of every tile of a level that holds pixels of the area and lies in view. */
 export function findVisibleTiles(
   metadata: ReleaseMetadata,
   level: number,
   view: Bounds,
 ): [number, number][] {
-  const [viewLeft, viewBottom, viewRight, viewTop] = view;
-  return metadata.tiles[level].filter(([col, row]) => {
-    const [left, bottom, right, top] = getTileBounds(metadata, level, col, row);
-    // Two rectangles overlap unless one lies wholly beside, above or below the other
-    return (
-      left < viewRight &&
-      right > viewLeft &&
-      bottom < viewTop &&
-      top > viewBottom
-    );
-  });
+  return metadata.tiles[level].filter(([col, row]) =>
+    isInView(getTileBounds(metadata, level, col, row), view),
+  );
+}
+
+/** Return the column and row of every square of a level's tile grid that lies in view but holds no pixel of the area. */
+export function findEmptyTiles(
+  metadata: ReleaseMetadata,
+  level: number,
+  view: Bounds,
+): [number, number][] {
+  // The release has a tile for each square of the grid with pixels of the area
+  const withArea = new Set(
+    metadata.tiles[level].map(([col, row]) => getTileKey(level, col, row)),
+  );
+  // The grid covers the code raster with squares of tile_size_px × 2^L pixels
+  const tileSpanPx = metadata.tile_size_px * 2 ** level;
+  const empty: [number, number][] = [];
+  for (let row = 0; row < Math.ceil(metadata.height / tileSpanPx); row++) {
+    for (let col = 0; col < Math.ceil(metadata.width / tileSpanPx); col++) {
+      if (
+        !withArea.has(getTileKey(level, col, row)) &&
+        isInView(getTileBounds(metadata, level, col, row), view)
+      ) {
+        empty.push([col, row]);
+      }
+    }
+  }
+  return empty;
 }
 
 /** Load a code tile from the release onto the GPU, keeping its PNG for clicks. */
