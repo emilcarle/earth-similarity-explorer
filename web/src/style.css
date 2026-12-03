@@ -27,3 +27,15 @@ body {
 #status {
   margin: 0;
 }
+
+/* The sources of the imagery, the embeddings and the boundary, small and muted below the
+   controls */
+#attribution {
+  margin: 4px 0 0;
+  color: #8a9499;
+  font-size: 11px;
+}
+
+#attribution a {
+  color: inherit;
+}
