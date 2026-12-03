@@ -17,9 +17,9 @@ export const MAX_TILE_PIXEL_WIDTH_PX = 0.5;
 export const MAX_TILE_PIXELS_PER_AXIS = 4;
 // Loaded code tiles kept on the GPU (about 1 MB each). The least recently needed go first.
 export const MAX_CACHED_TILES = 48;
-// The page looks for the tiles in view this long after the camera last moved, so a pan
+// The page loads the tiles in view this long after the camera last moved, so a pan
 // doesn't load every tile it passes
-export const TILE_UPDATE_DELAY_MS = 100;
+export const TILE_LOAD_DELAY_MS = 100;
 
 // True-colour imagery: EOX Sentinel-2 cloudless 2024, in Web Mercator tiles of 256 × 256
 // pixels. Zoom z splits the world into 2^z × 2^z tiles.
@@ -31,13 +31,17 @@ export const EOX_TILE_SIZE_PX = 256;
 export const EOX_MAX_ZOOM = 14;
 // Width of the Web Mercator world in metres (the equator's length on a sphere of 6,378,137 m)
 export const MERCATOR_WORLD_WIDTH_M = 2 * Math.PI * 6378137;
-// EOX answers a burst of parallel requests with errors, so the page sends at most this many
-// at a time and retries a failed one a few times, waiting 300 ms, then 600 ms, then 1.2 s
-export const EOX_MAX_PARALLEL_REQUESTS = 6;
+// EOX answers a burst of about 200 parallel requests with errors but 24 without, so the page
+// sends at most this many at a time and retries a failed one a few times, waiting 300 ms,
+// then 600 ms, then 1.2 s
+export const EOX_MAX_PARALLEL_REQUESTS = 12;
 export const EOX_RETRIES = 3;
 export const EOX_FIRST_RETRY_DELAY_MS = 300;
 // Loaded imagery tiles kept on the GPU (about 0.25 MB each)
 export const MAX_CACHED_IMAGERY_TILES = 96;
+// Imagery tiles that stay loaded and drawn under all others over the whole area, so a tile
+// still loading shows blurred instead of the background (25 tiles of zoom 9 for Upper Bavaria)
+export const MAX_BACKDROP_TILES = 32;
 
 // The API sends each score as a 16-bit level, with minus the stage's score bound as 0 and
 // plus the bound as this value

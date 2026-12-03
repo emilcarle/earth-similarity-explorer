@@ -11,6 +11,7 @@ import {
   EOX_RETRIES,
   EOX_TILE_SIZE_PX,
   EOX_TILE_URL,
+  MAX_BACKDROP_TILES,
   MERCATOR_WORLD_WIDTH_M,
 } from "./settings";
 
@@ -82,6 +83,23 @@ export function chooseImageryZoom(
     ),
   );
   return Math.min(Math.max(z, 0), EOX_MAX_ZOOM);
+}
+
+/** Return the finest EOX zoom that covers the whole area with at most MAX_BACKDROP_TILES tiles. */
+export function chooseBackdropZoom(
+  projection: Projection,
+  area: Bounds,
+): number {
+  // Each zoom step about quadruples the tiles over the area, so step up from zoom 0 until
+  // the next zoom would need too many
+  let z = 0;
+  while (
+    z < EOX_MAX_ZOOM &&
+    findImageryTiles(projection, area, area, z + 1).length <= MAX_BACKDROP_TILES
+  ) {
+    z++;
+  }
+  return z;
 }
 
 /** Return the column and row of every imagery tile at zoom z that covers the part of the area in view. */
