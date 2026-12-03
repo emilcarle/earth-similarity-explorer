@@ -12,11 +12,6 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 PARAMS_PATH: Path = Path("params.yaml")
 AREAS_DIR: Path = Path("inputs/areas")
 DATA_DIR: Path = Path("data")
-# The API serves each area's 100 m grid table (written by a former pipeline stage) from
-# one folder per area, e.g. data/grids/schlehdorf/grid.parquet, until it serves the codebook
-GRIDS_DIR: Path = DATA_DIR / "grids"
-GRID_TABLE_FILE: str = "grid.parquet"
-GRID_CELL_SIZE_M: int = 100
 EMBEDDINGS_DIR: Path = DATA_DIR / "embeddings"
 # The sampling stage writes one folder per area with its samples, the
 # evaluation pixels and one sample pool per alpha, e.g.
@@ -109,8 +104,11 @@ EXPORT_GEOTIFF_OPTIONS: dict[str, str | int | bool] = {
 DRIVE_EXPORT_FOLDER: str = "earth-similarity-explorer"
 # The Drive REST API (v3) lists files at this URL and serves each file at URL/<id>
 DRIVE_FILES_URL: str = "https://www.googleapis.com/drive/v3/files"
-# The API sends each score as one byte, with −1 as 0 and 1 as this value
-SCORE_BYTE_MAX: int = 255
+# The API sends each score as a 16-bit integer in little-endian byte order (the order a
+# browser's Uint16Array reads), with minus the stage's score bound as 0 and plus the
+# bound as this value
+SCORE_DTYPE: str = "<u2"
+SCORE_LEVEL_MAX: int = 65535
 # The API sends each 3D cloud position as one byte per axis. The centre of the cloud
 # becomes 128 and the clipping range becomes 128 ± 127.
 POSITION_BYTE_CENTRE: int = 128

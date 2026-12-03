@@ -1,4 +1,4 @@
-"""The format of a release's files, wirtten by the release stage."""
+"""Code that the pipeline and the API share."""
 
 from pydantic import (
     BaseModel,

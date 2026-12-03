@@ -1,33 +1,35 @@
-"""Similarity search over an area's vectors table."""
-
-from pathlib import Path
+"""Similarity search over an area's codebook."""
 
 import numpy as np
-import pandas as pd
 
-from earth_similarity_explorer.settings import EMBEDDING_BANDS, SCORE_BYTE_MAX
-
-
-def load_vectors(path: Path) -> np.ndarray:
-    """Read the float32 unit vectors (N × 64) of a vectors table in segment_id order."""
-    # Read only the 64 vector columns because search needs nothing else
-    vectors: pd.DataFrame = pd.read_parquet(path=path, columns=EMBEDDING_BANDS)
-    # The rows are stored in segment_id order, so row number i is segment i
-    return vectors.to_numpy()
+from earth_similarity_explorer.settings import SCORE_DTYPE, SCORE_LEVEL_MAX
 
 
-def score_similarity(vectors: np.ndarray, query_id: int) -> np.ndarray:
-    """Return the similarity of every segment to the query segment, in segment_id order.
+def score_codes(
+    stage1_means: np.ndarray,
+    stage2_codes: np.ndarray,
+    stage1_code: int,
+    stage2_code: int,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return how similar every stage-1 code and every stage-2 code is to a clicked code pair.
 
-    vectors holds unit vectors (N × 64), where the row number is the segment_id.
-    The scores are cosine similarities, between −1 and 1.
+    A pixel's similarity to the clicked pixel is the sum of its stage-1 code's score and
+    its stage-2 code's score, times the pixel's inverse length.
     """
-    # Calculate the dot product of every vector with the query vector (cosine for unit vectors)
-    return vectors @ vectors[query_id]
+    # Approximate the clicked pixel as its stage-1 mean plus its stage-2 code (64)
+    query: np.ndarray = stage1_means[stage1_code] + stage2_codes[stage2_code]
+    # Scale the query to unit length
+    query = query / np.linalg.norm(x=query)
+    # Calculate the dot product of every code with the query (K1 and K2 scores)
+    return stage1_means @ query, stage2_codes @ query
 
 
-def encode_scores(scores: np.ndarray) -> bytes:
-    """Turn scores between −1 and 1 into one byte each, in the same order."""
-    # Map −1…1 to 0…255 so 0.93 becomes round(1.93 / 2 × 255) = 246
-    levels: np.ndarray = np.round(a=(scores + 1) / 2 * SCORE_BYTE_MAX)
-    return levels.astype(dtype=np.uint8).tobytes()
+def encode_scores(scores: np.ndarray, score_bound: float) -> bytes:
+    """Turn scores between minus and plus the score bound into two bytes each."""
+    # Clip scores that float rounding pushed past the bound, which would wrap around to 0
+    clipped: np.ndarray = np.clip(a=scores, a_min=-score_bound, a_max=score_bound)
+    # Map −bound…bound to 0…65535, so a score of 0 becomes 32768
+    levels: np.ndarray = np.round(
+        a=(clipped + score_bound) / (2 * score_bound) * SCORE_LEVEL_MAX
+    )
+    return levels.astype(dtype=SCORE_DTYPE).tobytes()

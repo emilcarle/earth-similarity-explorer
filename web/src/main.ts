@@ -1,217 +1,185 @@
 import "./style.css";
-import type { OrbitViewState, PickingInfo } from "@deck.gl/core";
+import type { Layer, PickingInfo } from "@deck.gl/core";
 import type { BitmapLayerPickingInfo } from "@deck.gl/layers";
-import { PointCloudLayer } from "@deck.gl/layers";
 import type { Device, Texture } from "@luma.gl/core";
+import { fetchScores } from "./api";
+import { createScoreTexture } from "./codes";
+import { initThresholdSlider, showStatus } from "./controls";
+import { fetchReleaseMetadata } from "./release";
+import { codeTileLayer, createDeck, sceneBounds, visibleBounds } from "./scene";
+import { AREA_ID, MAX_CACHED_TILES, TILE_UPDATE_DELAY_MS } from "./settings";
 import {
-  fetchAreaMetadata,
-  fetchCloud,
-  fetchPixelCounts,
-  fetchScores,
-  fetchSegmentIds,
-} from "./api";
-import { createPositionTexture } from "./cloud";
-import {
-  initCloudToggle,
-  initThresholdSlider,
-  setCloudToggle,
-  showStatus,
-} from "./controls";
-import { buildPoints } from "./points";
-import {
-  areaViewState,
-  createDeck,
-  pointLayer,
-  sceneBounds,
-  segmentLayer,
-  toUtmBox,
-  visibleBounds,
-} from "./scene";
-import { createScoreTexture, decodeSegmentIds } from "./segments";
-import {
-  AREA_ID,
-  CLOUD_ROTATION_X,
-  MAP_ROTATION_X,
-  NO_SEGMENT_ID,
-} from "./settings";
+  type CodeTile,
+  chooseLevel,
+  findVisibleTiles,
+  getTileBounds,
+  getTileKey,
+  loadCodeTile,
+  readCodePair,
+} from "./tiles";
 
-/** Load the area, draw its segments, search on every click and switch to the cloud. */
+/** Load the area's release, draw the code tiles in view and search on every click. */
 async function main(): Promise<void> {
-  // The metadata, the ID raster and the pixel counts don't depend on each other,
-  // so load them at once
-  const [metadata, segmentIds, pixelCounts] = await Promise.all([
-    fetchAreaMetadata(AREA_ID),
-    fetchSegmentIds(AREA_ID),
-    fetchPixelCounts(AREA_ID),
-  ]);
-  const ids = decodeSegmentIds(segmentIds);
-  const bounds = sceneBounds(metadata);
-  // One point per pixel, built once. A new cloud only replaces the position texture.
-  const points = buildPoints(ids, pixelCounts, metadata);
+  const metadata = await fetchReleaseMetadata(AREA_ID);
 
-  // What the page shows. Clicks, the slider and the toggle change it, then render() redraws.
+  // What the page shows. Clicks, the slider and the camera change it, then render() redraws.
   let device: Device | null = null;
-  let scores: Uint8Array = new Uint8Array(metadata.segment_count);
-  let scoreTexture: Texture | null = null;
-  let positionTexture: Texture | null = null;
-  let explainedVariance: number[] = [];
-  let inCloud = false;
-  let queryId = -1;
-  let threshold = initThresholdSlider((byte) => {
-    threshold = byte;
+  let stage1ScoreTexture: Texture | null = null;
+  let stage2ScoreTexture: Texture | null = null;
+  let queryCodes: [number, number] | null = null;
+  let threshold = initThresholdSlider((value) => {
+    threshold = value;
     render();
   });
-  // The latest map view, to return to from the cloud
-  let mapView: OrbitViewState = areaViewState(bounds, MAP_ROTATION_X);
+  // Loaded tiles by key, the least recently needed first, and the tiles being loaded
+  const tiles = new Map<string, CodeTile>();
+  const loading = new Set<string>();
+  // The level and tiles the current view needs
+  let level = 0;
+  let neededKeys: string[] = [];
+  let updateTimer: number | undefined;
 
-  /** Hand the current state to deck.gl and describe it in the status line. */
+  /** Hand the loaded tiles and the search state to deck.gl. */
   function render(): void {
-    // Both layers stay in the list and only one is visible. deck.gl compares the new
-    // layers' props with the old ones and updates only what changed.
-    deck.setProps({
-      layers: [
-        segmentLayer(
-          bounds,
-          segmentIds,
-          { scoreTexture, threshold, queryId },
-          !inCloud,
-        ),
-        pointLayer(
-          points,
-          {
-            positionTexture,
-            scoreTexture,
-            threshold,
-            queryId,
-            morph: 1,
-            halfWidth: bounds[2],
-          },
-          inCloud,
-        ),
-      ],
-    });
-
-    // In the cloud, say how much of the variation its three axes show
-    const parts: string[] = [];
-    if (inCloud) {
-      const share = explainedVariance.reduce((sum, value) => sum + value, 0);
-      parts.push(
-        `The cloud's 3 axes show ${Math.round(share * 100)} % of the variation`,
-      );
-    }
-    if (queryId < 0) {
-      parts.push("Click a place to find similar ones");
-    } else {
-      const highlighted = scores.filter((score) => score >= threshold).length;
-      parts.push(
-        `Segment ${queryId} · ${highlighted} of ${scores.length} segments highlighted`,
-      );
-    }
-    showStatus(parts.join(". "));
+    const needed = neededKeys.flatMap((key) => tiles.get(key) ?? []);
+    // While tiles of the level are missing, loaded coarser tiles stand in under them,
+    // coarsest first so finer ones are drawn on top
+    const standIns =
+      needed.length < neededKeys.length
+        ? [...tiles.values()]
+            .filter((tile) => tile.level > level)
+            .sort((a, b) => b.level - a.level)
+        : [];
+    const props = {
+      release: metadata,
+      stage1ScoreTexture,
+      stage2ScoreTexture,
+      threshold,
+      queryCodes,
+    };
+    const layers: Layer[] = [...standIns, ...needed].map((tile) =>
+      codeTileLayer(
+        tile,
+        getTileBounds(metadata, tile.level, tile.col, tile.row),
+        props,
+      ),
+    );
+    deck.setProps({ layers });
   }
 
-  /** Return the segment under a click on the map or on a point, or null if there is none. */
-  function clickedSegment(info: PickingInfo): number | null {
-    // A point reports its index in the point arrays
-    if (info.layer instanceof PointCloudLayer) {
-      return info.index >= 0
-        ? points.attributes.getSegmentId.value[info.index]
-        : null;
+  /** Free the GPU memory of the least recently needed tiles beyond MAX_CACHED_TILES. */
+  function evictTiles(): void {
+    for (const [key, tile] of tiles) {
+      if (tiles.size <= MAX_CACHED_TILES) {
+        break;
+      }
+      if (!neededKeys.includes(key)) {
+        tile.texture.destroy();
+        tiles.delete(key);
+      }
     }
-    // The map reports the clicked image pixel. Clicks outside the area hit nothing.
-    const pixel = (info as BitmapLayerPickingInfo).bitmap?.pixel;
-    const segment = pixel ? ids[pixel[1] * metadata.width + pixel[0]] : null;
-    return segment === NO_SEGMENT_ID ? null : segment;
   }
 
-  /** Search for the clicked segment and colour the map and the cloud by its scores. */
-  async function search(info: PickingInfo): Promise<void> {
-    const segment = clickedSegment(info);
-    if (segment === null || !device) {
-      return;
-    }
-
-    showStatus(`Searching segment ${segment}…`);
-    scores = await fetchScores(AREA_ID, segment);
-    // Replace the score texture and free the GPU memory of the old one
-    scoreTexture?.destroy();
-    scoreTexture = createScoreTexture(device, scores);
-    queryId = segment;
-    render();
-  }
-
-  /** Switch from the map to the cloud of the segments in view, or back to the map. */
-  async function toggleCloud(): Promise<void> {
-    // Back on the map, the camera returns to where it was and dragging pans again
-    if (inCloud) {
-      inCloud = false;
-      deck.setProps({
-        initialViewState: mapView,
-        controller: { dragMode: "pan" },
-      });
-      setCloudToggle(false, false);
-      render();
-      return;
-    }
+  /** Find the level and tiles the view needs, load the missing ones and redraw. */
+  function updateTiles(): void {
     if (!device) {
       return;
     }
+    const viewport = deck.getViewports()[0];
+    level = chooseLevel(metadata, viewport.zoom);
+    const visible = findVisibleTiles(metadata, level, visibleBounds(deck));
+    neededKeys = visible.map(([col, row]) => getTileKey(level, col, row));
 
-    // Ask for the cloud of the segments whose centre lies in view
-    setCloudToggle(false, true);
-    showStatus("Fitting the cloud…");
-    const cloud = await fetchCloud(
+    for (const [col, row] of visible) {
+      const key = getTileKey(level, col, row);
+      // Move a loaded tile to the end of the map, the most recently needed
+      const tile = tiles.get(key);
+      if (tile) {
+        tiles.delete(key);
+        tiles.set(key, tile);
+        continue;
+      }
+      if (loading.has(key)) {
+        continue;
+      }
+      // Load the tile and draw it once it's on the GPU
+      loading.add(key);
+      loadCodeTile(device, AREA_ID, level, col, row)
+        .then((loaded) => {
+          tiles.set(key, loaded);
+          evictTiles();
+          render();
+        })
+        .catch((error: unknown) => showStatus(`${error}`))
+        .finally(() => loading.delete(key));
+    }
+    render();
+  }
+
+  /** Look for the tiles in view once the camera has rested for TILE_UPDATE_DELAY_MS. */
+  function scheduleTileUpdate(): void {
+    window.clearTimeout(updateTimer);
+    updateTimer = window.setTimeout(updateTiles, TILE_UPDATE_DELAY_MS);
+  }
+
+  /** Search for the code pair of the clicked pixel and colour the map by its scores. */
+  async function search(info: PickingInfo): Promise<void> {
+    // Tile layers are named after their tile, and picking reports the clicked tile pixel
+    const tile = tiles.get(info.layer?.id.replace("codes-", "") ?? "");
+    const pixel = (info as BitmapLayerPickingInfo).bitmap?.pixel;
+    if (!tile || !pixel || !device) {
+      return;
+    }
+    const codes = readCodePair(
+      tile.png,
+      pixel[0],
+      pixel[1],
+      metadata.stage2_bits,
+    );
+    if (!codes) {
+      return;
+    }
+
+    showStatus(`Searching code pair ${codes[0]}, ${codes[1]}…`);
+    const scores = await fetchScores(
       AREA_ID,
-      toUtmBox(visibleBounds(deck), metadata),
+      codes[0],
+      codes[1],
+      metadata.stage1_codes,
     );
-    // Replace the position texture and free the GPU memory of the old one
-    positionTexture?.destroy();
-    positionTexture = createPositionTexture(
-      device,
-      metadata.segment_count,
-      cloud,
-    );
-    explainedVariance = cloud.explainedVariance;
-
-    // Tilt the camera towards the cloud, where dragging rotates it
-    inCloud = true;
-    deck.setProps({
-      initialViewState: areaViewState(bounds, CLOUD_ROTATION_X),
-      controller: { dragMode: "rotate" },
-    });
-    setCloudToggle(true, false);
+    // Replace the score textures and free the GPU memory of the old ones
+    stage1ScoreTexture?.destroy();
+    stage2ScoreTexture?.destroy();
+    stage1ScoreTexture = createScoreTexture(device, scores.stage1);
+    stage2ScoreTexture = createScoreTexture(device, scores.stage2);
+    queryCodes = codes;
+    showStatus(`Code pair ${codes[0]}, ${codes[1]} · tiles at level ${level}`);
     render();
   }
 
   const deck = createDeck(
-    bounds,
-    // The GPU is ready, so the texture for "no search yet" can be made
+    sceneBounds(metadata),
+    // The GPU is ready, so the score textures for "no search yet" and the tiles can load
     (readyDevice) => {
       device = readyDevice;
-      scoreTexture = createScoreTexture(readyDevice, scores);
-      render();
+      stage1ScoreTexture = createScoreTexture(
+        readyDevice,
+        new Uint16Array(metadata.stage1_codes),
+      );
+      stage2ScoreTexture = createScoreTexture(
+        readyDevice,
+        new Uint16Array(metadata.stage2_codes),
+      );
+      scheduleTileUpdate();
     },
     (info) => {
       search(info).catch((error: unknown) =>
         showStatus(`Search failed. ${error}`),
       );
     },
+    scheduleTileUpdate,
   );
-  // Keep the latest map view. Each pan or zoom reports the new view.
-  deck.setProps({
-    onViewStateChange: ({ viewState }) => {
-      if (!inCloud) {
-        mapView = viewState;
-      }
-    },
-  });
-  initCloudToggle(() => {
-    // A failed cloud (e.g. too few segments in view) leaves the page on the map
-    toggleCloud().catch((error: unknown) => {
-      setCloudToggle(false, false);
-      showStatus(error instanceof Error ? error.message : String(error));
-    });
-  });
+  showStatus("Click a place to find similar ones");
 }
 
 // Show a failed load on the page instead of only in the browser console

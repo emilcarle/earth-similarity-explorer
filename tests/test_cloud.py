@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from earth_similarity_explorer.cloud import (
+from earth_similarity_explorer.api.cloud import (
     PCA,
     fit_pca,
     project_positions,

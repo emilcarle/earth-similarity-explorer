@@ -196,7 +196,7 @@ stages:
       cmd: uv run python -m earth_similarity_explorer.pipeline.stages.release ${item}
       deps:
         - src/earth_similarity_explorer/pipeline/stages/release.py
-        - src/earth_similarity_explorer/release_format.py
+        - src/earth_similarity_explorer/shared.py
         - src/earth_similarity_explorer/pipeline/config.py
         # The assignment stage's code raster and codebook, and the winner's split of the ID bits
         - data/codebook/${item}/codes.tif
