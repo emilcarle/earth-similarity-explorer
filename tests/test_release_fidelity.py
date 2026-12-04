@@ -16,20 +16,28 @@ from httpx import Response
 
 from earth_similarity_explorer.api.app import LoadedArea, app, load_area
 from earth_similarity_explorer.api.search import decode_scores
+from earth_similarity_explorer.api.slider_thresholds import (
+    PixelCounts,
+    get_combination_similarities,
+)
 from earth_similarity_explorer.api.tiles import (
     decode_inverse_lengths,
     read_code_tile,
     split_code_ids,
 )
+from earth_similarity_explorer.pipeline.codebook import Codebook
 from earth_similarity_explorer.pipeline.embeddings import (
     decode_tile,
     get_inside_mask,
     list_tile_dirs,
     read_tile,
 )
+from earth_similarity_explorer.pipeline.stages.assignment import get_pixel_errors
+from earth_similarity_explorer.pipeline.stages.benchmark import find_polygon_ids
+from earth_similarity_explorer.pipeline.stages.release import get_inverse_lengths
 from earth_similarity_explorer.settings import (
-    CODE_TILE_SIZE_PX,
     CODEBOOK_DIR,
+    EMBEDDING_BANDS,
     INVERSE_LENGTH_BYTE_MAX,
     METRICS_FILE,
     NO_SEGMENT_ID,
@@ -49,115 +57,36 @@ pytestmark = pytest.mark.skipif(
 
 @dataclass(frozen=True)
 class AreaPixels:
-    """The pixels inside the area in row-major order, as the release and the export hold them."""
+    """Every pixel of the area in pixel ID order, as the release and the export hold it."""
 
-    # Each pixel's row and column in the release's code raster
-    rows: np.ndarray
-    cols: np.ndarray
-    # Each pixel's two codes and its inverse length, from the release's code tiles
-    stage1_codes: np.ndarray
-    stage2_codes: np.ndarray
-    inverse_lengths: np.ndarray
-    # Each pixel's unit vector (pixels × 64), from the export, in the same order
+    # Each pixel's two codes and inverse length from the code tiles, as combinations of
+    # one pixel each
+    codes: PixelCounts
+    # Each pixel's unit vector from the export (pixels × 64)
     vectors: np.ndarray
 
 
 # HELPER FUNCTIONS
-def read_release_pixels(
-    loaded: LoadedArea,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Return the row, column, both codes and the inverse length of every pixel of the area in the full-resolution code tiles, in row-major order."""
-    metadata: ReleaseMetadata = loaded.metadata
-    tile_parts: list[tuple[np.ndarray, ...]] = []
-    for col, row in metadata.tiles[0]:
-        # Decode the tile and keep its pixels inside the area
-        packed_ids, inverse_length_bytes = read_code_tile(
-            release_dir=loaded.release_dir, level=0, col=col, row=row
-        )
-        tile_rows, tile_cols = np.nonzero(packed_ids != NO_SEGMENT_ID)
-        tile_parts.append(
-            (
-                row * CODE_TILE_SIZE_PX + tile_rows,
-                col * CODE_TILE_SIZE_PX + tile_cols,
-                packed_ids[tile_rows, tile_cols],
-                inverse_length_bytes[tile_rows, tile_cols],
-            )
-        )
-    rows, cols, packed_ids, inverse_length_bytes = (
-        np.concatenate(part) for part in zip(*tile_parts, strict=True)
-    )
-    # Sort the pixels row by row over the whole raster
-    order: np.ndarray = np.lexsort(keys=(cols, rows))
-    stage1_codes, stage2_codes = split_code_ids(
-        packed_ids=packed_ids[order], stage2_bits=metadata.stage2_bits
-    )
-    inverse_lengths: np.ndarray = decode_inverse_lengths(
-        inverse_length_bytes=inverse_length_bytes[order], metadata=metadata
-    )
-    return rows[order], cols[order], stage1_codes, stage2_codes, inverse_lengths
-
-
-def read_export_pixels(
-    metadata: ReleaseMetadata,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Return the row and column in the code raster and the unit vector of every pixel of the area in the export, in row-major order."""
-    tile_parts: list[tuple[np.ndarray, ...]] = []
-    for tile_dir in list_tile_dirs(area_id=AREA_ID):
-        stored, transform = read_tile(tile_dir=tile_dir)
-        # Find the tile's first row and column in the code raster from its top-left corner
-        first_row: int = round((metadata.north - transform.f) / metadata.pixel_size_m)
-        first_col: int = round((transform.c - metadata.west) / metadata.pixel_size_m)
-        tile_rows, tile_cols = np.nonzero(get_inside_mask(stored=stored))
-        tile_parts.append(
-            (
-                first_row + tile_rows,
-                first_col + tile_cols,
-                decode_tile(stored=stored),
-            )
-        )
-    rows, cols, vectors = (
-        np.concatenate(part) for part in zip(*tile_parts, strict=True)
-    )
-    # Sort the pixels row by row over the whole raster
-    order: np.ndarray = np.lexsort(keys=(cols, rows))
-    return rows[order], cols[order], vectors[order]
-
-
-def get_approximations(loaded: LoadedArea, pixels: AreaPixels) -> np.ndarray:
-    """Return each pixel's approximation, its stage-1 mean plus its stage-2 code."""
-    return (
-        loaded.stage1_means[pixels.stage1_codes]
-        + loaded.stage2_codes[pixels.stage2_codes]
-    )
-
-
-def get_approximation_errors(loaded: LoadedArea, pixels: AreaPixels) -> np.ndarray:
-    """Return how far each pixel's approximation lies from the pixel (1 minus their cosine similarity)."""
-    approximations: np.ndarray = get_approximations(loaded=loaded, pixels=pixels)
-    return 1 - np.sum(a=pixels.vectors * approximations, axis=1) / np.linalg.norm(
-        x=approximations, axis=1
-    )
-
-
 def get_pixel_scores(
     response: Response, metadata: ReleaseMetadata, pixels: AreaPixels
 ) -> np.ndarray:
     """Return how similar every pixel is to the query of a search response, as the web page calculates it."""
     # The response starts with one score per stage-1 code, then one per stage-2 code
-    split: int = metadata.stage1_codes * np.dtype(SCORE_DTYPE).itemsize
-    end: int = split + metadata.stage2_codes * np.dtype(SCORE_DTYPE).itemsize
-    stage1_scores: np.ndarray = decode_scores(
-        encoded_scores=response.content[:split],
-        score_bound=metadata.stage1_score_bound,
+    stage2_start: int = metadata.stage1_codes * np.dtype(SCORE_DTYPE).itemsize
+    stage2_end: int = (
+        stage2_start + metadata.stage2_codes * np.dtype(SCORE_DTYPE).itemsize
     )
-    stage2_scores: np.ndarray = decode_scores(
-        encoded_scores=response.content[split:end],
-        score_bound=metadata.stage2_score_bound,
+    return get_combination_similarities(
+        combinations=pixels.codes,
+        stage1_scores=decode_scores(
+            encoded_scores=response.content[:stage2_start],
+            score_bound=metadata.stage1_score_bound,
+        ),
+        stage2_scores=decode_scores(
+            encoded_scores=response.content[stage2_start:stage2_end],
+            score_bound=metadata.stage2_score_bound,
+        ),
     )
-    # Add the pixel's two code scores and multiply by its inverse length
-    return (
-        stage1_scores[pixels.stage1_codes] + stage2_scores[pixels.stage2_codes]
-    ) * pixels.inverse_lengths
 
 
 def get_raw_scores(pixels: AreaPixels, query_vector: np.ndarray) -> np.ndarray:
@@ -181,44 +110,93 @@ def loaded() -> LoadedArea:
 
 @pytest.fixture(scope="module")
 def pixels(loaded: LoadedArea) -> AreaPixels:
-    """Read the area's pixels from the release and from the export, checking that both hold the same pixels."""
-    rows, cols, stage1_codes, stage2_codes, inverse_lengths = read_release_pixels(
-        loaded=loaded
+    """Read every pixel of the area, its codes from the release's code tiles and its vector from the export."""
+    metadata: ReleaseMetadata = loaded.metadata
+    # Assemble the full-resolution code tiles into the code raster, outside the area
+    # where no tile was written
+    packed_ids: np.ndarray = np.full(
+        shape=(metadata.height, metadata.width),
+        fill_value=NO_SEGMENT_ID,
+        dtype=np.uint32,
     )
-    export_rows, export_cols, vectors = read_export_pixels(metadata=loaded.metadata)
+    inverse_length_bytes: np.ndarray = np.zeros_like(a=packed_ids, dtype=np.uint8)
+    size: int = metadata.tile_size_px
+    for col, row in metadata.tiles[0]:
+        window: tuple[slice, slice] = np.s_[
+            row * size : (row + 1) * size, col * size : (col + 1) * size
+        ]
+        packed_ids[window], inverse_length_bytes[window] = read_code_tile(
+            release_dir=loaded.release_dir, level=0, col=col, row=row
+        )
+
+    tile_ids: list[np.ndarray] = []
+    tile_bytes: list[np.ndarray] = []
+    tile_vectors: list[np.ndarray] = []
+    for tile_dir in list_tile_dirs(area_id=AREA_ID):
+        stored, transform = read_tile(tile_dir=tile_dir)
+        # Cut the export tile's window out of the code raster, from the tile's top-left
+        # corner
+        first_row: int = round((metadata.north - transform.f) / metadata.pixel_size_m)
+        first_col: int = round((transform.c - metadata.west) / metadata.pixel_size_m)
+        window = np.s_[
+            first_row : first_row + stored.shape[1],
+            first_col : first_col + stored.shape[2],
+        ]
+        # Keep the pixels inside the area, row by row as the pixel IDs count
+        is_inside: np.ndarray = get_inside_mask(stored=stored)
+        tile_ids.append(packed_ids[window][is_inside])
+        tile_bytes.append(inverse_length_bytes[window][is_inside])
+        tile_vectors.append(decode_tile(stored=stored))
+    area_ids: np.ndarray = np.concatenate(tile_ids)
     # The code tiles mark exactly the export's pixels as inside the area
-    np.testing.assert_array_equal(actual=export_rows, desired=rows)
-    np.testing.assert_array_equal(actual=export_cols, desired=cols)
+    assert not np.any(area_ids == NO_SEGMENT_ID)
+    assert len(area_ids) == np.count_nonzero(packed_ids != NO_SEGMENT_ID)
+
+    stage1_codes, stage2_codes = split_code_ids(
+        packed_ids=area_ids, stage2_bits=metadata.stage2_bits
+    )
     return AreaPixels(
-        rows=rows,
-        cols=cols,
-        stage1_codes=stage1_codes,
-        stage2_codes=stage2_codes,
-        inverse_lengths=inverse_lengths,
-        vectors=vectors,
+        codes=PixelCounts(
+            stage1_codes=stage1_codes,
+            stage2_codes=stage2_codes,
+            inverse_lengths=decode_inverse_lengths(
+                inverse_length_bytes=np.concatenate(tile_bytes), metadata=metadata
+            ),
+            pixel_counts=np.ones_like(a=area_ids),
+        ),
+        vectors=np.concatenate(tile_vectors),
+    )
+
+
+@pytest.fixture(scope="module")
+def approximation_errors(loaded: LoadedArea, pixels: AreaPixels) -> np.ndarray:
+    """Calculate how far each pixel's approximation in the release lies from the pixel, as the assignment stage does."""
+    return get_pixel_errors(
+        vectors=pixels.vectors,
+        stage1_ids=pixels.codes.stage1_codes,
+        stage2_ids=pixels.codes.stage2_codes,
+        # A release holds no stage-1 codes, and the error doesn't use them
+        codebook=Codebook(
+            stage1_codes=np.empty(shape=(0, len(EMBEDDING_BANDS))),
+            stage1_means=loaded.stage1_means,
+            stage2_codes=loaded.stage2_codes,
+        ),
     )
 
 
 # TESTS
-def test_release_approximates_the_pixels(
-    loaded: LoadedArea, pixels: AreaPixels
-) -> None:
+def test_release_approximates_the_pixels(approximation_errors: np.ndarray) -> None:
     """The approximations in the release lie on average less than 0.02 from their pixels (1 minus the cosine similarity)."""
-    errors: np.ndarray = get_approximation_errors(loaded=loaded, pixels=pixels)
-
-    assert errors.mean() <= 0.02
+    assert approximation_errors.mean() <= 0.02
 
 
-def test_release_holds_the_measured_codebook(
-    loaded: LoadedArea, pixels: AreaPixels
-) -> None:
+def test_release_holds_the_measured_codebook(approximation_errors: np.ndarray) -> None:
     """The release's approximations have the error that the assignment stage measured on all pixels."""
-    errors: np.ndarray = get_approximation_errors(loaded=loaded, pixels=pixels)
     metrics: dict[str, float] = json.loads(
         s=(CODEBOOK_DIR / AREA_ID / METRICS_FILE).read_text(encoding="utf-8")
     )
 
-    assert errors.mean() == pytest.approx(
+    assert approximation_errors.mean() == pytest.approx(
         expected=metrics["approximation_error_all_pixels"], abs=1e-4
     )
 
@@ -227,15 +205,15 @@ def test_inverse_length_byte_matches_the_approximation(
     loaded: LoadedArea, pixels: AreaPixels
 ) -> None:
     """Each pixel's inverse length lies within half a byte step of 1 over the length of its approximation."""
-    approximations: np.ndarray = get_approximations(loaded=loaded, pixels=pixels)
+    inverse_lengths: np.ndarray = get_inverse_lengths(
+        stage1_means=loaded.stage1_means, stage2_codes=loaded.stage2_codes
+    )[pixels.codes.stage1_codes, pixels.codes.stage2_codes]
     byte_step: float = (
         loaded.metadata.inverse_length_max - loaded.metadata.inverse_length_min
     ) / INVERSE_LENGTH_BYTE_MAX
 
     # A little more than half a step, for the float32 codebook
-    differences: np.ndarray = np.abs(
-        pixels.inverse_lengths - 1 / np.linalg.norm(x=approximations, axis=1)
-    )
+    differences: np.ndarray = np.abs(pixels.codes.inverse_lengths - inverse_lengths)
     assert differences.max() <= byte_step / 2 + 1e-6
 
 
@@ -252,8 +230,8 @@ def test_click_scores_follow_the_raw_similarity(
         response: Response = client.get(
             url=f"/areas/{AREA_ID}/similar",
             params={
-                "stage1_code": int(pixels.stage1_codes[pixel]),
-                "stage2_code": int(pixels.stage2_codes[pixel]),
+                "stage1_code": int(pixels.codes.stage1_codes[pixel]),
+                "stage2_code": int(pixels.codes.stage2_codes[pixel]),
             },
         )
         api_scores: np.ndarray = get_pixel_scores(
@@ -276,12 +254,10 @@ def test_selection_scores_follow_the_raw_similarity(
     square: shapely.Polygon = shapely.box(
         xmin=674000, ymin=5280000, xmax=675000, ymax=5281000
     )
-    # Find the pixels whose centres lie in the square
-    pixel_size_m: float = loaded.metadata.pixel_size_m
-    selected: np.ndarray = shapely.contains_xy(
-        square,
-        x=loaded.metadata.west + (pixels.cols + 0.5) * pixel_size_m,
-        y=loaded.metadata.north - (pixels.rows + 0.5) * pixel_size_m,
+    # Mark the pixels whose centres lie in the square, as the API selects them
+    is_selected: np.ndarray = (
+        find_polygon_ids(polygons=[square], tile_dirs=list_tile_dirs(area_id=AREA_ID))
+        == 0
     )
 
     response: Response = client.post(
@@ -295,7 +271,7 @@ def test_selection_scores_follow_the_raw_similarity(
         response=response, metadata=loaded.metadata, pixels=pixels
     )
     raw_scores: np.ndarray = get_raw_scores(
-        pixels=pixels, query_vector=pixels.vectors[selected].mean(axis=0)
+        pixels=pixels, query_vector=pixels.vectors[is_selected].mean(axis=0)
     )
 
     assert np.mean(np.abs(api_scores - raw_scores)) <= 0.06
