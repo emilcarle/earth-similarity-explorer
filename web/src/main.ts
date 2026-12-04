@@ -2,10 +2,10 @@ import "./style.css";
 import type { Layer, PickingInfo, Viewport } from "@deck.gl/core";
 import type { BitmapLayerPickingInfo } from "@deck.gl/layers";
 import type { Device, Texture } from "@luma.gl/core";
-import { fetchScores } from "./api";
+import { fetchPixelScores, fetchSelectionScores, type Scores } from "./api";
 import { TileCache } from "./cache";
 import { createScoreTexture } from "./codes";
-import { initThresholdSlider, showStatus } from "./controls";
+import { initDrawButtons, initThresholdSlider, showStatus } from "./controls";
 import {
   chooseBackdropZoom,
   chooseImageryZoom,
@@ -21,14 +21,24 @@ import {
   backgroundLayer,
   codeTileLayer,
   createDeck,
+  drawnPolygonsLayer,
   getFrameAround,
   imageryTileLayer,
+  lassoLayer,
   sceneBounds,
+  setDrawing,
   standInLayer,
   visibleBounds,
 } from "./scene";
 import {
+  addLassoPoint,
+  buildSelection,
+  findLassoProblem,
+  type Ring,
+} from "./selection";
+import {
   AREA_ID,
+  LASSO_MIN_STEP_PX,
   MAX_CACHED_IMAGERY_TILES,
   MAX_CACHED_TILES,
   TILE_LOAD_DELAY_MS,
@@ -45,7 +55,7 @@ import {
   readCodePair,
 } from "./tiles";
 
-/** Load the area's release, draw the imagery and code tiles in view and search on every click. */
+/** Load the area's release, draw the imagery and code tiles in view, and search on every click and every drawn polygon. */
 async function main(): Promise<void> {
   const metadata = await fetchReleaseMetadata(AREA_ID);
   const projection = createProjection(metadata);
@@ -62,11 +72,20 @@ async function main(): Promise<void> {
     backdropZoom,
   );
 
-  // What the page shows. Clicks, the slider and the camera change it, then render() redraws.
+  // What the page shows. Clicks, drawing, the slider and the camera change it, then
+  // render() redraws.
   let device: Device | null = null;
   let stage1ScoreTexture: Texture | null = null;
   let stage2ScoreTexture: Texture | null = null;
+  let searched = false;
   let queryCodes: [number, number] | null = null;
+  // The draw mode, the drawn polygons and the lasso while it is drawn
+  let drawing = false;
+  let rings: Ring[] = [];
+  let lasso: Ring | null = null;
+  // Every search gets the next number, so the answer to an older one that arrives late
+  // doesn't replace a newer highlight
+  let latestSearch = 0;
   let threshold = initThresholdSlider((value) => {
     threshold = value;
     render();
@@ -80,6 +99,7 @@ async function main(): Promise<void> {
     onError,
   );
   let level = 0;
+  let zoom = 0;
   let neededCodeTiles: [number, number][] = [];
   let emptyTiles: [number, number][] = [];
   let imageryZoom = 0;
@@ -141,6 +161,7 @@ async function main(): Promise<void> {
       stage1ScoreTexture,
       stage2ScoreTexture,
       threshold,
+      searched,
       queryCodes,
     };
     return neededCodeTiles.flatMap(([col, row]) => {
@@ -173,6 +194,8 @@ async function main(): Promise<void> {
         ...imageryLayers(),
         backgroundLayer([...getFrameAround(rasterBounds), ...emptySquares]),
         ...codeLayers(),
+        drawnPolygonsLayer(rings),
+        ...(lasso ? [lassoLayer(lasso)] : []),
       ],
     });
   }
@@ -182,6 +205,7 @@ async function main(): Promise<void> {
     const view = visibleBounds(viewport);
     // Code tiles of the pyramid level that suits the zoom, and the squares of its grid
     // without pixels of the area
+    zoom = viewport.zoom;
     level = chooseLevel(metadata, viewport.zoom);
     neededCodeTiles = findVisibleTiles(metadata, level, view);
     emptyTiles = findEmptyTiles(metadata, level, view);
@@ -231,12 +255,33 @@ async function main(): Promise<void> {
     ]);
   }
 
-  /** Search for the code pair of the clicked pixel and colour the map by its scores. */
-  async function search(info: PickingInfo): Promise<void> {
+  /** Colour the map by a search's scores, with the clicked code pair in its own colour if there is one. */
+  function showScores(
+    readyDevice: Device,
+    scores: Scores,
+    codes: [number, number] | null,
+  ): void {
+    // Replace the score textures and free the GPU memory of the old ones
+    stage1ScoreTexture?.destroy();
+    stage2ScoreTexture?.destroy();
+    stage1ScoreTexture = createScoreTexture(readyDevice, scores.stage1);
+    stage2ScoreTexture = createScoreTexture(readyDevice, scores.stage2);
+    searched = true;
+    queryCodes = codes;
+    render();
+  }
+
+  /** Search for the code pair of the clicked pixel, which replaces any drawn polygons. */
+  async function searchPixel(info: PickingInfo): Promise<void> {
+    // In draw mode a click belongs to drawing
+    if (drawing) {
+      return;
+    }
     // Tile layers are named after their tile, and picking reports the clicked tile pixel
     const tile = codeTiles.get(info.layer?.id.replace("codes-", "") ?? "");
     const pixel = (info as BitmapLayerPickingInfo).bitmap?.pixel;
-    if (!tile || !pixel || !device) {
+    const readyDevice = device;
+    if (!tile || !pixel || !readyDevice) {
       return;
     }
     const codes = readCodePair(
@@ -249,21 +294,84 @@ async function main(): Promise<void> {
       return;
     }
 
+    // The click becomes the query, so the polygons of an earlier search go
+    rings = [];
+    const search = ++latestSearch;
     showStatus(`Searching code pair ${codes[0]}, ${codes[1]}…`);
-    const scores = await fetchScores(
+    render();
+    const scores = await fetchPixelScores(
       AREA_ID,
       codes[0],
       codes[1],
       metadata.stage1_codes,
     );
-    // Replace the score textures and free the GPU memory of the old ones
-    stage1ScoreTexture?.destroy();
-    stage2ScoreTexture?.destroy();
-    stage1ScoreTexture = createScoreTexture(device, scores.stage1);
-    stage2ScoreTexture = createScoreTexture(device, scores.stage2);
-    queryCodes = codes;
+    if (search !== latestSearch) {
+      return;
+    }
+    showScores(readyDevice, scores, codes);
     showStatus(`Code pair ${codes[0]}, ${codes[1]} · tiles at level ${level}`);
+  }
+
+  /** Search for the mean of the pixels in all drawn polygons. */
+  async function searchPolygons(): Promise<void> {
+    const readyDevice = device;
+    if (!readyDevice) {
+      return;
+    }
+    const search = ++latestSearch;
+    const polygonCount = `${rings.length} polygon${rings.length > 1 ? "s" : ""}`;
+    showStatus(`Searching the mean of ${polygonCount}…`);
+    const { scores, level: selectionLevel } = await fetchSelectionScores(
+      AREA_ID,
+      buildSelection(rings, metadata),
+      metadata.stage1_codes,
+    );
+    if (search !== latestSearch) {
+      return;
+    }
+    showScores(readyDevice, scores, null);
+    // A level-L pixel is 2^L full-resolution pixels wide
+    const pixelSize = metadata.pixel_size_m * 2 ** selectionLevel;
+    showStatus(`Mean of ${polygonCount} · read at ${pixelSize} m`);
+  }
+
+  /** Close the lasso into a polygon and search on all drawn polygons, or explain why it can't be added. */
+  function finishLasso(): void {
+    const finished = lasso;
+    lasso = null;
+    if (!finished) {
+      return;
+    }
+    const problem = findLassoProblem(rings, finished);
+    if (problem) {
+      showStatus(problem);
+      render();
+      return;
+    }
+    rings = [...rings, finished];
     render();
+    searchPolygons().catch((error: unknown) => {
+      // A polygon without a pixel of the area has no mean, so it goes again
+      rings = rings.filter((ring) => ring !== finished);
+      render();
+      showStatus(`Search failed. ${error}`);
+    });
+  }
+
+  /** Remove the drawn polygons and the highlight. */
+  function clearPolygons(): void {
+    // Drop the answer of a search still on its way
+    latestSearch++;
+    rings = [];
+    lasso = null;
+    searched = false;
+    queryCodes = null;
+    render();
+    showStatus(
+      drawing
+        ? "Drag to draw a polygon"
+        : "Click a place or draw polygons to find similar ones",
+    );
   }
 
   const deck = createDeck(
@@ -280,14 +388,49 @@ async function main(): Promise<void> {
         new Uint16Array(metadata.stage2_codes),
       );
     },
-    (info) => {
-      search(info).catch((error: unknown) =>
-        showStatus(`Search failed. ${error}`),
-      );
+    {
+      onClick: (info) => {
+        searchPixel(info).catch((error: unknown) =>
+          showStatus(`Search failed. ${error}`),
+        );
+      },
+      // In draw mode a drag draws a lasso through the pointer's positions on the map plane
+      onDragStart: (info) => {
+        if (drawing && info.coordinate) {
+          lasso = [[info.coordinate[0], info.coordinate[1]]];
+          render();
+        }
+      },
+      onDrag: (info) => {
+        if (drawing && lasso && info.coordinate) {
+          // At zoom 0 one screen pixel is one metre, and each zoom step halves it
+          addLassoPoint(
+            lasso,
+            [info.coordinate[0], info.coordinate[1]],
+            LASSO_MIN_STEP_PX * 2 ** -zoom,
+          );
+          render();
+        }
+      },
+      onDragEnd: () => {
+        if (drawing) {
+          finishLasso();
+        }
+      },
     },
     showView,
   );
-  showStatus("Click a place to find similar ones");
+  initDrawButtons((isDrawing) => {
+    drawing = isDrawing;
+    lasso = null;
+    setDrawing(deck, isDrawing);
+    showStatus(
+      isDrawing
+        ? "Drag to draw a polygon. The wheel still zooms"
+        : "Click a place or draw polygons to find similar ones",
+    );
+  }, clearPolygons);
+  showStatus("Click a place or draw polygons to find similar ones");
 }
 
 // Show a failed load on the page instead of only in the browser console

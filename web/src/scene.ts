@@ -1,6 +1,11 @@
 import type { OrbitViewState, PickingInfo, Viewport } from "@deck.gl/core";
 import { Deck, OrbitView } from "@deck.gl/core";
-import { BitmapLayer, SolidPolygonLayer } from "@deck.gl/layers";
+import {
+  BitmapLayer,
+  PathLayer,
+  PolygonLayer,
+  SolidPolygonLayer,
+} from "@deck.gl/layers";
 import type { Device } from "@luma.gl/core";
 import { CodeExtension, type CodeExtensionProps } from "./codes";
 import {
@@ -10,8 +15,11 @@ import {
   type Projection,
 } from "./imagery";
 import type { ReleaseMetadata } from "./release";
+import type { Ring } from "./selection";
 import {
   BACKGROUND_COLOR,
+  LASSO_COLOR,
+  LASSO_FILL_OPACITY,
   MAP_ROTATION_X,
   MERCATOR_WORLD_WIDTH_M,
 } from "./settings";
@@ -47,11 +55,19 @@ export function areaViewState(
   return { target: [0, 0, 0], rotationX, rotationOrbit: 0, zoom };
 }
 
+/** What the scene reports about clicks and drags. A drag's info holds the pointer's position on the map plane as its coordinate. */
+export type PointerHandlers = {
+  onClick: (info: PickingInfo) => void;
+  onDragStart: (info: PickingInfo) => void;
+  onDrag: (info: PickingInfo) => void;
+  onDragEnd: (info: PickingInfo) => void;
+};
+
 /** Create the 3D scene seen from straight above. Its layers are set later with setProps. */
 export function createDeck(
   bounds: Bounds,
   onDeviceInitialized: (device: Device) => void,
-  onClick: (info: PickingInfo) => void,
+  pointerHandlers: PointerHandlers,
   onViewportChange: (viewport: Viewport) => void,
 ): Deck<OrbitView> {
   // One 3D camera that orbits around the Z axis, for both the map and the cloud.
@@ -72,7 +88,7 @@ export function createDeck(
     initialViewState: viewState,
     controller: { dragMode: "pan" },
     onDeviceInitialized,
-    onClick,
+    ...pointerHandlers,
     // The first viewport, and a new one when the window changes its size
     onLoad: () => reportViewport(deck.width, deck.height),
     onResize: ({ width, height }) => reportViewport(width, height),
@@ -84,6 +100,19 @@ export function createDeck(
     },
   });
   return deck;
+}
+
+/** Let a drag draw a lasso instead of panning the map, or pan again. The scroll wheel zooms either way. */
+export function setDrawing(deck: Deck<OrbitView>, drawing: boolean): void {
+  deck.setProps({
+    controller: { dragMode: "pan", dragPan: !drawing },
+    getCursor: ({ isDragging }) => {
+      if (drawing) {
+        return "crosshair";
+      }
+      return isDragging ? "grabbing" : "grab";
+    },
+  });
 }
 
 /** Return the part of the map plane that a viewport sees from straight above, in scene coordinates. */
@@ -188,6 +217,34 @@ export function backgroundLayer(
       [right, bottom],
     ],
     getFillColor: BACKGROUND_COLOR,
+    parameters: { depthCompare: "always" },
+  });
+}
+
+/** The drawn polygons, outlined and faintly filled over the code tiles. */
+export function drawnPolygonsLayer(rings: Ring[]): PolygonLayer<Ring> {
+  return new PolygonLayer<Ring>({
+    id: "drawn-polygons",
+    data: rings,
+    getPolygon: (ring) => ring,
+    getFillColor: [...LASSO_COLOR, LASSO_FILL_OPACITY],
+    getLineColor: LASSO_COLOR,
+    // Outlines as wide on screen at every zoom
+    lineWidthUnits: "pixels",
+    getLineWidth: 2,
+    parameters: { depthCompare: "always" },
+  });
+}
+
+/** The lasso while it is drawn, as an open line from the first pointer position to the latest. */
+export function lassoLayer(lasso: Ring): PathLayer<Ring> {
+  return new PathLayer<Ring>({
+    id: "lasso",
+    data: [lasso],
+    getPath: (ring) => ring,
+    getColor: LASSO_COLOR,
+    widthUnits: "pixels",
+    getWidth: 2,
     parameters: { depthCompare: "always" },
   });
 }
