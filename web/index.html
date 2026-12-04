@@ -8,8 +8,12 @@
   <body>
     <div id="panel">
       <p id="status">Loading…</p>
-      <label for="threshold">Similarity <output id="threshold-label"></output></label>
-      <input id="threshold" type="range" />
+      <!-- The slider sets the share of the area to highlight, the most similar first -->
+      <label for="share">Highlight <output id="share-label"></output></label>
+      <!-- Marks at the latest search's natural breaks, which move the slider there -->
+      <div id="share-breaks"></div>
+      <input id="share" type="range" />
+      <div id="share-ticks" aria-hidden="true"></div>
       <!-- Drawing polygons searches on the mean of their pixels -->
       <div id="draw-controls">
         <button id="draw" type="button" aria-pressed="false">Draw polygons</button>

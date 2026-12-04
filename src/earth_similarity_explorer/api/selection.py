@@ -1,23 +1,24 @@
 """Selections of pixels by polygons read from an area's code tiles."""
 
 from functools import cached_property
-from io import BytesIO
 from pathlib import Path
 from typing import Self
 
 import numpy as np
 import shapely
 from geojson_pydantic import MultiPolygon
-from PIL import Image
 from pydantic import ConfigDict, model_validator
 from rasterio.features import geometry_mask
 from rasterio.transform import from_origin
 from shapely.geometry import shape
 from shapely.geometry.base import BaseGeometry
 
+from earth_similarity_explorer.api.tiles import (
+    decode_inverse_lengths,
+    read_code_tile,
+    split_code_ids,
+)
 from earth_similarity_explorer.settings import (
-    CODE_TILES_DIR,
-    INVERSE_LENGTH_BYTE_MAX,
     NO_SEGMENT_ID,
     SELECTION_MAX_PIXELS,
     SELECTION_MAX_POLYGONS,
@@ -126,10 +127,8 @@ def find_selected_pixels(
     for col, row in find_touched_tiles(
         metadata=metadata, geometry=geometry, level=level
     ):
-        packed_ids, inverse_length_bytes = decode_code_tile(
-            png=(
-                release_dir / CODE_TILES_DIR / str(level) / f"{col}_{row}.png"
-            ).read_bytes()
+        packed_ids, inverse_length_bytes = read_code_tile(
+            release_dir=release_dir, level=level, col=col, row=row
         )
         # Mark the tile pixels whose centres lie inside the selection, on the tile's own
         # grid from its top-left corner
@@ -151,12 +150,13 @@ def find_selected_pixels(
     stage1_codes, stage2_codes = split_code_ids(
         packed_ids=np.concatenate(selected_ids), stage2_bits=metadata.stage2_bits
     )
-    # Map the bytes 0 to 255 linearly back onto the release's range of inverse lengths
-    byte_shares: np.ndarray = np.concatenate(selected_bytes) / INVERSE_LENGTH_BYTE_MAX
-    inverse_lengths: np.ndarray = metadata.inverse_length_min + byte_shares * (
-        metadata.inverse_length_max - metadata.inverse_length_min
+    return (
+        stage1_codes,
+        stage2_codes,
+        decode_inverse_lengths(
+            inverse_length_bytes=np.concatenate(selected_bytes), metadata=metadata
+        ),
     )
-    return stage1_codes, stage2_codes, inverse_lengths
 
 
 def get_code_weights(
@@ -164,25 +164,3 @@ def get_code_weights(
 ) -> np.ndarray:
     """Return the sum of the inverse lengths of the selected pixels with each code of one stage, one weight per code in ID order."""
     return np.bincount(codes, weights=inverse_lengths, minlength=code_count)
-
-
-# CODE TILES
-def decode_code_tile(png: bytes) -> tuple[np.ndarray, np.ndarray]:
-    """Return the packed ID and the inverse length byte of every pixel of a code tile's PNG."""
-    # Read the RGBA pixels (height × width × 4). Pillow keeps the alpha byte apart from
-    # the colour, so R, G and B come back exactly as written.
-    rgba: np.ndarray = np.asarray(a=Image.open(fp=BytesIO(initial_bytes=png)))
-    # Join R, G and B (high byte first) to the packed 24-bit ID
-    packed_ids: np.ndarray = (
-        rgba[..., 0].astype(dtype=np.uint32) << 16
-        | rgba[..., 1].astype(dtype=np.uint32) << 8
-        | rgba[..., 2]
-    )
-    return packed_ids, rgba[..., 3]
-
-
-def split_code_ids(
-    packed_ids: np.ndarray, stage2_bits: int
-) -> tuple[np.ndarray, np.ndarray]:
-    """Return the stage-1 code (the upper bits) and the stage-2 code (the lowest stage2_bits bits) of each packed ID."""
-    return packed_ids >> stage2_bits, packed_ids & (2**stage2_bits - 1)

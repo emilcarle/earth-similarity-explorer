@@ -14,6 +14,7 @@ from fastapi import FastAPI, HTTPException, Query, Response, status
 from pydantic import BaseModel
 
 from earth_similarity_explorer.api.search import (
+    decode_scores,
     encode_scores,
     get_selection_query,
     score_codes,
@@ -24,6 +25,15 @@ from earth_similarity_explorer.api.selection import (
     find_selected_pixels,
     get_code_weights,
 )
+from earth_similarity_explorer.api.slider_thresholds import (
+    PixelCounts,
+    choose_slider_level,
+    count_code_combinations,
+    get_combination_similarities,
+    get_similarity_histogram,
+    get_slider_breaks,
+    get_slider_thresholds,
+)
 from earth_similarity_explorer.settings import (
     CODEBOOK_BIN_FILE,
     CODEBOOK_DTYPE,
@@ -32,6 +42,8 @@ from earth_similarity_explorer.settings import (
     RELEASE_METADATA_FILE,
     SELECTION_LEVEL_HEADER,
     SELECTION_MAX_BODY_BYTES,
+    SLIDER_BREAKS_HEADER,
+    SLIDER_DTYPE,
 )
 from earth_similarity_explorer.shared import ReleaseMetadata
 
@@ -61,10 +73,13 @@ class LoadedArea:
     # The codebook in ID order, the stage-1 means (K1 × 64) and the stage-2 codes (K2 × 64)
     stage1_means: np.ndarray
     stage2_codes: np.ndarray
+    # The area's pixels counted per combination of codes and inverse length, from which
+    # the similarity slider's shares are calculated
+    combinations: PixelCounts
 
 
 def load_area(release_dir: Path) -> LoadedArea:
-    """Read an area's release metadata and its codebook from the area's release folder."""
+    """Read an area's release metadata and its codebook, and count its pixels per combination of codes, from the area's release folder."""
     # Read and check the metadata, which gives the number of codes in each stage
     metadata: ReleaseMetadata = ReleaseMetadata.model_validate_json(
         json_data=(release_dir / RELEASE_METADATA_FILE).read_text(encoding="utf-8")
@@ -75,12 +90,18 @@ def load_area(release_dir: Path) -> LoadedArea:
         np.fromfile(file=release_dir / CODEBOOK_BIN_FILE, dtype=CODEBOOK_DTYPE),
         shape=(metadata.stage1_codes + metadata.stage2_codes, len(EMBEDDING_BANDS)),
     )
-    # Split the stage-1 means (first K1 rows) from the stage-2 codes (the rest)
+    # Split the stage-1 means (first K1 rows) from the stage-2 codes (the rest), and count
+    # the area's pixels at the finest level within the budget
     return LoadedArea(
         release_dir=release_dir,
         metadata=metadata,
         stage1_means=codebook[: metadata.stage1_codes],
         stage2_codes=codebook[metadata.stage1_codes :],
+        combinations=count_code_combinations(
+            release_dir=release_dir,
+            metadata=metadata,
+            level=choose_slider_level(metadata=metadata),
+        ),
     )
 
 
@@ -111,22 +132,52 @@ def get_area(area: str) -> LoadedArea:
 
 
 def build_score_response(loaded: LoadedArea, query_vector: np.ndarray) -> Response:
-    """Return the similarity of every stage-1 code and then every stage-2 code to a query, as a binary response."""
-    # Score every code against the query and send the stage-1 scores, then the stage-2
+    """Return the similarity of every stage-1 code and then every stage-2 code to a query, followed by the similarity slider's threshold and highlighted share at every position, as a binary response with the slider positions of the search's natural breaks in a header."""
+    # Score every code against the query and encode the stage-1 scores and the stage-2
     # scores, each on its own bound
     stage1_scores, stage2_scores = score_codes(
         stage1_means=loaded.stage1_means,
         stage2_codes=loaded.stage2_codes,
         query_vector=query_vector,
     )
-    return Response(
-        content=encode_scores(
-            scores=stage1_scores, score_bound=loaded.metadata.stage1_score_bound
-        )
-        + encode_scores(
-            scores=stage2_scores, score_bound=loaded.metadata.stage2_score_bound
+    encoded_stage1_scores: bytes = encode_scores(
+        scores=stage1_scores, score_bound=loaded.metadata.stage1_score_bound
+    )
+    encoded_stage2_scores: bytes = encode_scores(
+        scores=stage2_scores, score_bound=loaded.metadata.stage2_score_bound
+    )
+    # Count the area's pixels by similarity from the scores as the page decodes them, so
+    # each threshold highlights on the page the share it was found for
+    bin_pixels, bin_edges = get_similarity_histogram(
+        similarities=get_combination_similarities(
+            combinations=loaded.combinations,
+            stage1_scores=decode_scores(
+                encoded_scores=encoded_stage1_scores,
+                score_bound=loaded.metadata.stage1_score_bound,
+            ),
+            stage2_scores=decode_scores(
+                encoded_scores=encoded_stage2_scores,
+                score_bound=loaded.metadata.stage2_score_bound,
+            ),
         ),
+        pixel_counts=loaded.combinations.pixel_counts,
+    )
+    thresholds, highlighted_shares = get_slider_thresholds(
+        bin_pixels=bin_pixels, bin_edges=bin_edges
+    )
+    # Send the scores, then the thresholds, then the shares, and the slider positions of
+    # the natural breaks in a header
+    return Response(
+        content=encoded_stage1_scores
+        + encoded_stage2_scores
+        + thresholds.astype(dtype=SLIDER_DTYPE).tobytes()
+        + highlighted_shares.astype(dtype=SLIDER_DTYPE).tobytes(),
         media_type="application/octet-stream",
+        headers={
+            SLIDER_BREAKS_HEADER: ",".join(
+                str(position) for position in get_slider_breaks(bin_pixels=bin_pixels)
+            )
+        },
     )
 
 

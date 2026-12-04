@@ -1,4 +1,11 @@
-import { DEFAULT_THRESHOLD, THRESHOLD_STEP } from "./settings";
+import { DEFAULT_SLIDER_SHARE, SLIDER_SHARE_POSITIONS } from "./settings";
+import {
+  getSharePosition,
+  getSliderPosition,
+  getSliderValue,
+  listSliderTicks,
+  type SliderBreak,
+} from "./slider";
 
 /** Return the element with this id, which index.html must contain. */
 function getElement<T extends HTMLElement>(id: string): T {
@@ -14,33 +21,60 @@ export function showStatus(text: string): void {
   getElement("status").textContent = text;
 }
 
-/** Describe a threshold as the similarity it stands for. */
-function describeThreshold(threshold: number): string {
-  // A threshold above 1 is beyond every similarity, so nothing is highlighted
-  return threshold > 1 ? "nothing" : `≥ ${threshold.toFixed(3)}`;
+/** Set up the share slider with its labels, report each move as a position and return the start position. */
+export function initShareSlider(onChange: (position: number) => void): number {
+  const slider = getElement<HTMLInputElement>("share");
+  // A value for nothing at the left end, and one per share up to the whole area at the
+  // right end
+  const start = getSharePosition(DEFAULT_SLIDER_SHARE);
+  slider.min = "0";
+  slider.max = String(SLIDER_SHARE_POSITIONS);
+  slider.step = "1";
+  slider.value = String(getSliderValue(start));
+  // "input" fires continuously while the slider moves
+  slider.addEventListener("input", () =>
+    onChange(getSliderPosition(Number(slider.value))),
+  );
+  // Label every factor of ten of the share under the track, where style.css places each
+  // label by its offset
+  getElement("share-ticks").replaceChildren(
+    ...listSliderTicks().map((tick) => {
+      const label = document.createElement("span");
+      label.textContent = tick.text;
+      label.style.setProperty("--offset", String(tick.offset));
+      return label;
+    }),
+  );
+  return start;
 }
 
-/** Set up the similarity threshold slider, report each move and return the start value. */
-export function initThresholdSlider(
-  onChange: (threshold: number) => void,
-): number {
-  const slider = getElement<HTMLInputElement>("threshold");
-  const label = getElement("threshold-label");
+/** Show a search's natural breaks as marks above the slider, each moving the slider to its position when clicked. */
+export function showShareBreaks(
+  breaks: SliderBreak[],
+  onSelect: (position: number) => void,
+): void {
+  const slider = getElement<HTMLInputElement>("share");
+  getElement("share-breaks").replaceChildren(
+    ...breaks.map((sliderBreak) => {
+      const mark = document.createElement("button");
+      mark.type = "button";
+      // The text shows as a tooltip and names the mark for screen readers
+      mark.title = sliderBreak.text;
+      mark.setAttribute("aria-label", sliderBreak.text);
+      // style.css places each mark by its offset, like the labels under the track
+      mark.style.setProperty("--offset", String(sliderBreak.offset));
+      mark.addEventListener("click", () => {
+        slider.value = String(getSliderValue(sliderBreak.position));
+        onSelect(sliderBreak.position);
+      });
+      return mark;
+    }),
+  );
+}
 
-  // From −1 to one step above 1, which highlights nothing
-  slider.min = "-1";
-  slider.max = String(1 + THRESHOLD_STEP);
-  slider.step = String(THRESHOLD_STEP);
-  slider.value = String(DEFAULT_THRESHOLD);
-  label.textContent = describeThreshold(DEFAULT_THRESHOLD);
-
-  // "input" fires continuously while the slider moves
-  slider.addEventListener("input", () => {
-    const threshold = Number(slider.value);
-    label.textContent = describeThreshold(threshold);
-    onChange(threshold);
-  });
-  return DEFAULT_THRESHOLD;
+/** Show next to the slider what its position highlights. */
+export function showShareLabel(text: string): void {
+  getElement("share-label").textContent = text;
 }
 
 /** Set up the draw button, which switches the draw mode on and off, and the clear button, which removes the drawn polygons. */

@@ -6,7 +6,7 @@ body {
   background: #05070a;
 }
 
-/* A small panel over the scene with the status line and the threshold slider */
+/* A small panel over the scene with the status line and the share slider */
 #panel {
   position: absolute;
   top: 12px;
@@ -26,6 +26,65 @@ body {
 
 #status {
   margin: 0;
+}
+
+/* The slider's label keeps the height of two lines, so the slider doesn't jump while the
+   label's text changes length */
+label[for="share"] {
+  min-height: 2.8em;
+}
+
+/* The shares under the slider and the marks of the natural breaks above it. The thumb's
+   centre travels from half a thumb inside one end of the track to half a thumb inside the
+   other, so each label and mark is centred on where the thumb's centre stands at its
+   position. */
+#share-ticks,
+#share-breaks {
+  --thumb-width: 16px;
+  position: relative;
+}
+
+#share-ticks {
+  height: 1.4em;
+  margin-top: -4px;
+  color: #8a9499;
+  font-size: 11px;
+}
+
+/* The row of marks keeps its height without marks, so the slider doesn't jump when a
+   search has breaks */
+#share-breaks {
+  height: 9px;
+  margin-bottom: -6px;
+}
+
+/* A mark is a small triangle pointing down at the track, in the highlight's colour */
+#share-breaks button {
+  width: 10px;
+  height: 9px;
+  padding: 0;
+  border: none;
+  background: rgb(224 103 157);
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+  cursor: pointer;
+}
+
+#share-breaks button:hover,
+#share-breaks button:focus-visible {
+  background: #fff;
+}
+
+#share-ticks span,
+#share-breaks button {
+  position: absolute;
+  left: calc(
+    var(--thumb-width) /
+    2 +
+    (100% - var(--thumb-width)) *
+    var(--offset)
+  );
+  transform: translateX(-50%);
+  white-space: nowrap;
 }
 
 /* The draw and clear buttons side by side, the draw button lit while the mode is on */

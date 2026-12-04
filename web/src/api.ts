@@ -1,10 +1,23 @@
+import type { ReleaseMetadata } from "./release";
 import type { Selection } from "./selection";
-import { API_URL, SELECTION_LEVEL_HEADER } from "./settings";
+import {
+  API_URL,
+  SELECTION_LEVEL_HEADER,
+  SLIDER_BREAKS_HEADER,
+  SLIDER_SHARE_POSITIONS,
+} from "./settings";
+import type { SliderTable } from "./slider";
 
 /** The scores of one search, one 16-bit level per code in ID order, for each stage. */
 export type Scores = {
   stage1: Uint16Array;
   stage2: Uint16Array;
+};
+
+/** The answer to one search, the scores of every code and the slider's thresholds and shares. */
+export type SearchResult = {
+  scores: Scores;
+  slider: SliderTable;
 };
 
 /** Send a request to the search API, and fail with its message if it answers with an error. */
@@ -23,45 +36,70 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
   return response;
 }
 
-/** Read the scores of a search response, the K1 stage-1 levels and then the stage-2 levels. */
-async function readScores(
+/** Read a search response, the stage-1 and stage-2 score levels and then the slider's thresholds and shares, and the slider positions of the natural breaks from its header. */
+export async function readSearchResult(
   response: Response,
-  stage1Codes: number,
-): Promise<Scores> {
-  // Little-endian uint16, the byte order a Uint16Array reads on every common processor
-  const levels = new Uint16Array(await response.arrayBuffer());
+  release: ReleaseMetadata,
+): Promise<SearchResult> {
+  const buffer = await response.arrayBuffer();
+  // Two bytes per code, then four bytes per position for the thresholds and again for the
+  // shares. A different length means the API's slider settings differ from the page's.
+  const codeCount = release.stage1_codes + release.stage2_codes;
+  const scoreBytes = 2 * codeCount;
+  if (buffer.byteLength !== scoreBytes + 2 * 4 * SLIDER_SHARE_POSITIONS) {
+    throw new Error(
+      "The search answer doesn't match the page's slider settings",
+    );
+  }
+  // Little-endian uint16 and float32, the byte order typed arrays read on every common
+  // processor
+  const levels = new Uint16Array(buffer, 0, codeCount);
+  // A Float32Array must start at a multiple of 4 bytes, so the table gets its own copy
+  const table = new Float32Array(buffer.slice(scoreBytes));
+  // The breaks are positions separated by commas, and the header is empty without one
+  const breaks = (response.headers.get(SLIDER_BREAKS_HEADER) ?? "")
+    .split(",")
+    .filter((position) => position !== "")
+    .map(Number);
   return {
-    stage1: levels.subarray(0, stage1Codes),
-    stage2: levels.subarray(stage1Codes),
+    scores: {
+      stage1: levels.subarray(0, release.stage1_codes),
+      stage2: levels.subarray(release.stage1_codes),
+    },
+    slider: {
+      thresholds: table.subarray(0, SLIDER_SHARE_POSITIONS),
+      shares: table.subarray(SLIDER_SHARE_POSITIONS),
+      breaks,
+    },
   };
 }
 
-/** Score every stage-1 and every stage-2 code of an area against a clicked code pair. */
-export async function fetchPixelScores(
+/** Search an area for the codes similar to a clicked code pair. */
+export async function fetchPixelSearch(
   area: string,
   stage1Code: number,
   stage2Code: number,
-  stage1Codes: number,
-): Promise<Scores> {
+  release: ReleaseMetadata,
+): Promise<SearchResult> {
   const response = await request(
     `/areas/${area}/similar?stage1_code=${stage1Code}&stage2_code=${stage2Code}`,
   );
-  return readScores(response, stage1Codes);
+  return readSearchResult(response, release);
 }
 
-/** Score every stage-1 and every stage-2 code of an area against the mean of a selection's pixels, and return the pyramid level the API read them at. */
-export async function fetchSelectionScores(
+/** Search an area for the codes similar to the mean of a selection's pixels, and return the pyramid level the API read them at. */
+export async function fetchSelectionSearch(
   area: string,
   selection: Selection,
-  stage1Codes: number,
-): Promise<{ scores: Scores; level: number }> {
+  release: ReleaseMetadata,
+): Promise<SearchResult & { level: number }> {
   const response = await request(`/areas/${area}/similar`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(selection),
   });
   return {
-    scores: await readScores(response, stage1Codes),
+    ...(await readSearchResult(response, release)),
     level: Number(response.headers.get(SELECTION_LEVEL_HEADER)),
   };
 }

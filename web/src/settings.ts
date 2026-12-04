@@ -1,4 +1,7 @@
-// Fixed values of the web page, in one place like settings.py in the Python package
+// Fixed values of the web page, in one place like settings.py in the Python package.
+// Values the API also uses are repeated from settings.py, and tests/test_shared_settings.py
+// checks that both files hold the same ones. Write those as plain numbers or strings, so
+// the test can read them.
 
 // The dev server forwards this path to the search API (see vite.config.ts)
 export const API_URL = "/api";
@@ -7,8 +10,8 @@ export const RELEASE_URL = "/release";
 // The area the page shows
 export const AREA_ID = "upper-bavaria";
 // A code tile packs each pixel's two codes into 24 bits (R, G, B), and the largest value
-// marks pixels outside the area
-export const NO_CODE_ID = 2 ** 24 - 1;
+// (2^24 − 1) marks pixels outside the area
+export const NO_CODE_ID = 16_777_215;
 // The page loads the coarsest pyramid level whose pixels appear at most this many screen
 // pixels wide. Finer than the screen, so small features keep a pixel when zoomed out.
 export const MAX_TILE_PIXEL_WIDTH_PX = 0.5;
@@ -59,10 +62,19 @@ export const POSITION_BYTE_HALF_RANGE = 127;
 export const CLOUD_JITTER = 0.02;
 // Camera tilt (rotationX in degrees) on the map, which looks straight down
 export const MAP_ROTATION_X = 90;
-// The slider moves the similarity threshold in steps of this size from −1 to one step
-// above 1, which highlights nothing. It starts at the default.
-export const THRESHOLD_STEP = 0.001;
-export const DEFAULT_THRESHOLD = 0.8;
+// The slider's positions stand for shares of the area on a log scale, from the whole area
+// down to SLIDER_MIN_SHARE in SLIDER_STEPS_PER_DECADE steps per factor of ten (401
+// positions). The API sends one threshold per position and the page picks them by
+// position, so settings.py holds the same two values. ALWAYS CHANGE BOTH FILES TOGETHER,
+// or the slider shows thresholds for the wrong shares.
+export const SLIDER_MIN_SHARE = 1e-4;
+export const SLIDER_STEPS_PER_DECADE = 100;
+// Positions with a share (401), one per step and the first for the whole area. One more
+// position at the right end highlights nothing.
+export const SLIDER_SHARE_POSITIONS =
+  Math.round(-Math.log10(SLIDER_MIN_SHARE) * SLIDER_STEPS_PER_DECADE) + 1;
+// The slider starts at the position for this share of the area, for every search
+export const DEFAULT_SLIDER_SHARE = 0.01;
 
 // A selection holds at most this many polygons and vertices in all its rings, the caps
 // the API checks
@@ -73,6 +85,9 @@ export const MAX_SELECTION_VERTICES = 10_000;
 export const LASSO_MIN_STEP_PX = 4;
 // The API names the pyramid level it read a selection at in this response header
 export const SELECTION_LEVEL_HEADER = "X-Selection-Level";
+// The API names the slider positions of a search's natural breaks in this response header,
+// separated by commas and empty when the search has none
+export const SLIDER_BREAKS_HEADER = "Slider-Breaks";
 
 // The cloud still colours points that are not highlighted in this colour (red, green, blue
 // from 0 to 255)
