@@ -42,3 +42,21 @@ export function initThresholdSlider(
   });
   return DEFAULT_THRESHOLD;
 }
+
+/** Set up the draw button, which switches the draw mode on and off, and the clear button, which removes the drawn polygons. */
+export function initDrawButtons(
+  onDrawingChange: (drawing: boolean) => void,
+  onClear: () => void,
+): void {
+  const drawButton = getElement<HTMLButtonElement>("draw");
+  const clearButton = getElement<HTMLButtonElement>("clear");
+
+  // The draw button stays pressed while the mode is on, which aria-pressed tells both
+  // the style sheet and screen readers
+  drawButton.addEventListener("click", () => {
+    const drawing = drawButton.getAttribute("aria-pressed") !== "true";
+    drawButton.setAttribute("aria-pressed", String(drawing));
+    onDrawingChange(drawing);
+  });
+  clearButton.addEventListener("click", onClear);
+}

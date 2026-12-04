@@ -5,23 +5,35 @@ import numpy as np
 from earth_similarity_explorer.settings import SCORE_DTYPE, SCORE_LEVEL_MAX
 
 
-def score_codes(
+def get_selection_query(
     stage1_means: np.ndarray,
     stage2_codes: np.ndarray,
-    stage1_code: int,
-    stage2_code: int,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Return how similar every stage-1 code and every stage-2 code is to a clicked code pair.
+    stage1_weights: np.ndarray,
+    stage2_weights: np.ndarray,
+) -> np.ndarray:
+    """Return the direction of the weighed mean of the selected pixels' approximations scaled to unit length.
 
-    A pixel's similarity to the clicked pixel is the sum of its stage-1 code's score and
-    its stage-2 code's score, times the pixel's inverse length.
+    A pixel's approximation scaled to unit length is its stage-1 mean plus its stage-2
+    code, times its inverse length. Summed over the pixels, each code adds up the inverse
+    lengths of the pixels that use it.
     """
-    # Approximate the clicked pixel as its stage-1 mean plus its stage-2 code (64)
-    query: np.ndarray = stage1_means[stage1_code] + stage2_codes[stage2_code]
-    # Scale the query to unit length
-    query = query / np.linalg.norm(x=query)
+    # Calculate the weighted sum of the stage-1 means and of the stage-2 codes (by the
+    # summed inverse lengths of each code, 64)
+    return stage1_weights @ stage1_means + stage2_weights @ stage2_codes
+
+
+def score_codes(
+    stage1_means: np.ndarray, stage2_codes: np.ndarray, query_vector: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return how similar every stage-1 code and every stage-2 code is to a query.
+
+    A pixel's similarity to the query is the sum of its stage-1 code's score and its
+    stage-2 code's score, times the pixel's inverse length.
+    """
+    # Scale the query to unit length (64)
+    query_vector = query_vector / np.linalg.norm(x=query_vector)
     # Calculate the dot product of every code with the query (K1 and K2 scores)
-    return stage1_means @ query, stage2_codes @ query
+    return stage1_means @ query_vector, stage2_codes @ query_vector
 
 
 def encode_scores(scores: np.ndarray, score_bound: float) -> bytes:

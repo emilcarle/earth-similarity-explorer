@@ -10,6 +10,11 @@
       <p id="status">Loading…</p>
       <label for="threshold">Similarity <output id="threshold-label"></output></label>
       <input id="threshold" type="range" />
+      <!-- Drawing polygons searches on the mean of their pixels -->
+      <div id="draw-controls">
+        <button id="draw" type="button" aria-pressed="false">Draw polygons</button>
+        <button id="clear" type="button">Clear</button>
+      </div>
       <!-- The sources whose licenses require naming them wherever their data is shown -->
       <p id="attribution">
         Imagery: <a href="https://cloudless.eox.at">EOxCloudless</a> by EOX IT

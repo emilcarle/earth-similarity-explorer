@@ -11,6 +11,7 @@ dependencies = [
     "earthengine-api>=1.7.53",
     "faiss-cpu>=1.16.0",
     "fastapi>=0.165.0",
+    "geojson-pydantic>=2.2.0",
     "google-auth>=2.63.1",
     "numpy>=2.5.5",
     "pandas>=3.1.1",

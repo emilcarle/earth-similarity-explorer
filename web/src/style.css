@@ -28,6 +28,28 @@ body {
   margin: 0;
 }
 
+/* The draw and clear buttons side by side, the draw button lit while the mode is on */
+#draw-controls {
+  display: flex;
+  gap: 6px;
+}
+
+#draw-controls button {
+  flex: 1;
+  padding: 4px 8px;
+  border: 1px solid #3e444a;
+  border-radius: 4px;
+  background: #11161b;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+#draw-controls button[aria-pressed="true"] {
+  border-color: rgb(255 196 64);
+  color: rgb(255 196 64);
+}
+
 /* The sources of the imagery, the embeddings and the boundary, small and muted below the
    controls */
 #attribution {

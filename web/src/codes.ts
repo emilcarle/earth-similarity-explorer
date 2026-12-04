@@ -26,7 +26,11 @@ export type CodeExtensionProps = {
   stage2ScoreTexture: Texture | null;
   // Similarity at or above which a pixel is highlighted (above 1 highlights nothing)
   threshold: number;
-  // The clicked stage-1 and stage-2 code, or null before the first click
+  // Whether a search has scored the codes. Before the first search, and after the drawn
+  // polygons are cleared, nothing is highlighted.
+  searched: boolean;
+  // The clicked stage-1 and stage-2 code, or null when no pixel was clicked (before the
+  // first search, or for a search by drawn polygons)
   queryCodes: [number, number] | null;
   // The part of the tile's texture the layer shows, as its top-left corner and its width,
   // both as a share of the texture. A loaded tile shows all of it, a stand-in only the
@@ -49,6 +53,7 @@ type CodeUniforms = {
   inverseLengthMin: number;
   inverseLengthMax: number;
   stage2Bits: number;
+  searched: number;
   queryStage1Code: number;
   queryStage2Code: number;
 };
@@ -73,6 +78,7 @@ layout(std140) uniform codesUniforms {
   float inverseLengthMin;
   float inverseLengthMax;
   int stage2Bits;
+  int searched;
   int queryStage1Code;
   int queryStage2Code;
 } codes;
@@ -112,8 +118,8 @@ int codes_classify(ivec2 pixel) {
   if (stage1Code == codes.queryStage1Code && stage2Code == codes.queryStage2Code) {
     return codes_QUERY;
   }
-  // Before the first click nothing is highlighted
-  if (codes.queryStage1Code < 0) {
+  // Before the first search nothing is highlighted
+  if (codes.searched == 0) {
     return codes_AREA;
   }
   // Add the pixel's two scores and multiply by its inverse length (the alpha byte on the
@@ -186,6 +192,7 @@ const codesModule = {
     inverseLengthMin: "f32",
     inverseLengthMax: "f32",
     stage2Bits: "i32",
+    searched: "i32",
     queryStage1Code: "i32",
     queryStage2Code: "i32",
   },
@@ -209,6 +216,7 @@ export class CodeExtension extends LayerExtension {
     stage1ScoreTexture: null,
     stage2ScoreTexture: null,
     threshold: DEFAULT_THRESHOLD,
+    searched: false,
     queryCodes: null,
     textureOffset: [0, 0],
     textureScale: 1,
@@ -227,6 +235,7 @@ export class CodeExtension extends LayerExtension {
       stage1ScoreTexture,
       stage2ScoreTexture,
       threshold,
+      searched,
       queryCodes,
       textureOffset,
       textureScale,
@@ -245,7 +254,8 @@ export class CodeExtension extends LayerExtension {
         inverseLengthMin: release.inverse_length_min,
         inverseLengthMax: release.inverse_length_max,
         stage2Bits: release.stage2_bits,
-        // −1 matches no code, so before the first click nothing is highlighted
+        searched: searched ? 1 : 0,
+        // −1 matches no code, so without a clicked pixel no pixel gets the query colour
         queryStage1Code: queryCodes?.[0] ?? -1,
         queryStage2Code: queryCodes?.[1] ?? -1,
         backgroundColor: toVec4(BACKGROUND_COLOR),

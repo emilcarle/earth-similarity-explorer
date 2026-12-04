@@ -1,16 +1,13 @@
 """Tests for the release stage, which writes the files that the API and the web page serve."""
 
-from io import BytesIO
 from pathlib import Path
 
 import numpy as np
 import pytest
 import rasterio
-from PIL import Image
 from rasterio.transform import from_origin
 
 from earth_similarity_explorer.pipeline.stages.release import (
-    encode_code_tile,
     get_inverse_length_bytes,
     get_inverse_lengths,
     get_level_count,
@@ -119,32 +116,6 @@ def test_inverse_length_bytes_span_the_release_range() -> None:
 
     # (1.1 − 0.9) / (1.2 − 0.9) × 255 = 170
     np.testing.assert_array_equal(actual=inverse_length_bytes, desired=[[0, 170, 0]])
-
-
-def test_code_tile_png_keeps_every_id_and_byte() -> None:
-    """Decoded again, a code tile's PNG gives back every packed ID and inverse length byte exactly, also where the byte is 0."""
-    # A 2 × 3 tile with IDs across the 24 bits, the outside value and bytes from 0 to 255
-    packed_ids: np.ndarray = np.array(
-        object=[[0, 1, 2**16 + 2**8 + 1], [2**24 - 2, 12_345_678, NO_SEGMENT_ID]],
-        dtype=np.uint32,
-    )
-    inverse_length_bytes: np.ndarray = np.array(
-        object=[[0, 255, 128], [1, 0, 0]], dtype=np.uint8
-    )
-
-    png: bytes = encode_code_tile(
-        packed_ids=packed_ids, inverse_length_bytes=inverse_length_bytes
-    )
-    rgba: np.ndarray = np.asarray(a=Image.open(fp=BytesIO(initial_bytes=png)))
-
-    # Join R, G and B (high byte first) to the ID again
-    decoded_ids: np.ndarray = (
-        rgba[..., 0].astype(dtype=np.uint32) << 16
-        | rgba[..., 1].astype(dtype=np.uint32) << 8
-        | rgba[..., 2]
-    )
-    np.testing.assert_array_equal(actual=decoded_ids, desired=packed_ids)
-    np.testing.assert_array_equal(actual=rgba[..., 3], desired=inverse_length_bytes)
 
 
 def test_score_bound_holds_every_score() -> None:

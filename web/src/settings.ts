@@ -64,6 +64,16 @@ export const MAP_ROTATION_X = 90;
 export const THRESHOLD_STEP = 0.001;
 export const DEFAULT_THRESHOLD = 0.8;
 
+// A selection holds at most this many polygons and vertices in all its rings, the caps
+// the API checks
+export const MAX_SELECTION_POLYGONS = 50;
+export const MAX_SELECTION_VERTICES = 10_000;
+// The lasso keeps a pointer position only once it lies this many screen pixels from the
+// last one kept, so a drawn polygon has a few hundred vertices
+export const LASSO_MIN_STEP_PX = 4;
+// The API names the pyramid level it read a selection at in this response header
+export const SELECTION_LEVEL_HEADER = "X-Selection-Level";
+
 // The cloud still colours points that are not highlighted in this colour (red, green, blue
 // from 0 to 255)
 export const AREA_COLOR: [number, number, number] = [62, 68, 74];
@@ -71,6 +81,10 @@ export const AREA_COLOR: [number, number, number] = [62, 68, 74];
 // of the area show the imagery.
 export const HIGHLIGHT_COLOR: [number, number, number] = [224, 103, 157];
 export const QUERY_COLOR: [number, number, number] = [255, 255, 255];
+// Colour of the drawn polygons and of the lasso while it is drawn, and the opacity of the
+// polygons' fill (0 to 255)
+export const LASSO_COLOR: [number, number, number] = [255, 196, 64];
+export const LASSO_FILL_OPACITY = 40;
 // Colour of the page around the area (the same as the background in style.css), which
 // also covers the imagery outside the area
 export const BACKGROUND_COLOR: [number, number, number] = [5, 7, 10];
