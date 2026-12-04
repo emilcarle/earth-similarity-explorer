@@ -34,6 +34,30 @@ label[for="share"] {
   min-height: 2.8em;
 }
 
+/* The shares under the slider. The thumb's centre travels from half a thumb inside one end
+   of the track to half a thumb inside the other, so each label is centred on where the
+   thumb's centre stands at its share. */
+#share-ticks {
+  --thumb-width: 16px;
+  position: relative;
+  height: 1.4em;
+  margin-top: -4px;
+  color: #8a9499;
+  font-size: 11px;
+}
+
+#share-ticks span {
+  position: absolute;
+  left: calc(
+    var(--thumb-width) /
+    2 +
+    (100% - var(--thumb-width)) *
+    var(--offset)
+  );
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
 /* The draw and clear buttons side by side, the draw button lit while the mode is on */
 #draw-controls {
   display: flex;

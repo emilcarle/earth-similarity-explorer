@@ -1,5 +1,10 @@
 import { DEFAULT_SLIDER_SHARE, SLIDER_SHARE_POSITIONS } from "./settings";
-import { getSharePosition } from "./slider";
+import {
+  getSharePosition,
+  getSliderPosition,
+  getSliderValue,
+  listSliderTicks,
+} from "./slider";
 
 /** Return the element with this id, which index.html must contain. */
 function getElement<T extends HTMLElement>(id: string): T {
@@ -15,18 +20,30 @@ export function showStatus(text: string): void {
   getElement("status").textContent = text;
 }
 
-/** Set up the share slider, report each move and return the start position. */
+/** Set up the share slider with its labels, report each move as a position and return the start position. */
 export function initShareSlider(onChange: (position: number) => void): number {
   const slider = getElement<HTMLInputElement>("share");
-  // One position per share from the whole area at the left, and one more at the right
-  // end that highlights nothing
+  // A value for nothing at the left end, and one per share up to the whole area at the
+  // right end
   const start = getSharePosition(DEFAULT_SLIDER_SHARE);
   slider.min = "0";
   slider.max = String(SLIDER_SHARE_POSITIONS);
   slider.step = "1";
-  slider.value = String(start);
+  slider.value = String(getSliderValue(start));
   // "input" fires continuously while the slider moves
-  slider.addEventListener("input", () => onChange(Number(slider.value)));
+  slider.addEventListener("input", () =>
+    onChange(getSliderPosition(Number(slider.value))),
+  );
+  // Label every factor of ten of the share under the track, where style.css places each
+  // label by its offset
+  getElement("share-ticks").replaceChildren(
+    ...listSliderTicks().map((tick) => {
+      const label = document.createElement("span");
+      label.textContent = tick.text;
+      label.style.setProperty("--offset", String(tick.offset));
+      return label;
+    }),
+  );
   return start;
 }
 

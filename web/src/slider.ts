@@ -1,14 +1,47 @@
-import { SLIDER_SHARE_POSITIONS, SLIDER_STEPS_PER_DECADE } from "./settings";
+import {
+  SLIDER_MIN_SHARE,
+  SLIDER_SHARE_POSITIONS,
+  SLIDER_STEPS_PER_DECADE,
+} from "./settings";
 
 // The slider sets the share of the area to highlight on a log scale, from the whole area
 // at position 0 down to the smallest share, and highlights nothing at its last position.
 // Each search answers with the threshold of every position and the share it highlights.
+// On screen the slider runs the other way, from nothing at the left to the whole area at
+// the right, so a move to the right highlights more.
 
 /** The similarity threshold of every slider position with a share, and the share of the area each one highlights, for one search. */
 export type SliderTable = {
   thresholds: Float32Array;
   shares: Float32Array;
 };
+
+/** A label under the slider, with its text and where it sits along the track (0 at the left end, 1 at the right end). */
+export type SliderTick = {
+  text: string;
+  offset: number;
+};
+
+/** Return the value of the slider's input at a position, since the input counts from its left end and positions from the whole area at its right end. */
+export function getSliderValue(position: number): number {
+  return SLIDER_SHARE_POSITIONS - position;
+}
+
+/** Return the position the slider's input stands for at a value. */
+export function getSliderPosition(value: number): number {
+  return SLIDER_SHARE_POSITIONS - value;
+}
+
+/** Return a label for every factor of ten of the share, from the whole area down to the smallest share. */
+export function listSliderTicks(): SliderTick[] {
+  const decades = Math.round(Math.log10(1 / SLIDER_MIN_SHARE));
+  return Array.from({ length: decades + 1 }, (_, decade) => ({
+    // Powers of ten as percentages, which JavaScript writes exactly (100, 10, … 0.01)
+    text: `${10 ** (2 - decade)} %`,
+    offset:
+      getSliderValue(decade * SLIDER_STEPS_PER_DECADE) / SLIDER_SHARE_POSITIONS,
+  }));
+}
 
 /** Return the share of the area a slider position stands for. */
 export function getPositionShare(position: number): number {

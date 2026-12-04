@@ -8,7 +8,10 @@ import {
   describePosition,
   getPositionShare,
   getSharePosition,
+  getSliderPosition,
+  getSliderValue,
   getThreshold,
+  listSliderTicks,
   type SliderTable,
 } from "../src/slider";
 
@@ -69,3 +72,25 @@ test.each([
     );
   },
 );
+
+test("the slider runs from nothing at the left to the whole area at the right, labelled at every factor of ten", () => {
+  // The last position (nothing) is the input's left end, and position 0 (the whole area)
+  // its right end
+  expect(getSliderValue(SLIDER_SHARE_POSITIONS)).toBe(0);
+  expect(getSliderValue(0)).toBe(SLIDER_SHARE_POSITIONS);
+  expect(getSliderPosition(getSliderValue(123))).toBe(123);
+
+  const ticks = listSliderTicks();
+
+  expect(ticks.map((tick) => tick.text)).toEqual([
+    "100 %",
+    "10 %",
+    "1 %",
+    "0.1 %",
+    "0.01 %",
+  ]);
+  // 100 % at the right end, 1 % at position 200 and 0.01 % one value right of the left end
+  expect(ticks[0].offset).toBe(1);
+  expect(ticks[2].offset).toBeCloseTo(201 / 401, 12);
+  expect(ticks[4].offset).toBeCloseTo(1 / 401, 12);
+});
