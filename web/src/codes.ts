@@ -6,7 +6,6 @@ import type { ReleaseMetadata } from "./release";
 import {
   BACKGROUND_COLOR,
   CODE_TEXTURE_WIDTH,
-  DEFAULT_THRESHOLD,
   HIGHLIGHT_COLOR,
   MAX_TILE_PIXELS_PER_AXIS,
   NO_CODE_ID,
@@ -24,7 +23,7 @@ export type CodeExtensionProps = {
   // One 16-bit score level per stage-1 and per stage-2 code, from createScoreTexture
   stage1ScoreTexture: Texture | null;
   stage2ScoreTexture: Texture | null;
-  // Similarity at or above which a pixel is highlighted (above 1 highlights nothing)
+  // Similarity at or above which a pixel is highlighted (infinity highlights nothing)
   threshold: number;
   // Whether a search has scored the codes. Before the first search, and after the drawn
   // polygons are cleared, nothing is highlighted.
@@ -215,7 +214,7 @@ export class CodeExtension extends LayerExtension {
     release: null,
     stage1ScoreTexture: null,
     stage2ScoreTexture: null,
-    threshold: DEFAULT_THRESHOLD,
+    threshold: Number.POSITIVE_INFINITY,
     searched: false,
     queryCodes: null,
     textureOffset: [0, 0],

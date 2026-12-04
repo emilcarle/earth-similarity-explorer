@@ -2,10 +2,19 @@ import "./style.css";
 import type { Layer, PickingInfo, Viewport } from "@deck.gl/core";
 import type { BitmapLayerPickingInfo } from "@deck.gl/layers";
 import type { Device, Texture } from "@luma.gl/core";
-import { fetchPixelScores, fetchSelectionScores, type Scores } from "./api";
+import {
+  fetchPixelSearch,
+  fetchSelectionSearch,
+  type SearchResult,
+} from "./api";
 import { TileCache } from "./cache";
 import { createScoreTexture } from "./codes";
-import { initDrawButtons, initThresholdSlider, showStatus } from "./controls";
+import {
+  initDrawButtons,
+  initShareSlider,
+  showShareLabel,
+  showStatus,
+} from "./controls";
 import {
   chooseBackdropZoom,
   chooseImageryZoom,
@@ -43,6 +52,7 @@ import {
   MAX_CACHED_TILES,
   TILE_LOAD_DELAY_MS,
 } from "./settings";
+import { describePosition, getThreshold, type SliderTable } from "./slider";
 import {
   type CodeTile,
   chooseLevel,
@@ -86,10 +96,14 @@ async function main(): Promise<void> {
   // Every search gets the next number, so the answer to an older one that arrives late
   // doesn't replace a newer highlight
   let latestSearch = 0;
-  let threshold = initThresholdSlider((value) => {
-    threshold = value;
+  // The slider's position, and the latest search's threshold and share at every position
+  let sliderTable: SliderTable | null = null;
+  let sliderPosition = initShareSlider((position) => {
+    sliderPosition = position;
+    showShareLabel(describePosition(sliderPosition, sliderTable));
     render();
   });
+  showShareLabel(describePosition(sliderPosition, sliderTable));
   // Loaded tiles, and the pyramid level, imagery zoom and tiles the current view needs
   const onError = (error: unknown) => showStatus(`${error}`);
   const codeTiles = new TileCache<CodeTile>(MAX_CACHED_TILES, render, onError);
@@ -160,7 +174,7 @@ async function main(): Promise<void> {
       release: metadata,
       stage1ScoreTexture,
       stage2ScoreTexture,
-      threshold,
+      threshold: getThreshold(sliderPosition, sliderTable),
       searched,
       queryCodes,
     };
@@ -255,17 +269,20 @@ async function main(): Promise<void> {
     ]);
   }
 
-  /** Colour the map by a search's scores, with the clicked code pair in its own colour if there is one. */
+  /** Colour the map by a search's scores at the slider's share, with the clicked code pair in its own colour if there is one. */
   function showScores(
     readyDevice: Device,
-    scores: Scores,
+    result: SearchResult,
     codes: [number, number] | null,
   ): void {
     // Replace the score textures and free the GPU memory of the old ones
     stage1ScoreTexture?.destroy();
     stage2ScoreTexture?.destroy();
-    stage1ScoreTexture = createScoreTexture(readyDevice, scores.stage1);
-    stage2ScoreTexture = createScoreTexture(readyDevice, scores.stage2);
+    stage1ScoreTexture = createScoreTexture(readyDevice, result.scores.stage1);
+    stage2ScoreTexture = createScoreTexture(readyDevice, result.scores.stage2);
+    // The slider keeps its position, which now stands for this search's thresholds
+    sliderTable = result.slider;
+    showShareLabel(describePosition(sliderPosition, sliderTable));
     searched = true;
     queryCodes = codes;
     render();
@@ -299,16 +316,16 @@ async function main(): Promise<void> {
     const search = ++latestSearch;
     showStatus(`Searching code pair ${codes[0]}, ${codes[1]}…`);
     render();
-    const scores = await fetchPixelScores(
+    const result = await fetchPixelSearch(
       AREA_ID,
       codes[0],
       codes[1],
-      metadata.stage1_codes,
+      metadata,
     );
     if (search !== latestSearch) {
       return;
     }
-    showScores(readyDevice, scores, codes);
+    showScores(readyDevice, result, codes);
     showStatus(`Code pair ${codes[0]}, ${codes[1]} · tiles at level ${level}`);
   }
 
@@ -321,17 +338,17 @@ async function main(): Promise<void> {
     const search = ++latestSearch;
     const polygonCount = `${rings.length} polygon${rings.length > 1 ? "s" : ""}`;
     showStatus(`Searching the mean of ${polygonCount}…`);
-    const { scores, level: selectionLevel } = await fetchSelectionScores(
+    const result = await fetchSelectionSearch(
       AREA_ID,
       buildSelection(rings, metadata),
-      metadata.stage1_codes,
+      metadata,
     );
     if (search !== latestSearch) {
       return;
     }
-    showScores(readyDevice, scores, null);
+    showScores(readyDevice, result, null);
     // A level-L pixel is 2^L full-resolution pixels wide
-    const pixelSize = metadata.pixel_size_m * 2 ** selectionLevel;
+    const pixelSize = metadata.pixel_size_m * 2 ** result.level;
     showStatus(`Mean of ${polygonCount} · read at ${pixelSize} m`);
   }
 
@@ -366,6 +383,8 @@ async function main(): Promise<void> {
     lasso = null;
     searched = false;
     queryCodes = null;
+    sliderTable = null;
+    showShareLabel(describePosition(sliderPosition, sliderTable));
     render();
     showStatus(
       drawing

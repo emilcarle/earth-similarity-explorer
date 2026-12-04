@@ -6,7 +6,7 @@ body {
   background: #05070a;
 }
 
-/* A small panel over the scene with the status line and the threshold slider */
+/* A small panel over the scene with the status line and the share slider */
 #panel {
   position: absolute;
   top: 12px;
@@ -26,6 +26,12 @@ body {
 
 #status {
   margin: 0;
+}
+
+/* The slider's label keeps the height of two lines, so the slider doesn't jump while the
+   label's text changes length */
+label[for="share"] {
+  min-height: 2.8em;
 }
 
 /* The draw and clear buttons side by side, the draw button lit while the mode is on */
