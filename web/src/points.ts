@@ -1,3 +1,4 @@
+import { randomLcg, randomNormal } from "d3-random";
 import { decode } from "fast-png";
 import {
   chooseImageryZoom,
@@ -10,6 +11,9 @@ import type { ReleaseMetadata } from "./release";
 import type { Bounds } from "./scene";
 import { getRingBounds, type Ring } from "./selection";
 import {
+  CLOUD_STACK_SEED,
+  CLOUD_STACK_SPREAD,
+  CLOUD_STACK_SPREAD_MAX,
   MERCATOR_WORLD_WIDTH_M,
   NO_CODE_ID,
   NO_IMAGERY_COLOR,
@@ -18,7 +22,8 @@ import { fetchCodeTile, findVisibleTiles, getTileBounds } from "./tiles";
 
 // The cloud's points are the pixels of a selection, read from the code tiles at the level
 // the API read the selection at. Each point keeps its map position, its two codes and its
-// inverse length, so the GPU can place it in the cloud and highlight it like the map.
+// inverse length, so the GPU can place it in the cloud and highlight it like the map, and
+// an offset that spreads the points sharing a code pair.
 
 /** The pixels of a selection as the cloud's points, each value in point order. */
 export type CloudPoints = {
@@ -31,10 +36,12 @@ export type CloudPoints = {
   inverseLengths: Float32Array;
   // True colour (red, green, blue, alpha) of each pixel from the imagery
   colors: Uint8Array;
+  // Random offset (x, y, z) of each pixel from its code pair's place, in cloud units
+  stackOffsets: Float32Array;
 };
 
-/** The selected pixels of one code tile, the points without their colours. */
-export type SelectedPixels = Omit<CloudPoints, "colors">;
+/** The selected pixels of one code tile, the points without their colours and offsets. */
+export type SelectedPixels = Omit<CloudPoints, "colors" | "stackOffsets">;
 
 /** Return the pixels of a code tile that belong to the area and whose centres lie inside the drawn polygons. */
 export function findSelectedPixels(
@@ -157,7 +164,38 @@ export function colorPoints(
   return colors;
 }
 
-/** Read the pixels of a selection from the code tiles of one pyramid level, with their true colour from the imagery. */
+/** Return a random offset for each point that spreads the points of one code pair over a patch whose area grows with their number, in cloud units. */
+export function drawStackOffsets(
+  codes: Float32Array,
+  stage2Count: number,
+): Float32Array {
+  // Count the points of each code pair, numbered as stage-1 code × K2 + stage-2 code
+  const count = codes.length / 2;
+  const pairKeys = new Float64Array(count);
+  const pairPoints = new Map<number, number>();
+  for (let point = 0; point < count; point++) {
+    pairKeys[point] = codes[2 * point] * stage2Count + codes[2 * point + 1];
+    pairPoints.set(pairKeys[point], (pairPoints.get(pairKeys[point]) ?? 0) + 1);
+  }
+  // Draw each offset along x, y and z from a normal distribution with a fixed seed
+  const normal = randomNormal.source(randomLcg(CLOUD_STACK_SEED))();
+  const offsets = new Float32Array(3 * count);
+  for (let point = 0; point < count; point++) {
+    // The standard deviation grows with the square root of the pair's points, so the
+    // patch's area grows with their number (a single point moves by a fraction of a pixel)
+    const spread = Math.min(
+      CLOUD_STACK_SPREAD * Math.sqrt(pairPoints.get(pairKeys[point]) ?? 1),
+      CLOUD_STACK_SPREAD_MAX,
+    );
+    offsets.set(
+      [spread * normal(), spread * normal(), spread * normal()],
+      3 * point,
+    );
+  }
+  return offsets;
+}
+
+/** Read the pixels of a selection from the code tiles of one pyramid level, with their true colour from the imagery and their offsets in the cloud. */
 export async function buildCloudPoints(
   metadata: ReleaseMetadata,
   projection: Projection,
@@ -224,5 +262,6 @@ export async function buildCloudPoints(
     codes,
     inverseLengths,
     colors: colorPoints(positions, projection, imagery, z),
+    stackOffsets: drawStackOffsets(codes, metadata.stage2_codes),
   };
 }

@@ -377,15 +377,18 @@ async function main(): Promise<void> {
     return readCodePair(tile.png, pixel[0], pixel[1], metadata.stage2_bits);
   }
 
-  /** Search for the code pair of a clicked pixel or point, which replaces any drawn polygons. */
+  /** Search for the code pair of a clicked pixel or point. A click on the map also removes the drawn polygons. */
   async function searchCodePair(codes: [number, number]): Promise<void> {
     const readyDevice = device;
     if (!readyDevice) {
       return;
     }
 
-    // The click becomes the query, so the polygons of an earlier search go
-    rings = [];
+    // On the map the click becomes the query, so the polygons of an earlier search go. In
+    // the cloud they stay, since the cloud shows their pixels and the next cloud is theirs.
+    if (!cloud) {
+      rings = [];
+    }
     const search = ++latestSearch;
     showStatus(`Searching code pair ${codes[0]}, ${codes[1]}…`);
     render();

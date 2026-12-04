@@ -16,6 +16,7 @@
   "devDependencies": {
     "@biomejs/biome": "2.6.8",
     "@luma.gl/webgl": "^9.4.2",
+    "@types/d3-random": "^3.0.4",
     "@vitest/browser-playwright": "^5.1.2",
     "playwright": "^1.65.2",
     "sirv": "^3.0.2",
@@ -28,6 +29,7 @@
     "@deck.gl/layers": "^9.4.1",
     "@luma.gl/core": "^9.4.2",
     "@luma.gl/shadertools": "^9.4.2",
+    "d3-random": "^3.0.2",
     "fast-png": "^8.0.0",
     "p-limit": "^7.3.3",
     "p-retry": "^9.0.0",

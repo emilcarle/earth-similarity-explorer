@@ -118,7 +118,7 @@ POSITION_DTYPE: str = "<f2"
 # The API scales a cloud so that this percentile of the selected pixels' coordinates lies
 # within ±1, so a few outliers don't squeeze the rest of the cloud together
 CLOUD_RADIUS_PERCENTILE: float = 99.9
-# The PCA of a cloud is fitted to at most this many randomly drawn code pairs of the
+# The PCA of a cloud is fitted to at most this many randomly drawn pixels of the
 # selection. The fixed seed draws the same ones for the same selection.
 CLOUD_FIT_SAMPLE_SIZE: int = 50_000
 CLOUD_FIT_SEED: int = 0

@@ -91,6 +91,24 @@ export const SLIDER_BREAKS_HEADER = "Slider-Breaks";
 // in this response header, separated by commas
 export const CLOUD_EXPLAINED_VARIANCE_HEADER = "Explained-Variance";
 
+// The pixels of one code pair share one place in the cloud, so they are spread by a random
+// offset with this standard deviation per square root of their number, in cloud units (a
+// cloud position of 1). The patch's area then grows with the pixels like on the map, about
+// one point wide per pixel at the first camera, where a cloud unit is ~260 screen pixels.
+export const CLOUD_STACK_SPREAD = 0.002;
+// Largest standard deviation of the offset, which keeps the largest stacks near their place
+export const CLOUD_STACK_SPREAD_MAX = 0.05;
+// Seed of the offsets, so the same selection always gives the same cloud
+export const CLOUD_STACK_SEED = 0;
+
+// Lowest brightness of a point's true colour in the cloud (0 to 1). A colour's brightest
+// channel is lifted from 0 to 1 onto this value to 1 and the others by the same factor,
+// so dark water and forest stand out from the background in their own colour while darker
+// points stay darker.
+export const CLOUD_MIN_BRIGHTNESS = 0.15;
+// Saturation of the cloud's true colours, as a multiple of the imagery's
+export const CLOUD_SATURATION = 1.3;
+
 // Colour of the cloud's points whose imagery tile couldn't be loaded (red, green, blue
 // from 0 to 255)
 export const NO_IMAGERY_COLOR: [number, number, number] = [62, 68, 74];

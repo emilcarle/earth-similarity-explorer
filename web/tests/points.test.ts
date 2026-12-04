@@ -1,10 +1,19 @@
 import { encode } from "fast-png";
 import { expect, test } from "vitest";
 import type { Projection } from "../src/imagery";
-import { colorPoints, findSelectedPixels } from "../src/points";
+import {
+  colorPoints,
+  drawStackOffsets,
+  findSelectedPixels,
+} from "../src/points";
 import type { ReleaseMetadata } from "../src/release";
 import type { Ring } from "../src/selection";
-import { MERCATOR_WORLD_WIDTH_M, NO_IMAGERY_COLOR } from "../src/settings";
+import {
+  CLOUD_STACK_SPREAD,
+  CLOUD_STACK_SPREAD_MAX,
+  MERCATOR_WORLD_WIDTH_M,
+  NO_IMAGERY_COLOR,
+} from "../src/settings";
 
 // TESTS
 
@@ -90,4 +99,28 @@ test("a point takes the colour of the imagery pixel under it, or NO_IMAGERY_COLO
   const colors = colorPoints(positions, projection, imagery, 1);
 
   expect([...colors]).toEqual([10, 20, 30, 255, ...NO_IMAGERY_COLOR, 255]);
+});
+
+test("the points of a code pair spread with the square root of their number, up to the largest spread", () => {
+  // 400 points of the pair (0, 1), 10,000 of the pair (2, 1) and one of the pair (0, 0)
+  const pairs = [
+    ...Array<number[]>(400).fill([0, 1]),
+    ...Array<number[]>(10_000).fill([2, 1]),
+    [0, 0],
+  ];
+  const codes = Float32Array.from(pairs.flat());
+
+  const offsets = drawStackOffsets(codes, 4);
+
+  /** Return the standard deviation of the offsets of the points from first to last. */
+  const getSpread = (first: number, last: number) => {
+    const values = offsets.subarray(3 * first, 3 * last);
+    return Math.sqrt(values.reduce((sum, v) => sum + v * v, 0) / values.length);
+  };
+  // √400 = 20 times the spread per point, and √10,000 = 100 times capped at the largest
+  // spread, each within 5 % (the sampling noise of 1,200 draws is about 2 %)
+  expect(getSpread(0, 400) / (20 * CLOUD_STACK_SPREAD)).toBeCloseTo(1, 1);
+  expect(getSpread(400, 10_400) / CLOUD_STACK_SPREAD_MAX).toBeCloseTo(1, 1);
+  // A single point moves by less than a few times the spread per point
+  expect(getSpread(10_400, 10_401)).toBeLessThan(5 * CLOUD_STACK_SPREAD);
 });

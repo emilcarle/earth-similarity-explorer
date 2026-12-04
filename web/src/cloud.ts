@@ -4,6 +4,8 @@ import type { Device, Texture } from "@luma.gl/core";
 import type { ShaderModule } from "@luma.gl/shadertools";
 import type { ReleaseMetadata } from "./release";
 import {
+  CLOUD_MIN_BRIGHTNESS,
+  CLOUD_SATURATION,
   CODE_TEXTURE_WIDTH,
   HIGHLIGHT_COLOR,
   QUERY_COLOR,
@@ -11,9 +13,9 @@ import {
 } from "./settings";
 
 // This extension adds GPU code to a PointCloudLayer of a selection's pixels. It places
-// each point at the sum of its stage-1 and its stage-2 code's cloud position, and colours
-// it by the latest search like the map, the clicked code pair and the highlight over the
-// point's true colour.
+// each point at the sum of its stage-1 and its stage-2 code's cloud position plus its
+// offset within the pixels of its code pair, and colours it by the latest search like the
+// map, the clicked code pair and the highlight over the point's true colour.
 
 /** The extra props a layer with this extension takes. */
 export type CloudExtensionProps = {
@@ -77,6 +79,7 @@ uniform highp usampler2D cloud_stage2Scores;
 // Per-point values in addition to the layer's position and colour
 in vec2 instanceCodes;
 in float instanceInverseLengths;
+in vec3 instanceStackOffsets;
 
 // The texel of the code with this index, which sits at column index % width and row
 // index / width
@@ -100,17 +103,33 @@ const cloudModule = {
     // added afterwards, so replacing its position moves the whole point.
     "vs:DECKGL_FILTER_GL_POSITION": /* glsl */ `
       // Add the positions of the point's stage-1 code and stage-2 code (the stage-2 codes
-      // follow the stage-1 codes in the texture), scaled to scene metres
+      // follow the stage-1 codes in the texture) and the point's offset within its code
+      // pair, scaled to scene metres
       int stage1Code = int(instanceCodes.x);
       int stage2Code = int(instanceCodes.y);
       vec3 cloudPosition = (
         texelFetch(cloud_positions, cloud_texel(stage1Code), 0).xyz
         + texelFetch(cloud_positions, cloud_texel(cloud.stage1Count + stage2Code), 0).xyz
+        + instanceStackOffsets
       ) * cloud.halfWidth;
       position = project_position_to_clipspace(cloudPosition, vec3(0.0), vec3(0.0));
     `,
     // The clicked code pair and the highlight over the point's true colour, as on the map
     "vs:DECKGL_FILTER_COLOR": /* glsl */ `
+      // Lift the brightness (the brightest channel) onto CLOUD_MIN_BRIGHTNESS to 1, so dark
+      // points stand out from the background. The value is written with decimals, since
+      // GLSL doesn't add an integer to a float.
+      float minBrightness = ${CLOUD_MIN_BRIGHTNESS.toFixed(3)};
+      float brightness = max(max(color.r, color.g), color.b);
+      float liftedBrightness = minBrightness + (1.0 - minBrightness) * brightness;
+      // Multiply all channels by the same factor, which keeps the colour's hue and
+      // saturation (a black point becomes grey at the lowest brightness)
+      color.rgb = brightness > 0.0
+        ? color.rgb * (liftedBrightness / brightness)
+        : vec3(minBrightness);
+      // Move the colour away from its grey of the same brightness by CLOUD_SATURATION
+      float luminance = dot(color.rgb, vec3(0.2126, 0.7152, 0.0722));
+      color.rgb = clamp(mix(vec3(luminance), color.rgb, ${CLOUD_SATURATION.toFixed(3)}), 0.0, 1.0);
       int pointStage1Code = int(instanceCodes.x);
       int pointStage2Code = int(instanceCodes.y);
       if (pointStage1Code == cloud.queryStage1Code && pointStage2Code == cloud.queryStage2Code) {
@@ -170,13 +189,14 @@ export class CloudExtension extends LayerExtension {
     return { modules: [cloudModule] };
   }
 
-  /** Add the codes and the inverse length of each point as attributes. */
+  /** Add the codes, the inverse length and the offset of each point as attributes. */
   initializeState(this: Layer<CloudExtensionProps>) {
-    // With binary data, deck.gl takes them from data.attributes.getCodes and
-    // data.attributes.getInverseLength without a JavaScript call per point
+    // With binary data, deck.gl takes them from data.attributes.getCodes,
+    // getInverseLength and getStackOffset without a JavaScript call per point
     this.getAttributeManager()?.addInstanced({
       instanceCodes: { size: 2, accessor: "getCodes" },
       instanceInverseLengths: { size: 1, accessor: "getInverseLength" },
+      instanceStackOffsets: { size: 3, accessor: "getStackOffset" },
     });
   }
 

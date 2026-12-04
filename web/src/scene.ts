@@ -294,6 +294,7 @@ export function buildCloudData(points: CloudPoints): CloudData {
       getColor: { value: points.colors, size: 4 },
       getCodes: { value: points.codes, size: 2 },
       getInverseLength: { value: points.inverseLengths, size: 1 },
+      getStackOffset: { value: points.stackOffsets, size: 3 },
     },
   };
 }

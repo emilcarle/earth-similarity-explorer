@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+from earth_similarity_explorer.api import cloud as cloud_module
 from earth_similarity_explorer.api.cloud import (
     PCA,
     CodePairs,
@@ -75,6 +76,34 @@ def test_axes_follow_the_pairs_with_the_most_pixels() -> None:
     assert abs(pca.axes[0, 0]) == pytest.approx(expected=1)
     # Weighted variances 200 × 0.5² along A00 and 2 × 1² along A01 give a share of 25/26
     assert pca.explained_variance[0] == pytest.approx(expected=25 / 26)
+
+
+def test_a_pair_holding_most_pixels_keeps_its_weight_in_a_sample(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A large selection is sampled by its pixels, so one pair holding 90 % of them still sets 90 % of the cloud's centre."""
+    # 1,000 pairs, more than the sample of 100. Pair 0 lies at 1 along A00 and holds 9,000
+    # pixels, the other 999 lie at 1 along A01 with one pixel each.
+    monkeypatch.setattr(target=cloud_module, name="CLOUD_FIT_SAMPLE_SIZE", value=100)
+    stage1_means: np.ndarray = np.zeros(shape=(1000, len(EMBEDDING_BANDS)))
+    stage1_means[0, 0] = 1
+    stage1_means[1:, 1] = 1
+    pairs: CodePairs = CodePairs(
+        stage1_codes=np.arange(1000),
+        stage2_codes=np.zeros(shape=1000, dtype=int),
+        pixel_counts=np.array(object=[9000] + [1] * 999),
+    )
+
+    pca: PCA = fit_pca(
+        stage1_means=stage1_means,
+        stage2_codes=np.zeros(shape=(1, len(EMBEDDING_BANDS))),
+        pairs=pairs,
+    )
+
+    # The centre lies 9,000 / 9,999 = 0.9 along A00, give or take the sampling noise of
+    # 100 draws (0.03). A sample of 100 pairs would hold pair 0 only one time in ten
+    # and put the centre near 0 or 1 instead.
+    assert pca.mean[0] == pytest.approx(expected=0.9, abs=0.1)
 
 
 def test_global_axes_have_a_positive_largest_component() -> None:

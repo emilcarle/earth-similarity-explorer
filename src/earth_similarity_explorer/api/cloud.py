@@ -59,27 +59,35 @@ def fit_pca(
     pairs: CodePairs,
     reference_axes: np.ndarray | None = None,
 ) -> PCA:
-    """Fit the three principal axes of a selection's pixels from a sample of its code pairs, each pair weighted by its pixels.
+    """Fit the three principal axes of a selection's pixels from its code pairs, each pair weighted by its pixels, or from a random sample of the pixels of a large selection.
 
     If reference_axes (3 × 64, the global axes) is supplied each axis is flipped
     to point the same way as the reference axis of the same rank.
     Without them each axis is flipped so that its largest component is positive.
     """
-    # Draw at most CLOUD_FIT_SAMPLE_SIZE pairs to fit on (fixed seed, so the same
-    # selection always gets the same axes)
-    rng: np.random.Generator = np.random.default_rng(seed=CLOUD_FIT_SEED)
-    sample: np.ndarray = rng.choice(
-        a=len(pairs.pixel_counts),
-        size=min(len(pairs.pixel_counts), CLOUD_FIT_SAMPLE_SIZE),
-        replace=False,
-    )
+    # Fit on every pair, weighted by its pixels, when the selection has at most
+    # CLOUD_FIT_SAMPLE_SIZE pixels
+    if pairs.pixel_counts.sum() <= CLOUD_FIT_SAMPLE_SIZE:
+        sample: np.ndarray = np.arange(len(pairs.pixel_counts))
+        weights: np.ndarray = pairs.pixel_counts
+    # Otherwise draw CLOUD_FIT_SAMPLE_SIZE pixels (fixed seed, so the same selection
+    # always gets the same axes) and weight each drawn pair by its draws
+    # Drawing pairs by their pixels keeps the weight of the few pairs that hold most
+    # pixels of a uniform cover like water, which a draw of pairs would miss by chance
+    else:
+        rng: np.random.Generator = np.random.default_rng(seed=CLOUD_FIT_SEED)
+        drawn_pairs: np.ndarray = rng.choice(
+            a=len(pairs.pixel_counts),
+            size=CLOUD_FIT_SAMPLE_SIZE,
+            p=pairs.pixel_counts / pairs.pixel_counts.sum(),
+        )
+        sample, weights = np.unique(ar=drawn_pairs, return_counts=True)
     # Build the approximations of the sampled pairs (stage-1 mean plus stage-2 code,
     # N × 64) only for the sample, since all pairs of the whole area take 160 MB
     vectors: np.ndarray = (
         stage1_means[pairs.stage1_codes[sample]]
         + stage2_codes[pairs.stage2_codes[sample]]
     )
-    weights: np.ndarray = pairs.pixel_counts[sample]
     # Calculate the weighted mean (by pixel count) for each band (64)
     # The mean vector is the centre of the cloud
     mean: np.ndarray = np.average(a=vectors, axis=0, weights=weights)
