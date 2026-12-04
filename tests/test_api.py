@@ -9,12 +9,19 @@ from fastapi.testclient import TestClient
 from httpx import Response
 
 from earth_similarity_explorer.api import app as app_module
+from earth_similarity_explorer.pipeline.stages.release import (
+    encode_code_tile,
+    pack_code_ids,
+)
 from earth_similarity_explorer.settings import (
+    CODE_TILES_DIR,
     CODEBOOK_BIN_FILE,
     CODEBOOK_DTYPE,
+    CODES_NODATA,
     EMBEDDING_BANDS,
     RELEASE_METADATA_FILE,
     SCORE_DTYPE,
+    SELECTION_LEVEL_HEADER,
 )
 from earth_similarity_explorer.shared import ReleaseMetadata
 
@@ -22,7 +29,11 @@ from earth_similarity_explorer.shared import ReleaseMetadata
 # FIXTURES
 @pytest.fixture
 def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
-    """Start the API on one tiny area named test with 3 stage-1 means and 2 stage-2 codes."""
+    """Start the API on one tiny area named test with 3 stage-1 means, 2 stage-2 codes and one code tile of 2 × 2 pixels.
+
+    The tile's top row holds the pairs (0, 0) and (1, 1), its bottom row a pixel outside
+    the area and the pair (2, 0). The raster's top-left corner lies at 0, 20 m.
+    """
     # Stage-1 means that point east, north and west, and two short stage-2 codes that
     # point east and north
     codebook: np.ndarray = np.zeros(shape=(5, len(EMBEDDING_BANDS)), dtype=np.float32)
@@ -30,14 +41,14 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
     metadata: ReleaseMetadata = ReleaseMetadata(
         epsg=32632,
         west=0.0,
-        north=100.0,
+        north=20.0,
         pixel_size_m=10.0,
-        width=10,
-        height=10,
+        width=2,
+        height=2,
         stage1_codes=3,
         stage2_codes=2,
         stage2_bits=1,
-        tile_size_px=500,
+        tile_size_px=2,
         tiles=[[(0, 0)]],
         inverse_length_min=0.9,
         inverse_length_max=1.1,
@@ -51,6 +62,22 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
     )
     (release_dir / RELEASE_METADATA_FILE).write_text(
         data=metadata.model_dump_json(), encoding="utf-8"
+    )
+    # The codes (2 bands × 2 × 2) of the only tile, with the same inverse length byte for
+    # every pixel
+    level_dir: Path = release_dir / CODE_TILES_DIR / "0"
+    level_dir.mkdir(parents=True)
+    (level_dir / "0_0.png").write_bytes(
+        data=encode_code_tile(
+            packed_ids=pack_code_ids(
+                codes=np.array(
+                    object=[[[0, 1], [CODES_NODATA, 2]], [[0, 1], [CODES_NODATA, 0]]],
+                    dtype=np.uint16,
+                ),
+                stage2_bits=1,
+            ),
+            inverse_length_bytes=np.full(shape=(2, 2), fill_value=12, dtype=np.uint8),
+        )
     )
 
     # The lifespan loads the releases from tmp_path instead of data/release
@@ -105,5 +132,63 @@ def test_similar_rejects_code_pairs_outside_the_codebook(
 ) -> None:
     """Searches in an unknown area or for codes the codebook doesn't have return an error status."""
     response: Response = client.get(url=url)
+
+    assert response.status_code == status_code
+
+
+def test_similar_to_selection_scores_the_codes_against_the_mean_of_its_pixels(
+    client: TestClient,
+) -> None:
+    """A selection returns the scores of every code against the mean of its pixels' unit approximations, and names the level read in a header."""
+    # The top row selects an east pixel (1.1, 0) and a north pixel (0, 1.1), whose mean
+    # points north-east. The stage-1 means then score 0.707, 0.707 and −0.707 (bound 1),
+    # the stage-2 codes 0.0707 and 0.0707 (bound 0.1), so the levels are
+    # (1 ± 0.707) / 2 · 65535
+    response: Response = client.post(
+        url="/areas/test/similar",
+        json={
+            "type": "MultiPolygon",
+            "coordinates": [[[[0, 10], [20, 10], [20, 20], [0, 20], [0, 10]]]],
+        },
+    )
+
+    assert response.headers[SELECTION_LEVEL_HEADER] == "0"
+    levels: np.ndarray = np.frombuffer(buffer=response.content, dtype=SCORE_DTYPE)
+    assert levels.tolist() == [55938, 55938, 9597, 55938, 55938]
+
+
+@pytest.mark.parametrize(
+    argnames=("url", "coordinates", "status_code"),
+    argvalues=[
+        # An area without a release
+        (
+            "/areas/nowhere/similar",
+            [[[[0, 10], [20, 10], [20, 20], [0, 20], [0, 10]]]],
+            404,
+        ),
+        # A polygon beyond the raster, which reaches into no tile
+        (
+            "/areas/test/similar",
+            [[[[100, 100], [200, 100], [200, 200], [100, 200], [100, 100]]]],
+            422,
+        ),
+        # A polygon around the tile's only pixel outside the area
+        (
+            "/areas/test/similar",
+            [[[[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]]],
+            422,
+        ),
+    ],
+)
+def test_similar_to_selection_rejects_selections_without_pixels_of_a_loaded_area(
+    client: TestClient,
+    url: str,
+    coordinates: list[list[list[list[float]]]],
+    status_code: int,
+) -> None:
+    """A selection in an unknown area, or one that holds no pixel of the area, returns an error status instead of scores."""
+    response: Response = client.post(
+        url=url, json={"type": "MultiPolygon", "coordinates": coordinates}
+    )
 
     assert response.status_code == status_code

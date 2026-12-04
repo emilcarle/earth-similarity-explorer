@@ -132,6 +132,9 @@ SELECTION_MAX_VERTICES: int = 10_000
 # read more coarsely instead of refused
 SELECTION_MAX_PIXELS: int = 1_000_000
 SELECTION_MAX_TILES: int = 30
+# The response to a selection names the pyramid level the API read in this header, so the
+# page can load the same tiles for the selection's points
+SELECTION_LEVEL_HEADER: str = "X-Selection-Level"
 # The sampling stage draws the evaluation pixels, the pilot, the scan codes and the
 # random numbers of the sample pools with this seed, so a rerun draws the same pixels
 SAMPLING_SEED: int = 0

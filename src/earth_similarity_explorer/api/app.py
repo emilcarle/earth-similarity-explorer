@@ -13,13 +13,24 @@ import numpy as np
 from fastapi import FastAPI, HTTPException, Query, Response, status
 from pydantic import BaseModel
 
-from earth_similarity_explorer.api.search import encode_scores, score_codes
+from earth_similarity_explorer.api.search import (
+    encode_scores,
+    get_selection_query,
+    score_codes,
+)
+from earth_similarity_explorer.api.selection import (
+    Selection,
+    choose_selection_level,
+    find_selected_pixels,
+    get_code_weights,
+)
 from earth_similarity_explorer.settings import (
     CODEBOOK_BIN_FILE,
     CODEBOOK_DTYPE,
     EMBEDDING_BANDS,
     RELEASE_DIR,
     RELEASE_METADATA_FILE,
+    SELECTION_LEVEL_HEADER,
 )
 from earth_similarity_explorer.shared import ReleaseMetadata
 
@@ -42,8 +53,9 @@ class Health(BaseModel):
 # LOADING
 @dataclass(frozen=True)
 class LoadedArea:
-    """Everything the API keeps in memory for one area."""
+    """Everything the API keeps in memory for one area, and where it reads the area's code tiles."""
 
+    release_dir: Path
     metadata: ReleaseMetadata
     # The codebook in ID order, the stage-1 means (K1 × 64) and the stage-2 codes (K2 × 64)
     stage1_means: np.ndarray
@@ -64,6 +76,7 @@ def load_area(release_dir: Path) -> LoadedArea:
     )
     # Split the stage-1 means (first K1 rows) from the stage-2 codes (the rest)
     return LoadedArea(
+        release_dir=release_dir,
         metadata=metadata,
         stage1_means=codebook[: metadata.stage1_codes],
         stage2_codes=codebook[metadata.stage1_codes :],
@@ -94,6 +107,26 @@ def get_area(area: str) -> LoadedArea:
             status_code=status.HTTP_404_NOT_FOUND, detail=f"Unknown area: {area}"
         )
     return loaded
+
+
+def build_score_response(loaded: LoadedArea, query_vector: np.ndarray) -> Response:
+    """Return the similarity of every stage-1 code and then every stage-2 code to a query, as a binary response."""
+    # Score every code against the query and send the stage-1 scores, then the stage-2
+    # scores, each on its own bound
+    stage1_scores, stage2_scores = score_codes(
+        stage1_means=loaded.stage1_means,
+        stage2_codes=loaded.stage2_codes,
+        query_vector=query_vector,
+    )
+    return Response(
+        content=encode_scores(
+            scores=stage1_scores, score_bound=loaded.metadata.stage1_score_bound
+        )
+        + encode_scores(
+            scores=stage2_scores, score_bound=loaded.metadata.stage2_score_bound
+        ),
+        media_type="application/octet-stream",
+    )
 
 
 # ENDPOINTS
@@ -130,20 +163,55 @@ def similar(
             detail=f"Area {area} has no code pair ({stage1_code}, {stage2_code})",
         )
 
-    # Score every code and send the stage-1 scores, then the stage-2 scores, each on
-    # its own bound
-    stage1_scores, stage2_scores = score_codes(
-        stage1_means=loaded.stage1_means,
-        stage2_codes=loaded.stage2_codes,
-        stage1_code=stage1_code,
-        stage2_code=stage2_code,
+    # Score every code against the clicked pixel's approximation (its stage-1 mean plus
+    # its stage-2 code)
+    return build_score_response(
+        loaded=loaded,
+        query_vector=loaded.stage1_means[stage1_code]
+        + loaded.stage2_codes[stage2_code],
     )
-    return Response(
-        content=encode_scores(
-            scores=stage1_scores, score_bound=loaded.metadata.stage1_score_bound
+
+
+@app.post(path="/areas/{area}/similar")
+def similar_to_selection(area: str, selection: Selection) -> Response:
+    """Return the similarity of every stage-1 code and then every stage-2 code to the mean of the selected pixels, with the pyramid level read in a header."""
+    loaded: LoadedArea = get_area(area=area)
+    # Read the codes and inverse lengths of the selected pixels at the finest level
+    # within the budgets
+    level: int = choose_selection_level(
+        metadata=loaded.metadata, geometry=selection.geometry
+    )
+    stage1_codes, stage2_codes, inverse_lengths = find_selected_pixels(
+        release_dir=loaded.release_dir,
+        metadata=loaded.metadata,
+        geometry=selection.geometry,
+        level=level,
+    )
+    # Refuse a selection without a pixel of the area, whose mean has no direction
+    if len(inverse_lengths) == 0:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="The selection holds no pixel of the area",
         )
-        + encode_scores(
-            scores=stage2_scores, score_bound=loaded.metadata.stage2_score_bound
+
+    # Score every code against the mean of the selected pixels' unit approximations,
+    # summed per code from the inverse lengths of its pixels
+    response: Response = build_score_response(
+        loaded=loaded,
+        query_vector=get_selection_query(
+            stage1_means=loaded.stage1_means,
+            stage2_codes=loaded.stage2_codes,
+            stage1_weights=get_code_weights(
+                codes=stage1_codes,
+                inverse_lengths=inverse_lengths,
+                code_count=loaded.metadata.stage1_codes,
+            ),
+            stage2_weights=get_code_weights(
+                codes=stage2_codes,
+                inverse_lengths=inverse_lengths,
+                code_count=loaded.metadata.stage2_codes,
+            ),
         ),
-        media_type="application/octet-stream",
     )
+    response.headers[SELECTION_LEVEL_HEADER] = str(level)
+    return response
