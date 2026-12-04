@@ -1,4 +1,4 @@
-"""Reading an area's code tiles, the PNGs that hold each pixel's two codes and its inverse length."""
+"""Functions for reading code tiles, the PNGs that hold each pixel's two codes and its inverse length."""
 
 from io import BytesIO
 from pathlib import Path

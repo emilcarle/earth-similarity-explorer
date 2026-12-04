@@ -13,7 +13,7 @@ from rasterio.transform import from_origin
 from shapely.geometry import shape
 from shapely.geometry.base import BaseGeometry
 
-from earth_similarity_explorer.api.code_tiles import (
+from earth_similarity_explorer.api.tiles import (
     decode_inverse_lengths,
     read_code_tile,
     split_code_ids,

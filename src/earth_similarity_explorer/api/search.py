@@ -45,3 +45,11 @@ def encode_scores(scores: np.ndarray, score_bound: float) -> bytes:
         a=(clipped + score_bound) / (2 * score_bound) * SCORE_LEVEL_MAX
     )
     return levels.astype(dtype=SCORE_DTYPE).tobytes()
+
+
+def decode_scores(encoded_scores: bytes, score_bound: float) -> np.ndarray:
+    """Turn two bytes per score back into the score they stand for, as the web page does."""
+    # Read the 16-bit integers (0 to 65535)
+    levels: np.ndarray = np.frombuffer(buffer=encoded_scores, dtype=SCORE_DTYPE)
+    # Map 0…65535 back to −bound…bound
+    return levels / SCORE_LEVEL_MAX * 2 * score_bound - score_bound

@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from earth_similarity_explorer.api.code_tiles import decode_code_tile, split_code_ids
+from earth_similarity_explorer.api.tiles import decode_code_tile, split_code_ids
 from earth_similarity_explorer.pipeline.stages.release import (
     encode_code_tile,
     pack_code_ids,

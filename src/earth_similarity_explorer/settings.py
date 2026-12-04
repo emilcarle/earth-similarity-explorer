@@ -142,7 +142,17 @@ SELECTION_LEVEL_HEADER: str = "X-Selection-Level"
 # whose tiles hold at most this many pixels (inside and outside the area). A fixed count
 # keeps the slider equally accurate for areas of every size and bounds the memory each
 # area takes (Upper Bavaria is counted at level 2, 66 tiles with 11 million pixels)
-SHARE_MAX_TILE_PIXELS: int = 20_000_000
+SLIDER_MAX_TILE_PIXELS: int = 20_000_000
+# The slider's positions stand for shares of the area on a log scale, from the whole area
+# down to SLIDER_MIN_SHARE in SLIDER_STEPS_PER_DECADE steps per factor of ten (401
+# positions). The API sends one threshold per position and the page picks them by
+# position, so web/src/settings.ts holds the same two values. ALWAYS CHANGE BOTH FILES
+# TOGETHER, or the slider shows thresholds for the wrong shares.
+SLIDER_MIN_SHARE: float = 1e-4
+SLIDER_STEPS_PER_DECADE: int = 100
+# The API finds each position's threshold in a histogram of the area's similarities with
+# this many bins, about 0.00002 wide for a query whose similarities span −0.2 to 1
+SLIDER_HISTOGRAM_BINS: int = 65_536
 # The sampling stage draws the evaluation pixels, the pilot, the scan codes and the
 # random numbers of the sample pools with this seed, so a rerun draws the same pixels
 SAMPLING_SEED: int = 0

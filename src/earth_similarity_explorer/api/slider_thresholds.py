@@ -5,12 +5,18 @@ from pathlib import Path
 
 import numpy as np
 
-from earth_similarity_explorer.api.code_tiles import (
+from earth_similarity_explorer.api.tiles import (
     decode_inverse_lengths,
     read_code_tile,
     split_code_ids,
 )
-from earth_similarity_explorer.settings import NO_SEGMENT_ID, SHARE_MAX_TILE_PIXELS
+from earth_similarity_explorer.settings import (
+    NO_SEGMENT_ID,
+    SLIDER_HISTOGRAM_BINS,
+    SLIDER_MAX_TILE_PIXELS,
+    SLIDER_MIN_SHARE,
+    SLIDER_STEPS_PER_DECADE,
+)
 from earth_similarity_explorer.shared import ReleaseMetadata
 
 
@@ -24,15 +30,15 @@ class PixelCounts:
     pixel_counts: np.ndarray
 
 
-def choose_share_level(metadata: ReleaseMetadata) -> int:
-    """Return the finest pyramid level whose code tiles hold at most SHARE_MAX_TILE_PIXELS pixels."""
+def choose_slider_level(metadata: ReleaseMetadata) -> int:
+    """Return the finest pyramid level whose code tiles hold at most SLIDER_MAX_TILE_PIXELS pixels."""
     for level, tiles in enumerate(metadata.tiles):
         # Count every pixel of the level's tiles, also those outside the area, since the
         # area's own pixels are known only once the tiles are read
-        if len(tiles) * metadata.tile_size_px**2 <= SHARE_MAX_TILE_PIXELS:
+        if len(tiles) * metadata.tile_size_px**2 <= SLIDER_MAX_TILE_PIXELS:
             return level
     # The coarsest level holds the whole raster in one tile, so it is within the budget
-    # unless SHARE_MAX_TILE_PIXELS is set below one tile's pixels
+    # unless SLIDER_MAX_TILE_PIXELS is set below one tile's pixels
     return len(metadata.tiles) - 1
 
 
@@ -66,3 +72,28 @@ def count_code_combinations(
         ),
         pixel_counts=pixel_counts,
     )
+
+
+def get_slider_thresholds(
+    similarities: np.ndarray, pixel_counts: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return for each slider position the strictest similarity threshold that highlights at least the position's share of the area."""
+    # The share each position stands for, from the whole area down to SLIDER_MIN_SHARE in
+    # equal steps on a log scale (401 positions)
+    step_count: int = round(-np.log10(SLIDER_MIN_SHARE) * SLIDER_STEPS_PER_DECADE)
+    position_shares: np.ndarray = np.logspace(
+        start=0, stop=np.log10(SLIDER_MIN_SHARE), num=step_count + 1
+    )
+    # Count the area's pixels in narrow bins of similarity (weighted by the pixels of each
+    # combination of codes and inverse length)
+    bin_pixels, bin_edges = np.histogram(
+        a=similarities, bins=SLIDER_HISTOGRAM_BINS, weights=pixel_counts
+    )
+    # Calculate the share of the area at or above each bin's lower edge, from the most
+    # similar bin down, so the shares grow
+    shares_from_top: np.ndarray = np.cumsum(a=bin_pixels[::-1]) / pixel_counts.sum()
+    lower_edges_from_top: np.ndarray = bin_edges[:-1][::-1]
+    # Find for each position the first bin from the top whose lower edge highlights at
+    # least the position's share
+    bins_reached: np.ndarray = np.searchsorted(a=shares_from_top, v=position_shares)
+    return lower_edges_from_top[bins_reached], shares_from_top[bins_reached]

@@ -8,8 +8,9 @@ import pytest
 from earth_similarity_explorer.api import slider_thresholds as slider_thresholds_module
 from earth_similarity_explorer.api.slider_thresholds import (
     PixelCounts,
-    choose_share_level,
+    choose_slider_level,
     count_code_combinations,
+    get_slider_thresholds,
 )
 from earth_similarity_explorer.pipeline.stages.release import (
     encode_code_tile,
@@ -54,7 +55,7 @@ def build_metadata(tiles: list[list[tuple[int, int]]]) -> ReleaseMetadata:
         (3, 2),
     ],
 )
-def test_share_level_is_the_finest_whose_tiles_fit_the_budget(
+def test_slider_level_is_the_finest_whose_tiles_fit_the_budget(
     max_tile_pixels: int, expected_level: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The pixels are counted at the finest level whose tiles hold at most the budget's pixels, or at the coarsest level if none does."""
@@ -64,11 +65,11 @@ def test_share_level_is_the_finest_whose_tiles_fit_the_budget(
     )
     monkeypatch.setattr(
         target=slider_thresholds_module,
-        name="SHARE_MAX_TILE_PIXELS",
+        name="SLIDER_MAX_TILE_PIXELS",
         value=max_tile_pixels,
     )
 
-    assert choose_share_level(metadata=metadata) == expected_level
+    assert choose_slider_level(metadata=metadata) == expected_level
 
 
 def test_combinations_count_the_area_pixels_with_each_codes_and_inverse_length(
@@ -109,3 +110,33 @@ def test_combinations_count_the_area_pixels_with_each_codes_and_inverse_length(
         actual=combinations.inverse_lengths, desired=[0.91, 1.155, 0.91]
     )
     np.testing.assert_array_equal(actual=combinations.pixel_counts, desired=[3, 1, 2])
+
+
+def test_slider_thresholds_highlight_the_smallest_share_at_least_each_positions() -> (
+    None
+):
+    """Each slider position's threshold highlights the smallest share of the area that is at least the position's share, and reports the share it actually highlights."""
+    # Four similarities on 5, 195, 1,800 and 8,000 of 10,000 pixels, so 0.05 %, 2 %, 20 %
+    # and 100 % of the area lie at or above them
+    similarities: np.ndarray = np.array(object=[0.9, 0.5, 0.1, -0.3])
+    pixel_counts: np.ndarray = np.array(object=[5, 195, 1_800, 8_000])
+
+    thresholds, highlighted_shares = get_slider_thresholds(
+        similarities=similarities, pixel_counts=pixel_counts
+    )
+
+    # Positions 0, 100, 200 and 400 stand for 100 %, 10 %, 1 % and 0.01 %. The 5 most
+    # similar pixels share one similarity, so 0.01 % highlights all of them (0.05 %).
+    assert len(thresholds) == 401
+    np.testing.assert_allclose(
+        actual=highlighted_shares[[0, 100, 200, 400]],
+        desired=[1.0, 0.2, 0.02, 0.0005],
+    )
+    # Every threshold highlights exactly the share reported for it
+    np.testing.assert_allclose(
+        actual=[
+            pixel_counts[similarities >= threshold].sum() / pixel_counts.sum()
+            for threshold in thresholds
+        ],
+        desired=highlighted_shares,
+    )

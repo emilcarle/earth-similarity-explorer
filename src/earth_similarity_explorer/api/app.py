@@ -26,7 +26,7 @@ from earth_similarity_explorer.api.selection import (
 )
 from earth_similarity_explorer.api.slider_thresholds import (
     PixelCounts,
-    choose_share_level,
+    choose_slider_level,
     count_code_combinations,
 )
 from earth_similarity_explorer.settings import (
@@ -93,7 +93,7 @@ def load_area(release_dir: Path) -> LoadedArea:
         combinations=count_code_combinations(
             release_dir=release_dir,
             metadata=metadata,
-            level=choose_share_level(metadata=metadata),
+            level=choose_slider_level(metadata=metadata),
         ),
     )
 
