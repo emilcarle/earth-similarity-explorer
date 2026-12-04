@@ -1,10 +1,13 @@
 import type { Layer } from "@deck.gl/core";
 import { LayerExtension } from "@deck.gl/core";
+import { PointCloudLayer } from "@deck.gl/layers";
 import type { Device, Texture } from "@luma.gl/core";
+import { Geometry, Model } from "@luma.gl/engine";
 import type { ShaderModule } from "@luma.gl/shadertools";
 import type { ReleaseMetadata } from "./release";
 import {
   CLOUD_MIN_BRIGHTNESS,
+  CLOUD_MIN_POINT_PX,
   CLOUD_SATURATION,
   CODE_TEXTURE_WIDTH,
   HIGHLIGHT_COLOR,
@@ -12,10 +15,11 @@ import {
   SCORE_LEVEL_MAX,
 } from "./settings";
 
-// This extension adds GPU code to a PointCloudLayer of a selection's pixels. It places
-// each point at the sum of its stage-1 and its stage-2 code's cloud position plus its
-// offset within the pixels of its code pair, and colours it by the latest search like the
-// map, the clicked code pair and the highlight over the point's true colour.
+// This extension adds GPU code to a SquarePointCloudLayer of a selection's pixels. It
+// places each point at the sum of its stage-1 and its stage-2 code's cloud position plus
+// its offset within the pixels of its code pair, draws it as a square of its pixel's
+// ground size, and colours it by the latest search like the map, the clicked code pair
+// and the highlight over the point's true colour.
 
 /** The extra props a layer with this extension takes. */
 export type CloudExtensionProps = {
@@ -34,6 +38,8 @@ export type CloudExtensionProps = {
   queryCodes: [number, number] | null;
   // Scene metres that a cloud position of 1 stands for
   halfWidth: number;
+  // Side of a point's square in scene metres, its pixel's width on the map
+  pixelSize: number;
 };
 
 type Vec4 = [number, number, number, number];
@@ -43,6 +49,7 @@ type CloudUniforms = {
   queryColor: Vec4;
   threshold: number;
   halfWidth: number;
+  pixelSize: number;
   stage1ScoreBound: number;
   stage2ScoreBound: number;
   stage1Count: number;
@@ -64,6 +71,7 @@ layout(std140) uniform cloudUniforms {
   vec4 queryColor;
   float threshold;
   float halfWidth;
+  float pixelSize;
   float stage1ScoreBound;
   float stage2ScoreBound;
   int stage1Count;
@@ -99,8 +107,13 @@ const cloudModule = {
   name: "cloud",
   vs,
   inject: {
-    // Runs for every point after deck.gl has placed it on the screen. The point's size is
-    // added afterwards, so replacing its position moves the whole point.
+    // The square's corners are placed with its position below, so deck.gl adds no size
+    // of its own
+    "vs:DECKGL_FILTER_SIZE": /* glsl */ `
+      size = vec3(0.0);
+    `,
+    // Runs for every corner of every point's square after deck.gl has placed the point on
+    // the screen, and replaces where the corner lies
     "vs:DECKGL_FILTER_GL_POSITION": /* glsl */ `
       // Add the positions of the point's stage-1 code and stage-2 code (the stage-2 codes
       // follow the stage-1 codes in the texture) and the point's offset within its code
@@ -112,7 +125,25 @@ const cloudModule = {
         + texelFetch(cloud_positions, cloud_texel(cloud.stage1Count + stage2Code), 0).xyz
         + instanceStackOffsets
       ) * cloud.halfWidth;
-      position = project_position_to_clipspace(cloudPosition, vec3(0.0), vec3(0.0));
+      vec4 centre = project_position_to_clipspace(cloudPosition, vec3(0.0), vec3(0.0));
+      // The square's side in screen pixels, its pixel's ground size as seen at its depth,
+      // at least CLOUD_MIN_POINT_PX. deck.gl's sizes in pixels hold at the camera's focal
+      // distance, and a point at depth w appears focalDistance / w times as large.
+      float sidePixels = max(
+        project_size_to_pixel(cloud.pixelSize) * project.focalDistance / centre.w,
+        ${CLOUD_MIN_POINT_PX.toFixed(1)}
+      );
+      // Move this corner from the centre by half the side (geometry.uv is ±1 at the
+      // corners). Multiplied by w / focalDistance, the GPU's division by the depth w leaves
+      // exactly sidePixels on screen for every point, near or far.
+      position = centre;
+      position.xy += project_pixel_size_to_clipspace(geometry.uv * sidePixels / 2.0)
+        * centre.w / project.focalDistance;
+    `,
+    // A square needs no round cut-out, which the layer's fragment shader makes where this
+    // value lies beyond 1 from the centre
+    "vs:#main-end": /* glsl */ `
+      unitPosition = vec2(0.0);
     `,
     // The clicked code pair and the highlight over the point's true colour, as on the map
     "vs:DECKGL_FILTER_COLOR": /* glsl */ `
@@ -151,6 +182,7 @@ const cloudModule = {
     queryColor: "vec4<f32>",
     threshold: "f32",
     halfWidth: "f32",
+    pixelSize: "f32",
     stage1ScoreBound: "f32",
     stage2ScoreBound: "f32",
     stage1Count: "i32",
@@ -182,6 +214,7 @@ export class CloudExtension extends LayerExtension {
     searched: false,
     queryCodes: null,
     halfWidth: 1,
+    pixelSize: 1,
   };
 
   /** Add the cloud module to the layer's shaders. */
@@ -211,6 +244,7 @@ export class CloudExtension extends LayerExtension {
       searched,
       queryCodes,
       halfWidth,
+      pixelSize,
     } = this.props;
     if (
       !release ||
@@ -221,12 +255,17 @@ export class CloudExtension extends LayerExtension {
       return;
     }
     this.setShaderModuleProps({
+      // The points keep their true colour. deck.gl lights a point cloud with default lights
+      // whose highlight moves with the camera, also with the layer's material set to false
+      // (which keeps the material's defaults), while an unlit material skips the lighting.
+      gouraudMaterial: { unlit: true },
       cloud: {
         cloud_positions: positionTexture,
         cloud_stage1Scores: stage1ScoreTexture,
         cloud_stage2Scores: stage2ScoreTexture,
         threshold,
         halfWidth,
+        pixelSize,
         stage1ScoreBound: release.stage1_score_bound,
         stage2ScoreBound: release.stage2_score_bound,
         stage1Count: release.stage1_codes,
@@ -264,4 +303,33 @@ export function createPositionTexture(
   });
   texture.writeData(data);
   return texture;
+}
+
+/** A PointCloudLayer whose points are squares instead of circles, for CloudExtension to size and place. */
+export class SquarePointCloudLayer<
+  ExtraProps extends object = object,
+> extends PointCloudLayer<unknown, ExtraProps> {
+  static layerName = "SquarePointCloudLayer";
+
+  /** Return the layer's model with a square of two triangles from −1 to 1 as each point's shape. */
+  protected _getModel(): Model {
+    // The square's corners as x, y, z, the lower-right triangle and then the upper-left
+    const corners = [
+      -1, -1, 0, 1, -1, 0, 1, 1, 0, -1, -1, 0, 1, 1, 0, -1, 1, 0,
+    ];
+    // The rest as in PointCloudLayer, one square drawn per point. deck.gl's own shader
+    // assembler adds the DECKGL_FILTER functions that the layer's shaders call, also when
+    // this model comes from another bundle of luma.gl than deck.gl's.
+    return new Model(this.context.device, {
+      ...this.getShaders(),
+      shaderAssembler: this.context.shaderAssembler,
+      id: this.props.id,
+      bufferLayout: this.getAttributeManager()?.getBufferLayouts(),
+      geometry: new Geometry({
+        topology: "triangle-list",
+        attributes: { positions: new Float32Array(corners) },
+      }),
+      isInstanced: true,
+    });
+  }
 }

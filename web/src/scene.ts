@@ -1,14 +1,24 @@
-import type { OrbitViewState, PickingInfo, Viewport } from "@deck.gl/core";
+import type {
+  Layer,
+  OrbitViewState,
+  PickingInfo,
+  Viewport,
+} from "@deck.gl/core";
 import { Deck, OrbitView } from "@deck.gl/core";
 import {
   BitmapLayer,
+  LineLayer,
   PathLayer,
-  PointCloudLayer,
   PolygonLayer,
   SolidPolygonLayer,
+  TextLayer,
 } from "@deck.gl/layers";
 import type { Device } from "@luma.gl/core";
-import { CloudExtension, type CloudExtensionProps } from "./cloud";
+import {
+  CloudExtension,
+  type CloudExtensionProps,
+  SquarePointCloudLayer,
+} from "./cloud";
 import { CodeExtension, type CodeExtensionProps } from "./codes";
 import {
   getImageryCorners,
@@ -21,7 +31,10 @@ import type { ReleaseMetadata } from "./release";
 import type { Ring } from "./selection";
 import {
   BACKGROUND_COLOR,
-  CLOUD_POINT_SIZE_PX,
+  CLOUD_AXIS_COLOR,
+  CLOUD_AXIS_FONT,
+  CLOUD_AXIS_LABEL_COLOR,
+  CLOUD_AXIS_LABEL_SIZE_PX,
   LASSO_COLOR,
   LASSO_FILL_OPACITY,
   MAP_ROTATION_X,
@@ -299,20 +312,69 @@ export function buildCloudData(points: CloudPoints): CloudData {
   };
 }
 
-/** The selected pixels as points placed in the cloud by the cloud extension. */
+/** The selected pixels as squares placed and sized in the cloud by the cloud extension. */
 export function cloudLayer(
   data: CloudData,
   props: CloudExtensionProps,
-): PointCloudLayer<unknown, CloudExtensionProps> {
-  return new PointCloudLayer<unknown, CloudExtensionProps>({
+): SquarePointCloudLayer<CloudExtensionProps> {
+  return new SquarePointCloudLayer<CloudExtensionProps>({
     id: "cloud",
     data,
-    pointSize: CLOUD_POINT_SIZE_PX,
-    // The points keep their true colour, without shading by a light
-    material: false,
     // Clicks report which point was hit
     pickable: true,
     extensions: [new CloudExtension()],
     ...props,
   });
+}
+
+/** One of the cloud's axes, from its negative to its positive end, with its label. */
+type CloudAxis = {
+  from: [number, number, number];
+  to: [number, number, number];
+  label: string;
+};
+
+/** The cloud's three axes through its centre from −1 to +1 (halfWidth scene metres), each labelled at its positive end with the share of the selection's variance it explains. */
+export function cloudAxesLayers(
+  halfWidth: number,
+  explainedVariance: number[],
+): Layer[] {
+  // The first, second and third principal component run along x, y and z
+  const axes: CloudAxis[] = explainedVariance.map((share, i) => {
+    const end: [number, number, number] = [0, 0, 0];
+    end[i] = halfWidth;
+    return {
+      from: [-end[0], -end[1], -end[2]],
+      to: end,
+      label: `PC${i + 1} · ${Math.round(share * 100)} %`,
+    };
+  });
+  return [
+    // The cloud's points in front of an axis hide it, which shows the depth
+    new LineLayer<CloudAxis>({
+      id: "cloud-axes",
+      data: axes,
+      getSourcePosition: (axis) => axis.from,
+      getTargetPosition: (axis) => axis.to,
+      getColor: CLOUD_AXIS_COLOR,
+      widthUnits: "pixels",
+      getWidth: 1,
+    }),
+    // The labels stay readable in front of the points, just beyond each positive end
+    new TextLayer<CloudAxis>({
+      id: "cloud-axis-labels",
+      data: axes,
+      getPosition: (axis) => axis.to,
+      getText: (axis) => axis.label,
+      getColor: CLOUD_AXIS_LABEL_COLOR,
+      getSize: CLOUD_AXIS_LABEL_SIZE_PX,
+      getTextAnchor: "start",
+      getAlignmentBaseline: "center",
+      getPixelOffset: [6, 0],
+      fontFamily: CLOUD_AXIS_FONT,
+      // The font's characters are taken from the labels, which hold a middle dot
+      characterSet: "auto",
+      parameters: { depthCompare: "always" },
+    }),
+  ];
 }

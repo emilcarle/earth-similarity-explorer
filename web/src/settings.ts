@@ -59,8 +59,15 @@ export const CLOUD_ROTATION_X = 30;
 // page draws ±1 as this share of the code raster's half-width, so the cloud is about as
 // wide as the map.
 export const CLOUD_HALF_WIDTH_SHARE = 0.8;
-// Diameter of a point in the cloud in screen pixels
-export const CLOUD_POINT_SIZE_PX = 2;
+// Smallest side of a point's square in the cloud in screen pixels. A square is its pixel's
+// ground size, which at the first camera is far smaller.
+export const CLOUD_MIN_POINT_PX = 2;
+// Colour of the cloud's axes, the colour of their labels, the labels' size in screen
+// pixels and their font (the page's own)
+export const CLOUD_AXIS_COLOR: [number, number, number] = [120, 130, 140];
+export const CLOUD_AXIS_LABEL_COLOR: [number, number, number] = [210, 215, 220];
+export const CLOUD_AXIS_LABEL_SIZE_PX = 12;
+export const CLOUD_AXIS_FONT = "system-ui, sans-serif";
 // The slider's positions stand for shares of the area on a log scale, from the whole area
 // down to SLIDER_MIN_SHARE in SLIDER_STEPS_PER_DECADE steps per factor of ten (401
 // positions). The API sends one threshold per position and the page picks them by

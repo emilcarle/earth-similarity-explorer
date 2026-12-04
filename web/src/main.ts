@@ -44,6 +44,7 @@ import {
   backgroundLayer,
   buildCloudData,
   type CloudData,
+  cloudAxesLayers,
   cloudLayer,
   codeTileLayer,
   createScene,
@@ -153,12 +154,15 @@ async function main(): Promise<void> {
   let loadTimer: number | undefined;
   // The part of the map plane in view, the cloud's selection when nothing is drawn
   let view: Bounds = rasterBounds;
-  // The cloud while it is shown, its points and the position of every code, and the map's
-  // camera to return to. Every cloud request gets the next number, like searches.
+  // The cloud while it is shown, its points, the position of every code, the width of its
+  // pixels and its axes' explained variance, and the map's camera to return to. Every
+  // cloud request gets the next number, like searches.
   let cloud: {
     data: CloudData;
     codes: Float32Array;
     positionTexture: Texture;
+    pixelSize: number;
+    explainedVariance: number[];
   } | null = null;
   let mapCamera: OrbitViewState | null = null;
   let latestCloud = 0;
@@ -256,7 +260,9 @@ async function main(): Promise<void> {
             searched,
             queryCodes,
             halfWidth: cloudHalfWidth,
+            pixelSize: cloud.pixelSize,
           }),
+          ...cloudAxesLayers(cloudHalfWidth, cloud.explainedVariance),
         ],
       });
       return;
@@ -509,11 +515,14 @@ async function main(): Promise<void> {
     }
 
     // Keep the map's camera to return to, stop drawing, and look at the cloud from the
-    // side, turning it with a drag
+    // side, turning it with a drag. A level-L pixel is 2^L full-resolution pixels wide.
+    const pixelSize = metadata.pixel_size_m * 2 ** result.level;
     cloud = {
       data: buildCloudData(points),
       codes: points.codes,
       positionTexture: createPositionTexture(readyDevice, result.positions),
+      pixelSize,
+      explainedVariance: result.explainedVariance,
     };
     mapCamera = scene.getCamera();
     drawing = false;
@@ -523,8 +532,6 @@ async function main(): Promise<void> {
     setDragMode(deck, "orbit");
     scene.setCamera(areaViewState(rasterBounds, CLOUD_ROTATION_X));
     render();
-    // A level-L pixel is 2^L full-resolution pixels wide
-    const pixelSize = metadata.pixel_size_m * 2 ** result.level;
     const variance = result.explainedVariance
       .map((share) => `${Math.round(share * 100)} %`)
       .join(", ");
