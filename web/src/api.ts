@@ -2,6 +2,7 @@ import type { ReleaseMetadata } from "./release";
 import type { Selection } from "./selection";
 import {
   API_URL,
+  CLOUD_EXPLAINED_VARIANCE_HEADER,
   SELECTION_LEVEL_HEADER,
   SLIDER_BREAKS_HEADER,
   SLIDER_SHARE_POSITIONS,
@@ -18,6 +19,17 @@ export type Scores = {
 export type SearchResult = {
   scores: Scores;
   slider: SliderTable;
+};
+
+/** The answer to one cloud request. */
+export type CloudResult = {
+  // Three 16-bit floats (x, y, z) per stage-1 code and then per stage-2 code, kept as
+  // their raw bits, which the GPU reads as half floats
+  positions: Uint16Array;
+  // Share of the selection's variance along each of the three axes
+  explainedVariance: number[];
+  // The pyramid level the API read the selection at
+  level: number;
 };
 
 /** Send a request to the search API, and fail with its message if it answers with an error. */
@@ -102,4 +114,41 @@ export async function fetchSelectionSearch(
     ...(await readSearchResult(response, release)),
     level: Number(response.headers.get(SELECTION_LEVEL_HEADER)),
   };
+}
+
+/** Read a cloud response, three 16-bit floats per stage-1 code and then per stage-2 code, with the explained variance and the level read from its headers. */
+export async function readCloudResult(
+  response: Response,
+  release: ReleaseMetadata,
+): Promise<CloudResult> {
+  const buffer = await response.arrayBuffer();
+  // Three positions of two bytes per code. A different length means the API serves
+  // another release than the page loaded.
+  const codeCount = release.stage1_codes + release.stage2_codes;
+  if (buffer.byteLength !== 3 * 2 * codeCount) {
+    throw new Error("The cloud answer doesn't match the page's release");
+  }
+  return {
+    positions: new Uint16Array(buffer),
+    explainedVariance: (
+      response.headers.get(CLOUD_EXPLAINED_VARIANCE_HEADER) ?? ""
+    )
+      .split(",")
+      .map(Number),
+    level: Number(response.headers.get(SELECTION_LEVEL_HEADER)),
+  };
+}
+
+/** Ask the API for the cloud of a selection, the position of every code from a PCA of the selected pixels. */
+export async function fetchCloud(
+  area: string,
+  selection: Selection,
+  release: ReleaseMetadata,
+): Promise<CloudResult> {
+  const response = await request(`/areas/${area}/cloud`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(selection),
+  });
+  return readCloudResult(response, release);
 }

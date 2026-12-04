@@ -172,20 +172,19 @@ export function getImageryCorners(
   ];
 }
 
-/** Download an imagery tile from EOX and put it on the GPU, unless the signal stops it. */
-export async function loadImageryTile(
-  device: Device,
+/** Download an imagery tile from EOX, unless the signal stops it. */
+function downloadImageryTile(
   z: number,
   x: number,
   y: number,
-  signal: AbortSignal,
-): Promise<ImageryTile> {
+  signal?: AbortSignal,
+): Promise<Blob> {
   const url = EOX_TILE_URL.replace("{z}", `${z}`)
     .replace("{x}", `${x}`)
     .replace("{y}", `${y}`);
   // Wait for a free place in the queue, then download, retrying failed requests with
   // growing delays. A stopped request fails at once and frees its place.
-  const image = await imageryRequests(() =>
+  return imageryRequests(() =>
     pRetry(
       async () => {
         const response = await fetch(url, { signal });
@@ -204,8 +203,20 @@ export async function loadImageryTile(
       },
     ),
   );
+}
+
+/** Download an imagery tile from EOX and put it on the GPU, unless the signal stops it. */
+export async function loadImageryTile(
+  device: Device,
+  z: number,
+  x: number,
+  y: number,
+  signal: AbortSignal,
+): Promise<ImageryTile> {
   // Decode the JPEG off the main thread
-  const bitmap = await createImageBitmap(image);
+  const bitmap = await createImageBitmap(
+    await downloadImageryTile(z, x, y, signal),
+  );
   // Linear filtering blends neighbouring pixels when a tile is drawn larger or smaller
   // than its pixels
   const texture = device.createTexture({
@@ -218,4 +229,29 @@ export async function loadImageryTile(
   texture.copyExternalImage({ image: bitmap });
   bitmap.close();
   return { z, x, y, texture };
+}
+
+/** Download an imagery tile from EOX and return its pixels, to read the colour of single points. */
+export async function loadImageryPixels(
+  z: number,
+  x: number,
+  y: number,
+): Promise<ImageData> {
+  const bitmap = await createImageBitmap(await downloadImageryTile(z, x, y));
+  // Draw the tile on a canvas of its own size, which hands back its pixels as RGBA bytes
+  const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext(
+    "2d",
+  );
+  if (!context) {
+    throw new Error("The browser has no 2D canvas");
+  }
+  context.drawImage(bitmap, 0, 0);
+  // A closed bitmap reports a size of 0, so the canvas gives the size
+  bitmap.close();
+  return context.getImageData(
+    0,
+    0,
+    context.canvas.width,
+    context.canvas.height,
+  );
 }

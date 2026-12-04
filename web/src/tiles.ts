@@ -114,15 +114,14 @@ export function findEmptyTiles(
   return empty;
 }
 
-/** Load a code tile from the release onto the GPU, keeping its PNG for clicks. */
-export async function loadCodeTile(
-  device: Device,
+/** Download a code tile's PNG from the release. */
+export async function fetchCodeTile(
   area: string,
   level: number,
   col: number,
   row: number,
-  signal: AbortSignal,
-): Promise<CodeTile> {
+  signal?: AbortSignal,
+): Promise<ArrayBuffer> {
   const response = await fetch(
     `${RELEASE_URL}/${area}/codes/${getTileKey(level, col, row)}.png`,
     { signal },
@@ -132,7 +131,19 @@ export async function loadCodeTile(
       `Code tile ${getTileKey(level, col, row)} answered ${response.status}`,
     );
   }
-  const png = await response.arrayBuffer();
+  return response.arrayBuffer();
+}
+
+/** Load a code tile from the release onto the GPU, keeping its PNG for clicks. */
+export async function loadCodeTile(
+  device: Device,
+  area: string,
+  level: number,
+  col: number,
+  row: number,
+  signal: AbortSignal,
+): Promise<CodeTile> {
+  const png = await fetchCodeTile(area, level, col, row, signal);
   const texture = await createTileTexture(device, png);
   return { level, col, row, texture, png };
 }

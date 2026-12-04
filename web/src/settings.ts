@@ -49,19 +49,18 @@ export const MAX_BACKDROP_TILES = 32;
 // The API sends each score as a 16-bit level, with minus the stage's score bound as 0 and
 // plus the bound as this value
 export const SCORE_LEVEL_MAX = 65535;
-// The cloud still colours by one score byte per segment, with −1 as 0 and 1 as this value
-export const SCORE_BYTE_MAX = 255;
 // The score and position textures hold one texel per code in rows of this many codes
 export const CODE_TEXTURE_WIDTH = 4096;
-// The API sends each cloud position as one byte per axis, with the centre of the cloud
-// at 128 and the edge of its range at 128 ± 127
-export const POSITION_BYTE_CENTRE = 128;
-export const POSITION_BYTE_HALF_RANGE = 127;
-// Spread (standard deviation) of each point's random offset in the cloud, as a share of
-// the cloud's half-width, so a segment shows as a little cloud of its pixels
-export const CLOUD_JITTER = 0.02;
 // Camera tilt (rotationX in degrees) on the map, which looks straight down
 export const MAP_ROTATION_X = 90;
+// Camera tilt when the cloud is shown, which looks at it from the side and above
+export const CLOUD_ROTATION_X = 30;
+// The API scales a cloud so that nearly all its points lie within ±1 on each axis. The
+// page draws ±1 as this share of the code raster's half-width, so the cloud is about as
+// wide as the map.
+export const CLOUD_HALF_WIDTH_SHARE = 0.8;
+// Diameter of a point in the cloud in screen pixels
+export const CLOUD_POINT_SIZE_PX = 2;
 // The slider's positions stand for shares of the area on a log scale, from the whole area
 // down to SLIDER_MIN_SHARE in SLIDER_STEPS_PER_DECADE steps per factor of ten (401
 // positions). The API sends one threshold per position and the page picks them by
@@ -92,9 +91,9 @@ export const SLIDER_BREAKS_HEADER = "Slider-Breaks";
 // in this response header, separated by commas
 export const CLOUD_EXPLAINED_VARIANCE_HEADER = "Explained-Variance";
 
-// The cloud still colours points that are not highlighted in this colour (red, green, blue
+// Colour of the cloud's points whose imagery tile couldn't be loaded (red, green, blue
 // from 0 to 255)
-export const AREA_COLOR: [number, number, number] = [62, 68, 74];
+export const NO_IMAGERY_COLOR: [number, number, number] = [62, 68, 74];
 // Colours of highlighted pixels and of the pixels with the clicked code pair. Other pixels
 // of the area show the imagery.
 export const HIGHLIGHT_COLOR: [number, number, number] = [224, 103, 157];

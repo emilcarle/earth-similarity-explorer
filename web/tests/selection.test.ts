@@ -4,6 +4,7 @@ import {
   addLassoPoint,
   buildSelection,
   findLassoProblem,
+  getViewRing,
   type Ring,
 } from "../src/selection";
 import {
@@ -145,5 +146,31 @@ test.each([
   "a lasso joins the drawn polygons only with 3 vertices and within the API's caps ($problem)",
   ({ rings, lasso, problem }) => {
     expect(findLassoProblem(rings, lasso)).toBe(problem);
+  },
+);
+
+test.each([
+  // A view over the raster's top-right corner gives the part of the raster in it
+  {
+    view: [50, 50, 300, 300],
+    expected: [
+      [50, 50],
+      [100, 50],
+      [100, 100],
+      [50, 100],
+    ],
+  },
+  // A view beside the raster gives nothing
+  { view: [200, 0, 300, 100], expected: null },
+])(
+  "the cloud of the view selects the part of the raster in view",
+  ({ view, expected }) => {
+    // A raster from −100 to 100 m in both directions
+    const ring = getViewRing(
+      view as [number, number, number, number],
+      [-100, -100, 100, 100],
+    );
+
+    expect(ring).toEqual(expected);
   },
 );
