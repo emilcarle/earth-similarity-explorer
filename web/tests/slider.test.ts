@@ -11,18 +11,20 @@ import {
   getSliderPosition,
   getSliderValue,
   getThreshold,
+  listSliderBreaks,
   listSliderTicks,
   type SliderTable,
 } from "../src/slider";
 
 // HELPER FUNCTIONS
 
-/** Return a slider table whose threshold and share at position p are p / 1000 and 1 / (p + 1). */
+/** Return a slider table whose threshold and share at position p are p / 1000 and 1 / (p + 1), with breaks at positions 63 and 169. */
 function buildTable(): SliderTable {
   const positions = Array.from({ length: SLIDER_SHARE_POSITIONS }, (_, p) => p);
   return {
     thresholds: Float32Array.from(positions, (p) => p / 1000),
     shares: Float32Array.from(positions, (p) => 1 / (p + 1)),
+    breaks: [63, 169],
   };
 }
 
@@ -93,4 +95,16 @@ test("the slider runs from nothing at the left to the whole area at the right, l
   expect(ticks[0].offset).toBe(1);
   expect(ticks[2].offset).toBeCloseTo(201 / 401, 12);
   expect(ticks[4].offset).toBeCloseTo(1 / 401, 12);
+});
+
+test("a search's natural breaks become marks at their slider positions that say what they highlight, and there are none before a search", () => {
+  const marks = listSliderBreaks(buildTable());
+
+  expect(marks.map((mark) => mark.position)).toEqual([63, 169]);
+  // Position 63 is 401 − 63 = 338 values from the left end of 401
+  expect(marks[0].offset).toBeCloseTo(338 / 401, 12);
+  expect(marks[1].text).toBe(
+    "Natural break at 0.588 % of the area · similarity\u00a0≥\u00a00.1690",
+  );
+  expect(listSliderBreaks(null)).toEqual([]);
 });

@@ -3,6 +3,7 @@ import type { Selection } from "./selection";
 import {
   API_URL,
   SELECTION_LEVEL_HEADER,
+  SLIDER_BREAKS_HEADER,
   SLIDER_SHARE_POSITIONS,
 } from "./settings";
 import type { SliderTable } from "./slider";
@@ -35,7 +36,7 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
   return response;
 }
 
-/** Read a search response, the stage-1 and stage-2 score levels and then the slider's thresholds and shares. */
+/** Read a search response, the stage-1 and stage-2 score levels and then the slider's thresholds and shares, and the slider positions of the natural breaks from its header. */
 export async function readSearchResult(
   response: Response,
   release: ReleaseMetadata,
@@ -55,6 +56,11 @@ export async function readSearchResult(
   const levels = new Uint16Array(buffer, 0, codeCount);
   // A Float32Array must start at a multiple of 4 bytes, so the table gets its own copy
   const table = new Float32Array(buffer.slice(scoreBytes));
+  // The breaks are positions separated by commas, and the header is empty without one
+  const breaks = (response.headers.get(SLIDER_BREAKS_HEADER) ?? "")
+    .split(",")
+    .filter((position) => position !== "")
+    .map(Number);
   return {
     scores: {
       stage1: levels.subarray(0, release.stage1_codes),
@@ -63,6 +69,7 @@ export async function readSearchResult(
     slider: {
       thresholds: table.subarray(0, SLIDER_SHARE_POSITIONS),
       shares: table.subarray(SLIDER_SHARE_POSITIONS),
+      breaks,
     },
   };
 }

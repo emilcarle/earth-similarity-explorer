@@ -4,6 +4,7 @@ import {
   getSliderPosition,
   getSliderValue,
   listSliderTicks,
+  type SliderBreak,
 } from "./slider";
 
 /** Return the element with this id, which index.html must contain. */
@@ -45,6 +46,30 @@ export function initShareSlider(onChange: (position: number) => void): number {
     }),
   );
   return start;
+}
+
+/** Show a search's natural breaks as marks above the slider, each moving the slider to its position when clicked. */
+export function showShareBreaks(
+  breaks: SliderBreak[],
+  onSelect: (position: number) => void,
+): void {
+  const slider = getElement<HTMLInputElement>("share");
+  getElement("share-breaks").replaceChildren(
+    ...breaks.map((sliderBreak) => {
+      const mark = document.createElement("button");
+      mark.type = "button";
+      // The text shows as a tooltip and names the mark for screen readers
+      mark.title = sliderBreak.text;
+      mark.setAttribute("aria-label", sliderBreak.text);
+      // style.css places each mark by its offset, like the labels under the track
+      mark.style.setProperty("--offset", String(sliderBreak.offset));
+      mark.addEventListener("click", () => {
+        slider.value = String(getSliderValue(sliderBreak.position));
+        onSelect(sliderBreak.position);
+      });
+      return mark;
+    }),
+  );
 }
 
 /** Show next to the slider what its position highlights. */

@@ -12,6 +12,7 @@ import { createScoreTexture } from "./codes";
 import {
   initDrawButtons,
   initShareSlider,
+  showShareBreaks,
   showShareLabel,
   showStatus,
 } from "./controls";
@@ -52,7 +53,12 @@ import {
   MAX_CACHED_TILES,
   TILE_LOAD_DELAY_MS,
 } from "./settings";
-import { describePosition, getThreshold, type SliderTable } from "./slider";
+import {
+  describePosition,
+  getThreshold,
+  listSliderBreaks,
+  type SliderTable,
+} from "./slider";
 import {
   type CodeTile,
   chooseLevel,
@@ -98,11 +104,13 @@ async function main(): Promise<void> {
   let latestSearch = 0;
   // The slider's position, and the latest search's threshold and share at every position
   let sliderTable: SliderTable | null = null;
-  let sliderPosition = initShareSlider((position) => {
+  // A move of the slider or a click on one of its breaks picks another threshold
+  const moveSlider = (position: number) => {
     sliderPosition = position;
     showShareLabel(describePosition(sliderPosition, sliderTable));
     render();
-  });
+  };
+  let sliderPosition = initShareSlider(moveSlider);
   showShareLabel(describePosition(sliderPosition, sliderTable));
   // Loaded tiles, and the pyramid level, imagery zoom and tiles the current view needs
   const onError = (error: unknown) => showStatus(`${error}`);
@@ -283,6 +291,7 @@ async function main(): Promise<void> {
     // The slider keeps its position, which now stands for this search's thresholds
     sliderTable = result.slider;
     showShareLabel(describePosition(sliderPosition, sliderTable));
+    showShareBreaks(listSliderBreaks(sliderTable), moveSlider);
     searched = true;
     queryCodes = codes;
     render();
@@ -385,6 +394,7 @@ async function main(): Promise<void> {
     queryCodes = null;
     sliderTable = null;
     showShareLabel(describePosition(sliderPosition, sliderTable));
+    showShareBreaks(listSliderBreaks(sliderTable), moveSlider);
     render();
     showStatus(
       drawing

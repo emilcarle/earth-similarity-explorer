@@ -10,10 +10,18 @@ import {
 // On screen the slider runs the other way, from nothing at the left to the whole area at
 // the right, so a move to the right highlights more.
 
-/** The similarity threshold of every slider position with a share, and the share of the area each one highlights, for one search. */
+/** The similarity threshold of every slider position with a share, the share of the area each one highlights, and the positions of the natural breaks in the similarities, for one search. */
 export type SliderTable = {
   thresholds: Float32Array;
   shares: Float32Array;
+  breaks: number[];
+};
+
+/** A mark on the slider at one of a search's natural breaks, with its position, where it sits along the track and what it highlights. */
+export type SliderBreak = {
+  position: number;
+  offset: number;
+  text: string;
 };
 
 /** A label under the slider, with its text and where it sits along the track (0 at the left end, 1 at the right end). */
@@ -32,14 +40,18 @@ export function getSliderPosition(value: number): number {
   return SLIDER_SHARE_POSITIONS - value;
 }
 
+/** Return where the thumb stands along the track at a position, 0 at the left end and 1 at the right end. */
+export function getSliderOffset(position: number): number {
+  return getSliderValue(position) / SLIDER_SHARE_POSITIONS;
+}
+
 /** Return a label for every factor of ten of the share, from the whole area down to the smallest share. */
 export function listSliderTicks(): SliderTick[] {
   const decades = Math.round(Math.log10(1 / SLIDER_MIN_SHARE));
   return Array.from({ length: decades + 1 }, (_, decade) => ({
     // Powers of ten as percentages, which JavaScript writes exactly (100, 10, … 0.01)
     text: `${10 ** (2 - decade)} %`,
-    offset:
-      getSliderValue(decade * SLIDER_STEPS_PER_DECADE) / SLIDER_SHARE_POSITIONS,
+    offset: getSliderOffset(decade * SLIDER_STEPS_PER_DECADE),
   }));
 }
 
@@ -88,4 +100,13 @@ export function describePosition(
   // line when the label wraps.
   const similarity = table.thresholds[position].toFixed(4);
   return `${formatShare(table.shares[position])} of the area · similarity\u00a0≥\u00a0${similarity}`;
+}
+
+/** Return a mark for each natural break of the latest search, and none before a search. */
+export function listSliderBreaks(table: SliderTable | null): SliderBreak[] {
+  return (table?.breaks ?? []).map((position) => ({
+    position,
+    offset: getSliderOffset(position),
+    text: `Natural break at ${describePosition(position, table)}`,
+  }));
 }
