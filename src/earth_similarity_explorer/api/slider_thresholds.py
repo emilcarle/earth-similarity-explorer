@@ -97,3 +97,14 @@ def get_slider_thresholds(
     # least the position's share
     bins_reached: np.ndarray = np.searchsorted(a=shares_from_top, v=position_shares)
     return lower_edges_from_top[bins_reached], shares_from_top[bins_reached]
+
+
+def get_combination_similarities(
+    combinations: PixelCounts, stage1_scores: np.ndarray, stage2_scores: np.ndarray
+) -> np.ndarray:
+    """Return how similar the pixels of each combination of codes and inverse length are to the query."""
+    # Add the scores of the two codes and multiply by the inverse length
+    return (
+        stage1_scores[combinations.stage1_codes]
+        + stage2_scores[combinations.stage2_codes]
+    ) * combinations.inverse_lengths

@@ -1,4 +1,7 @@
-// Fixed values of the web page, in one place like settings.py in the Python package
+// Fixed values of the web page, in one place like settings.py in the Python package.
+// Values the API also uses are repeated from settings.py, and tests/test_shared_settings.py
+// checks that both files hold the same ones. Write those as plain numbers or strings, so
+// the test can read them.
 
 // The dev server forwards this path to the search API (see vite.config.ts)
 export const API_URL = "/api";
@@ -7,8 +10,8 @@ export const RELEASE_URL = "/release";
 // The area the page shows
 export const AREA_ID = "upper-bavaria";
 // A code tile packs each pixel's two codes into 24 bits (R, G, B), and the largest value
-// marks pixels outside the area
-export const NO_CODE_ID = 2 ** 24 - 1;
+// (2^24 − 1) marks pixels outside the area
+export const NO_CODE_ID = 16_777_215;
 // The page loads the coarsest pyramid level whose pixels appear at most this many screen
 // pixels wide. Finer than the screen, so small features keep a pixel when zoomed out.
 export const MAX_TILE_PIXEL_WIDTH_PX = 0.5;
@@ -63,6 +66,13 @@ export const MAP_ROTATION_X = 90;
 // above 1, which highlights nothing. It starts at the default.
 export const THRESHOLD_STEP = 0.001;
 export const DEFAULT_THRESHOLD = 0.8;
+// The slider's positions stand for shares of the area on a log scale, from the whole area
+// down to SLIDER_MIN_SHARE in SLIDER_STEPS_PER_DECADE steps per factor of ten (401
+// positions). The API sends one threshold per position and the page picks them by
+// position, so settings.py holds the same two values. ALWAYS CHANGE BOTH FILES TOGETHER,
+// or the slider shows thresholds for the wrong shares.
+export const SLIDER_MIN_SHARE = 1e-4;
+export const SLIDER_STEPS_PER_DECADE = 100;
 
 // A selection holds at most this many polygons and vertices in all its rings, the caps
 // the API checks

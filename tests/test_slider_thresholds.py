@@ -10,6 +10,7 @@ from earth_similarity_explorer.api.slider_thresholds import (
     PixelCounts,
     choose_slider_level,
     count_code_combinations,
+    get_combination_similarities,
     get_slider_thresholds,
 )
 from earth_similarity_explorer.pipeline.stages.release import (
@@ -140,3 +141,23 @@ def test_slider_thresholds_highlight_the_smallest_share_at_least_each_positions(
         ],
         desired=highlighted_shares,
     )
+
+
+def test_combination_similarity_is_its_two_scores_times_its_inverse_length() -> None:
+    """The similarity of a combination's pixels is the score of its stage-1 code plus the score of its stage-2 code, times its inverse length."""
+    # The combinations (1, 0, 1.1) and (0, 1, 0.9)
+    combinations: PixelCounts = PixelCounts(
+        stage1_codes=np.array(object=[1, 0]),
+        stage2_codes=np.array(object=[0, 1]),
+        inverse_lengths=np.array(object=[1.1, 0.9]),
+        pixel_counts=np.array(object=[4, 2]),
+    )
+
+    similarities: np.ndarray = get_combination_similarities(
+        combinations=combinations,
+        stage1_scores=np.array(object=[0.5, 0.9]),
+        stage2_scores=np.array(object=[0.01, -0.02]),
+    )
+
+    # (0.9 + 0.01) · 1.1 and (0.5 − 0.02) · 0.9
+    np.testing.assert_allclose(actual=similarities, desired=[1.001, 0.432])

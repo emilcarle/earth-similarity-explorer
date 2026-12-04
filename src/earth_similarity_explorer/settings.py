@@ -7,6 +7,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # FIXED VALUES are identical on every machine and change only by a code change.
 # As plain constants instead of Settings fields they are readable without .env
 # (e.g. in CI) and no environment variable can override them.
+# Values the web page also uses are repeated in web/src/settings.ts, and
+# tests/test_shared_settings.py checks that both files hold the same ones.
 
 # Project files and folders, relative to the project root, where DVC runs every stage
 PARAMS_PATH: Path = Path("params.yaml")
@@ -153,6 +155,10 @@ SLIDER_STEPS_PER_DECADE: int = 100
 # The API finds each position's threshold in a histogram of the area's similarities with
 # this many bins, about 0.00002 wide for a query whose similarities span −0.2 to 1
 SLIDER_HISTOGRAM_BINS: int = 65_536
+# After the scores the API sends the threshold of every slider position and then the
+# share each one highlights, as float32 in little-endian byte order (the order a
+# browser's Float32Array reads)
+SLIDER_DTYPE: str = "<f4"
 # The sampling stage draws the evaluation pixels, the pilot, the scan codes and the
 # random numbers of the sample pools with this seed, so a rerun draws the same pixels
 SAMPLING_SEED: int = 0

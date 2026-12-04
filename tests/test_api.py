@@ -26,6 +26,7 @@ from earth_similarity_explorer.settings import (
     SELECTION_LEVEL_HEADER,
     SELECTION_MAX_BODY_BYTES,
     SELECTION_MAX_POLYGONS,
+    SLIDER_DTYPE,
 )
 from earth_similarity_explorer.shared import ReleaseMetadata
 
@@ -115,8 +116,37 @@ def test_similar_returns_the_stage1_then_the_stage2_scores_as_16_bit_integers(
     )
 
     assert response.headers["content-type"] == "application/octet-stream"
-    levels: np.ndarray = np.frombuffer(buffer=response.content, dtype=SCORE_DTYPE)
+    levels: np.ndarray = np.frombuffer(
+        buffer=response.content, dtype=SCORE_DTYPE, count=5
+    )
     assert levels.tolist() == [0, 32768, 65535, 0, 32768]
+
+
+def test_similar_ends_with_the_slider_thresholds_and_their_shares_of_the_area(
+    client: TestClient,
+) -> None:
+    """After the scores a search returns the slider's 401 thresholds and then the 401 shares of the area they highlight, as float32."""
+    # The same click as above. With the inverse length 0.9094 (byte 12) the area's three
+    # pixels (0, 0), (1, 1) and (2, 0) have the similarities (−1 − 0.1) · 0.9094, 0 and
+    # (1 − 0.1) · 0.9094, so a third of the area lies at the top.
+    response: Response = client.get(
+        url="/areas/test/similar", params={"stage1_code": 2, "stage2_code": 0}
+    )
+
+    # The table follows the 5 scores of 2 bytes each
+    table: np.ndarray = np.frombuffer(
+        buffer=response.content, dtype=SLIDER_DTYPE, offset=10
+    )
+    assert len(table) == 2 * 401
+    thresholds, highlighted_shares = table[:401], table[401:]
+    # The first position highlights the whole area from the lowest similarity, the last
+    # the most similar third
+    np.testing.assert_allclose(
+        actual=thresholds[[0, 400]], desired=[-1.1 * 0.9094, 0.9 * 0.9094], atol=1e-4
+    )
+    np.testing.assert_allclose(
+        actual=highlighted_shares[[0, 400]], desired=[1, 1 / 3], rtol=1e-6
+    )
 
 
 @pytest.mark.parametrize(
@@ -157,7 +187,9 @@ def test_similar_to_selection_scores_the_codes_against_the_mean_of_its_pixels(
     )
 
     assert response.headers[SELECTION_LEVEL_HEADER] == "0"
-    levels: np.ndarray = np.frombuffer(buffer=response.content, dtype=SCORE_DTYPE)
+    levels: np.ndarray = np.frombuffer(
+        buffer=response.content, dtype=SCORE_DTYPE, count=5
+    )
     assert levels.tolist() == [55938, 55938, 9597, 55938, 55938]
 
 

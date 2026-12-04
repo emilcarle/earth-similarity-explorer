@@ -14,6 +14,7 @@ from fastapi import FastAPI, HTTPException, Query, Response, status
 from pydantic import BaseModel
 
 from earth_similarity_explorer.api.search import (
+    decode_scores,
     encode_scores,
     get_selection_query,
     score_codes,
@@ -28,6 +29,8 @@ from earth_similarity_explorer.api.slider_thresholds import (
     PixelCounts,
     choose_slider_level,
     count_code_combinations,
+    get_combination_similarities,
+    get_slider_thresholds,
 )
 from earth_similarity_explorer.settings import (
     CODEBOOK_BIN_FILE,
@@ -37,6 +40,7 @@ from earth_similarity_explorer.settings import (
     RELEASE_METADATA_FILE,
     SELECTION_LEVEL_HEADER,
     SELECTION_MAX_BODY_BYTES,
+    SLIDER_DTYPE,
 )
 from earth_similarity_explorer.shared import ReleaseMetadata
 
@@ -125,21 +129,42 @@ def get_area(area: str) -> LoadedArea:
 
 
 def build_score_response(loaded: LoadedArea, query_vector: np.ndarray) -> Response:
-    """Return the similarity of every stage-1 code and then every stage-2 code to a query, as a binary response."""
-    # Score every code against the query and send the stage-1 scores, then the stage-2
+    """Return the similarity of every stage-1 code and then every stage-2 code to a query, followed by the similarity slider's threshold and highlighted share at every position, as a binary response."""
+    # Score every code against the query and encode the stage-1 scores and the stage-2
     # scores, each on its own bound
     stage1_scores, stage2_scores = score_codes(
         stage1_means=loaded.stage1_means,
         stage2_codes=loaded.stage2_codes,
         query_vector=query_vector,
     )
-    return Response(
-        content=encode_scores(
-            scores=stage1_scores, score_bound=loaded.metadata.stage1_score_bound
-        )
-        + encode_scores(
-            scores=stage2_scores, score_bound=loaded.metadata.stage2_score_bound
+    encoded_stage1_scores: bytes = encode_scores(
+        scores=stage1_scores, score_bound=loaded.metadata.stage1_score_bound
+    )
+    encoded_stage2_scores: bytes = encode_scores(
+        scores=stage2_scores, score_bound=loaded.metadata.stage2_score_bound
+    )
+    # Find the slider's thresholds from the scores as the page decodes them, so each
+    # threshold highlights on the page the share it was found for
+    thresholds, highlighted_shares = get_slider_thresholds(
+        similarities=get_combination_similarities(
+            combinations=loaded.combinations,
+            stage1_scores=decode_scores(
+                encoded_scores=encoded_stage1_scores,
+                score_bound=loaded.metadata.stage1_score_bound,
+            ),
+            stage2_scores=decode_scores(
+                encoded_scores=encoded_stage2_scores,
+                score_bound=loaded.metadata.stage2_score_bound,
+            ),
         ),
+        pixel_counts=loaded.combinations.pixel_counts,
+    )
+    # Send the scores, then the thresholds, then the shares
+    return Response(
+        content=encoded_stage1_scores
+        + encoded_stage2_scores
+        + thresholds.astype(dtype=SLIDER_DTYPE).tobytes()
+        + highlighted_shares.astype(dtype=SLIDER_DTYPE).tobytes(),
         media_type="application/octet-stream",
     )
 
