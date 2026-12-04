@@ -1,5 +1,6 @@
 """Tests for the similarity slider's thresholds and the shares of the area they highlight."""
 
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -10,10 +11,12 @@ from earth_similarity_explorer.api.slider_thresholds import (
     PixelCounts,
     choose_slider_level,
     count_code_combinations,
+    find_bend_breaks,
+    find_valley_breaks,
     get_combination_similarities,
     get_similarity_histogram,
-    get_slider_breaks,
     get_slider_thresholds,
+    space_slider_breaks,
 )
 from earth_similarity_explorer.pipeline.stages.release import (
     encode_code_tile,
@@ -162,7 +165,7 @@ def test_slider_thresholds_highlight_the_smallest_share_at_least_each_positions(
         (1, 0, 4, []),
     ],
 )
-def test_slider_breaks_are_deep_valleys_within_the_shares_a_break_may_have(
+def test_valley_breaks_are_deep_valleys_within_the_shares_a_break_may_have(
     bulk_pixels: int, gap_pixels: int, top_pixels: int, expected_positions: list[int]
 ) -> None:
     """A valley in the area's similarities deep enough to count is a break at the slider position of the share above it, and a shallow valley or one outside the shares a break may have isn't."""
@@ -180,8 +183,47 @@ def test_slider_breaks_are_deep_valleys_within_the_shares_a_break_may_have(
     )
 
     np.testing.assert_array_equal(
-        actual=get_slider_breaks(bin_pixels=bin_pixels), desired=expected_positions
+        actual=find_valley_breaks(bin_pixels=bin_pixels), desired=expected_positions
     )
+
+
+@pytest.mark.parametrize(
+    argnames=("pixel_counts_by_similarity", "expected_positions"),
+    argvalues=[
+        # 660 pixels per similarity below 0.6 and a plateau of 10 above, 1 % of the area.
+        # The bend lies a few bins into the plateau, 2 positions past 1 %.
+        (lambda similarities: np.where(similarities < 0.6, 660, 10), [202]),
+        # A straight fall by 4 factors of ten never stops falling
+        (lambda similarities: np.round(10 ** (6 - 4 * similarities)), []),
+    ],
+)
+def test_bend_breaks_are_where_the_pixels_stop_falling(
+    pixel_counts_by_similarity: Callable[[np.ndarray], np.ndarray],
+    expected_positions: list[int],
+) -> None:
+    """Where the area's pixels counted by similarity stop falling, as a small group of similar pixels begins, is a break, and a steady fall has none."""
+    # 100,000 similarities from 0 to 1 in even steps
+    similarities: np.ndarray = np.linspace(start=0, stop=1, num=100_000, endpoint=False)
+
+    bin_pixels, _ = get_similarity_histogram(
+        similarities=similarities,
+        pixel_counts=pixel_counts_by_similarity(similarities),
+    )
+
+    np.testing.assert_array_equal(
+        actual=find_bend_breaks(bin_pixels=bin_pixels), desired=expected_positions
+    )
+
+
+def test_breaks_too_close_to_a_stronger_one_are_left_out() -> None:
+    """A break closer than the minimum gap to a break before it in the list (a valley before a bend, a stronger break before a weaker one) is left out, and the rest come from the least similar up."""
+    # 105 lies 5 positions from 100 and 92 lies 8 from it, while 130 lies exactly the
+    # minimum gap of 10 from 120
+    spaced_positions: np.ndarray = space_slider_breaks(
+        break_positions=np.array(object=[100, 105, 120, 92, 130])
+    )
+
+    np.testing.assert_array_equal(actual=spaced_positions, desired=[100, 120, 130])
 
 
 def test_combination_similarity_is_its_two_scores_times_its_inverse_length() -> None:

@@ -160,7 +160,7 @@ def test_similar_names_the_slider_positions_of_its_natural_breaks_in_a_header(
     # top third is at position 48 (log10 of 3, times 100), the one below the top two
     # thirds is left out as more than half of the area.
     monkeypatch.setattr(
-        target=slider_thresholds_module, name="SLIDER_BREAK_MIN_DEPTH", value=0.01
+        target=slider_thresholds_module, name="SLIDER_VALLEY_MIN_DEPTH", value=0.01
     )
 
     response: Response = client.get(

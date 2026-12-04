@@ -155,20 +155,33 @@ SLIDER_STEPS_PER_DECADE: int = 100
 # The API finds each position's threshold in a histogram of the area's similarities with
 # this many bins, about 0.00002 wide for a query whose similarities span −0.2 to 1
 SLIDER_HISTOGRAM_BINS: int = 65_536
-# The slider marks the natural breaks of each search, valleys in the area's similarities
-# where few pixels lie. The API finds them in the histogram's bins merged into this many
-# wider bins (it must divide SLIDER_HISTOGRAM_BINS), about 0.005 of similarity wide
+# The slider marks the natural breaks of each search, where the area's pixels counted by
+# similarity to the query fall into a valley (between two large groups of land cover)
+# or stop falling at a bend (where a small distinct group stands out of the many less
+# similar pixels). The API finds both in the histogram's bins merged into this many wider
+# bins (it must divide SLIDER_HISTOGRAM_BINS), about 0.005 of similarity wide
 SLIDER_BREAK_BINS: int = 256
-# The pixels per merged bin are compared in factors of ten and smoothed with a Gaussian of
-# this many bins, so a valley lasting one or two bins doesn't count as a break
-SLIDER_BREAK_SMOOTHING_BINS: float = 2.0
+# The pixels per merged bin are compared in factors of ten. For valleys they are smoothed
+# with a Gaussian of this many bins, so a valley lasting one or two bins doesn't count
+SLIDER_VALLEY_SMOOTHING_BINS: float = 2.0
 # A valley is a break when it lies at least this many factors of ten below the lower of
 # the two peaks beside it (its prominence). At 0.15 about half of the random clicks on
-# Upper Bavaria showed a break up to SLIDER_BREAK_MAX_SHARE, at 0.5 only clicks on water
-SLIDER_BREAK_MIN_DEPTH: float = 0.15
+# Upper Bavaria showed a valley up to SLIDER_BREAK_MAX_SHARE, at 0.5 only clicks on water
+SLIDER_VALLEY_MIN_DEPTH: float = 0.15
+# A bend is measured as the curvature of the pixel counts smoothed with a Gaussian of this
+# many bins (about 0.02 of similarity), wider than for valleys since the few most similar
+# pixels make the counts wobble at the scale of a few bins
+SLIDER_BEND_SMOOTHING_BINS: float = 5.0
+# A bend is a break when its curvature reaches this many factors of ten per bin squared.
+# On Upper Bavaria a selection on solar panels bent by 0.008 at 0.06 % of the area, and
+# the strongest bend of 9 in 10 random clicks stayed below 0.002
+SLIDER_BEND_MIN_CURVATURE: float = 0.002
 # Breaks with more than this share of the area above them are left out, since they only
 # separate the pixels least like the query from the rest of the area
 SLIDER_BREAK_MAX_SHARE: float = 0.5
+# Breaks lie at least this many slider positions apart, so their marks on the slider stay
+# apart, and a valley wins over a bend and a deeper or sharper break over a weaker one
+SLIDER_BREAK_MIN_GAP: int = 10
 # The response to a search names the slider positions of its breaks in this header,
 # separated by commas and empty when the search has none
 SLIDER_BREAKS_HEADER: str = "Slider-Breaks"
