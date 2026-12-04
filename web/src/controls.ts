@@ -77,6 +77,25 @@ export function showShareLabel(text: string): void {
   getElement("share-label").textContent = text;
 }
 
+/** Switch the draw button off and grey it out, or on again, unpressed. */
+export function enableDrawButton(enabled: boolean): void {
+  const drawButton = getElement<HTMLButtonElement>("draw");
+  drawButton.disabled = !enabled;
+  drawButton.setAttribute("aria-pressed", "false");
+}
+
+/** Set up the cloud button, which asks to show the cloud or the map. */
+export function initCloudButton(onToggle: () => void): void {
+  getElement<HTMLButtonElement>("cloud").addEventListener("click", onToggle);
+}
+
+/** Show on the cloud button whether the cloud is shown, and what a click switches to. */
+export function showCloudButton(cloudShown: boolean): void {
+  const cloudButton = getElement<HTMLButtonElement>("cloud");
+  cloudButton.setAttribute("aria-pressed", String(cloudShown));
+  cloudButton.textContent = cloudShown ? "Show map" : "Show cloud";
+}
+
 /** Set up the draw button, which switches the draw mode on and off, and the clear button, which removes the drawn polygons. */
 export function initDrawButtons(
   onDrawingChange: (drawing: boolean) => void,

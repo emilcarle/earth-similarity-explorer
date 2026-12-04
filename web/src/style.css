@@ -87,13 +87,15 @@ label[for="share"] {
   white-space: nowrap;
 }
 
-/* The draw and clear buttons side by side, the draw button lit while the mode is on */
+/* The draw and clear buttons side by side, the draw button lit while the mode is on, and
+   the cloud button below them */
 #draw-controls {
   display: flex;
   gap: 6px;
 }
 
-#draw-controls button {
+#draw-controls button,
+#cloud {
   flex: 1;
   padding: 4px 8px;
   border: 1px solid #3e444a;
@@ -107,6 +109,17 @@ label[for="share"] {
 #draw-controls button[aria-pressed="true"] {
   border-color: rgb(255 196 64);
   color: rgb(255 196 64);
+}
+
+#cloud[aria-pressed="true"] {
+  border-color: rgb(224 103 157);
+  color: rgb(224 103 157);
+}
+
+/* The draw button is off while the cloud is shown */
+#draw-controls button:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
 /* The sources of the imagery, the embeddings and the boundary, small and muted below the

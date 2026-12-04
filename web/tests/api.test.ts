@@ -1,7 +1,12 @@
 import { expect, test } from "vitest";
-import { readSearchResult } from "../src/api";
+import { readCloudResult, readSearchResult } from "../src/api";
 import type { ReleaseMetadata } from "../src/release";
-import { SLIDER_BREAKS_HEADER, SLIDER_SHARE_POSITIONS } from "../src/settings";
+import {
+  CLOUD_EXPLAINED_VARIANCE_HEADER,
+  SELECTION_LEVEL_HEADER,
+  SLIDER_BREAKS_HEADER,
+  SLIDER_SHARE_POSITIONS,
+} from "../src/settings";
 
 // HELPER FUNCTIONS
 
@@ -53,3 +58,24 @@ test.each([
     expect(result.slider.breaks).toEqual(breaks);
   },
 );
+
+test("a cloud response gives three positions per code, its explained variance and the level read", async () => {
+  // Three half floats for each of the 3 stage-1 and 2 stage-2 codes, as raw bits
+  const positions = Uint16Array.from({ length: 15 }, (_, i) => i);
+  const response = new Response(positions, {
+    headers: {
+      [CLOUD_EXPLAINED_VARIANCE_HEADER]: "0.2998,0.1355,0.0989",
+      [SELECTION_LEVEL_HEADER]: "2",
+    },
+  });
+
+  const result = await readCloudResult(response, release);
+
+  expect([...result.positions]).toEqual([...positions]);
+  expect(result.explainedVariance).toEqual([0.2998, 0.1355, 0.0989]);
+  expect(result.level).toBe(2);
+  // An answer for another number of codes is refused
+  await expect(
+    readCloudResult(new Response(positions.subarray(3)), release),
+  ).rejects.toThrow();
+});

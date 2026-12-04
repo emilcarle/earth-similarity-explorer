@@ -1,0 +1,267 @@
+import { randomLcg, randomNormal } from "d3-random";
+import { decode } from "fast-png";
+import {
+  chooseImageryZoom,
+  findImageryTiles,
+  getImageryKey,
+  loadImageryPixels,
+  type Projection,
+} from "./imagery";
+import type { ReleaseMetadata } from "./release";
+import type { Bounds } from "./scene";
+import { getRingBounds, type Ring } from "./selection";
+import {
+  CLOUD_STACK_SEED,
+  CLOUD_STACK_SPREAD,
+  CLOUD_STACK_SPREAD_MAX,
+  MERCATOR_WORLD_WIDTH_M,
+  NO_CODE_ID,
+  NO_IMAGERY_COLOR,
+} from "./settings";
+import { fetchCodeTile, findVisibleTiles, getTileBounds } from "./tiles";
+
+// The cloud's points are the pixels of a selection, read from the code tiles at the level
+// the API read the selection at. Each point keeps its map position, its two codes and its
+// inverse length, so the GPU can place it in the cloud and highlight it like the map, and
+// an offset that spreads the points sharing a code pair.
+
+/** The pixels of a selection as the cloud's points, each value in point order. */
+export type CloudPoints = {
+  count: number;
+  // Map position (x, y, 0) of each pixel's centre in scene coordinates
+  positions: Float32Array;
+  // Stage-1 and stage-2 code of each pixel
+  codes: Float32Array;
+  // Inverse length of each pixel's approximation
+  inverseLengths: Float32Array;
+  // True colour (red, green, blue, alpha) of each pixel from the imagery
+  colors: Uint8Array;
+  // Random offset (x, y, z) of each pixel from its code pair's place, in cloud units
+  stackOffsets: Float32Array;
+};
+
+/** The selected pixels of one code tile, the points without their colours and offsets. */
+export type SelectedPixels = Omit<CloudPoints, "colors" | "stackOffsets">;
+
+/** Return the pixels of a code tile that belong to the area and whose centres lie inside the drawn polygons. */
+export function findSelectedPixels(
+  png: ArrayBuffer,
+  rings: Ring[],
+  bounds: Bounds,
+  metadata: ReleaseMetadata,
+): SelectedPixels {
+  // Decode the PNG in JavaScript, which keeps every byte as stored
+  const image = decode(png);
+  const { width, height } = image;
+  const [left, , right, top] = bounds;
+  const pixelSize = (right - left) / width;
+  // Fill the polygons on a canvas of the tile's pixels, with scene coordinates turned into
+  // pixel columns (east from the left edge) and rows (south from the top edge)
+  const context = new OffscreenCanvas(width, height).getContext("2d");
+  if (!context) {
+    throw new Error("The browser has no 2D canvas");
+  }
+  context.setTransform(
+    1 / pixelSize,
+    0,
+    0,
+    -1 / pixelSize,
+    -left / pixelSize,
+    top / pixelSize,
+  );
+  // One fill per polygon, so overlapping polygons count once and none cuts a hole
+  for (const ring of rings) {
+    context.beginPath();
+    for (const [x, y] of ring) {
+      context.lineTo(x, y);
+    }
+    context.fill();
+  }
+  // The canvas smooths the polygons' edges, so a pixel counts as inside when at least half
+  // of it is covered, about where its centre lies
+  const coverage = context.getImageData(0, 0, width, height).data;
+
+  // Room for every pixel of the tile, trimmed to the selected ones at the end
+  const positions = new Float32Array(3 * width * height);
+  const codes = new Float32Array(2 * width * height);
+  const inverseLengths = new Float32Array(width * height);
+  let count = 0;
+  for (let row = 0; row < height; row++) {
+    for (let col = 0; col < width; col++) {
+      const pixel = row * width + col;
+      if (coverage[4 * pixel + 3] < 128) {
+        continue;
+      }
+      // Decode the packed ID (R holds the high byte and B the low byte), and skip pixels
+      // outside the area
+      const i = pixel * image.channels;
+      const id =
+        (image.data[i] << 16) | (image.data[i + 1] << 8) | image.data[i + 2];
+      if (id === NO_CODE_ID) {
+        continue;
+      }
+      // The pixel's centre in scene coordinates
+      positions.set(
+        [left + (col + 0.5) * pixelSize, top - (row + 0.5) * pixelSize, 0],
+        3 * count,
+      );
+      // Split the ID into the stage-1 code (high bits) and the stage-2 code (low bits)
+      codes.set(
+        [id >> metadata.stage2_bits, id & ((1 << metadata.stage2_bits) - 1)],
+        2 * count,
+      );
+      // The alpha byte stands for an inverse length on the release's range
+      inverseLengths[count] =
+        metadata.inverse_length_min +
+        (image.data[i + 3] / 255) *
+          (metadata.inverse_length_max - metadata.inverse_length_min);
+      count++;
+    }
+  }
+  return {
+    count,
+    positions: positions.subarray(0, 3 * count),
+    codes: codes.subarray(0, 2 * count),
+    inverseLengths: inverseLengths.subarray(0, count),
+  };
+}
+
+/** Return the colour of the imagery pixel under each point, from imagery tiles of zoom z, or NO_IMAGERY_COLOR where a tile is missing. */
+export function colorPoints(
+  positions: Float32Array,
+  projection: Projection,
+  imagery: Map<string, ImageData>,
+  z: number,
+): Uint8Array {
+  const colors = new Uint8Array((positions.length / 3) * 4);
+  // A tile at zoom z spans the world's width divided by 2^z
+  const tileSpan = MERCATOR_WORLD_WIDTH_M / 2 ** z;
+  for (let point = 0; point < positions.length / 3; point++) {
+    // The point's place in tiles, counted east from the world's west edge and south from
+    // its north edge
+    const [x, y] = projection.toMercator([
+      positions[3 * point],
+      positions[3 * point + 1],
+    ]);
+    const tileX = (x + MERCATOR_WORLD_WIDTH_M / 2) / tileSpan;
+    const tileY = (MERCATOR_WORLD_WIDTH_M / 2 - y) / tileSpan;
+    const tile = imagery.get(
+      getImageryKey(z, Math.floor(tileX), Math.floor(tileY)),
+    );
+    if (!tile) {
+      colors.set([...NO_IMAGERY_COLOR, 255], 4 * point);
+      continue;
+    }
+    // The tile pixel under the point, from its fractional place in the tile
+    const col = Math.floor((tileX % 1) * tile.width);
+    const row = Math.floor((tileY % 1) * tile.height);
+    const i = 4 * (row * tile.width + col);
+    colors.set(
+      [tile.data[i], tile.data[i + 1], tile.data[i + 2], 255],
+      4 * point,
+    );
+  }
+  return colors;
+}
+
+/** Return a random offset for each point that spreads the points of one code pair over a patch whose area grows with their number, in cloud units. */
+export function drawStackOffsets(
+  codes: Float32Array,
+  stage2Count: number,
+): Float32Array {
+  // Count the points of each code pair, numbered as stage-1 code × K2 + stage-2 code
+  const count = codes.length / 2;
+  const pairKeys = new Float64Array(count);
+  const pairPoints = new Map<number, number>();
+  for (let point = 0; point < count; point++) {
+    pairKeys[point] = codes[2 * point] * stage2Count + codes[2 * point + 1];
+    pairPoints.set(pairKeys[point], (pairPoints.get(pairKeys[point]) ?? 0) + 1);
+  }
+  // Draw each offset along x, y and z from a normal distribution with a fixed seed
+  const normal = randomNormal.source(randomLcg(CLOUD_STACK_SEED))();
+  const offsets = new Float32Array(3 * count);
+  for (let point = 0; point < count; point++) {
+    // The standard deviation grows with the square root of the pair's points, so the
+    // patch's area grows with their number (a single point moves by a fraction of a pixel)
+    const spread = Math.min(
+      CLOUD_STACK_SPREAD * Math.sqrt(pairPoints.get(pairKeys[point]) ?? 1),
+      CLOUD_STACK_SPREAD_MAX,
+    );
+    offsets.set(
+      [spread * normal(), spread * normal(), spread * normal()],
+      3 * point,
+    );
+  }
+  return offsets;
+}
+
+/** Read the pixels of a selection from the code tiles of one pyramid level, with their true colour from the imagery and their offsets in the cloud. */
+export async function buildCloudPoints(
+  metadata: ReleaseMetadata,
+  projection: Projection,
+  rasterBounds: Bounds,
+  area: string,
+  rings: Ring[],
+  level: number,
+): Promise<CloudPoints> {
+  // The code tiles the polygons reach into, and their selected pixels
+  const selectionBounds = getRingBounds(rings);
+  const tiles = findVisibleTiles(metadata, level, selectionBounds);
+  const pngs = await Promise.all(
+    tiles.map(([col, row]) => fetchCodeTile(area, level, col, row)),
+  );
+  const parts = pngs.map((png, i) =>
+    findSelectedPixels(
+      png,
+      rings,
+      getTileBounds(metadata, level, tiles[i][0], tiles[i][1]),
+      metadata,
+    ),
+  );
+  // Join the tiles' pixels into one array per value
+  const count = parts.reduce((sum, part) => sum + part.count, 0);
+  const positions = new Float32Array(3 * count);
+  const codes = new Float32Array(2 * count);
+  const inverseLengths = new Float32Array(count);
+  let offset = 0;
+  for (const part of parts) {
+    positions.set(part.positions, 3 * offset);
+    codes.set(part.codes, 2 * offset);
+    inverseLengths.set(part.inverseLengths, offset);
+    offset += part.count;
+  }
+
+  // The imagery at the coarsest EOX zoom whose pixels are at most a code pixel wide (one
+  // screen pixel per code pixel), over the selection. A tile that fails leaves its points
+  // in NO_IMAGERY_COLOR instead of failing the cloud.
+  const z = chooseImageryZoom(
+    projection,
+    -Math.log2(metadata.pixel_size_m * 2 ** level),
+  );
+  const imageryTiles = findImageryTiles(
+    projection,
+    rasterBounds,
+    selectionBounds,
+    z,
+  );
+  const loaded = await Promise.allSettled(
+    imageryTiles.map(([x, y]) => loadImageryPixels(z, x, y)),
+  );
+  const imagery = new Map<string, ImageData>();
+  loaded.forEach((result, i) => {
+    if (result.status === "fulfilled") {
+      imagery.set(
+        getImageryKey(z, imageryTiles[i][0], imageryTiles[i][1]),
+        result.value,
+      );
+    }
+  });
+  return {
+    count,
+    positions,
+    codes,
+    inverseLengths,
+    colors: colorPoints(positions, projection, imagery, z),
+    stackOffsets: drawStackOffsets(codes, metadata.stage2_codes),
+  };
+}

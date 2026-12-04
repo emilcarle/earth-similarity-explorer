@@ -111,20 +111,24 @@ DRIVE_FILES_URL: str = "https://www.googleapis.com/drive/v3/files"
 # bound as this value
 SCORE_DTYPE: str = "<u2"
 SCORE_LEVEL_MAX: int = 65535
-# The API sends each 3D cloud position as one byte per axis. The centre of the cloud
-# becomes 128 and the clipping range becomes 128 ± 127.
-POSITION_BYTE_CENTRE: int = 128
-POSITION_BYTE_HALF_RANGE: int = 127
-# Positions beyond this percentile of all absolute coordinates are clipped, so a few
-# outliers don't squeeze the rest of the cloud together
-POSITION_CLIP_PERCENTILE: float = 99.9
-# The PCA of a cloud is fitted to at most this many randomly drawn segments of the
+# The API sends each coordinate of a 3D cloud position as a 16-bit float in little-endian
+# byte order (the order a browser's Float16Array reads). Within the cloud's radius it is
+# off by at most 0.0005, a third of a screen pixel in a cloud 1,500 pixels wide.
+POSITION_DTYPE: str = "<f2"
+# The API scales a cloud so that this percentile of the selected pixels' coordinates lies
+# within ±1, so a few outliers don't squeeze the rest of the cloud together
+CLOUD_RADIUS_PERCENTILE: float = 99.9
+# The PCA of a cloud is fitted to at most this many randomly drawn pixels of the
 # selection. The fixed seed draws the same ones for the same selection.
 CLOUD_FIT_SAMPLE_SIZE: int = 50_000
 CLOUD_FIT_SEED: int = 0
-# Below this many segments a PCA is degenerate or unstable (a 100 m pan turns its axes),
-# so the API refuses to build a cloud
-CLOUD_MIN_SEGMENTS: int = 100
+# Below this many code pairs the API refuses to build a cloud. Three axes need at least
+# four different vectors, and at 20 pairs only about 1 in 100 drawn fields of 1 to 2 ha
+# is refused, against 9 in 10 at 100 pairs.
+CLOUD_MIN_PAIRS: int = 20
+# The response to a cloud request names the share of the selection's variance along each
+# of its three axes in this header, separated by commas
+CLOUD_EXPLAINED_VARIANCE_HEADER: str = "Explained-Variance"
 # A selection holds at most this many polygons and vertices in all its rings, so a
 # request can't make the API mask with huge geometries
 SELECTION_MAX_POLYGONS: int = 50

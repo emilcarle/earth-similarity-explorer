@@ -1,17 +1,27 @@
 import "./style.css";
-import type { Layer, PickingInfo, Viewport } from "@deck.gl/core";
+import type {
+  Layer,
+  OrbitViewState,
+  PickingInfo,
+  Viewport,
+} from "@deck.gl/core";
 import type { BitmapLayerPickingInfo } from "@deck.gl/layers";
 import type { Device, Texture } from "@luma.gl/core";
 import {
+  fetchCloud,
   fetchPixelSearch,
   fetchSelectionSearch,
   type SearchResult,
 } from "./api";
 import { TileCache } from "./cache";
+import { createPositionTexture } from "./cloud";
 import { createScoreTexture } from "./codes";
 import {
+  enableDrawButton,
+  initCloudButton,
   initDrawButtons,
   initShareSlider,
+  showCloudButton,
   showShareBreaks,
   showShareLabel,
   showStatus,
@@ -26,17 +36,24 @@ import {
   type ImageryTile,
   loadImageryTile,
 } from "./imagery";
+import { buildCloudPoints } from "./points";
 import { fetchReleaseMetadata } from "./release";
 import {
+  areaViewState,
+  type Bounds,
   backgroundLayer,
+  buildCloudData,
+  type CloudData,
+  cloudAxesLayers,
+  cloudLayer,
   codeTileLayer,
-  createDeck,
+  createScene,
   drawnPolygonsLayer,
   getFrameAround,
   imageryTileLayer,
   lassoLayer,
   sceneBounds,
-  setDrawing,
+  setDragMode,
   standInLayer,
   visibleBounds,
 } from "./scene";
@@ -44,10 +61,13 @@ import {
   addLassoPoint,
   buildSelection,
   findLassoProblem,
+  getViewRing,
   type Ring,
 } from "./selection";
 import {
   AREA_ID,
+  CLOUD_HALF_WIDTH_SHARE,
+  CLOUD_ROTATION_X,
   LASSO_MIN_STEP_PX,
   MAX_CACHED_IMAGERY_TILES,
   MAX_CACHED_TILES,
@@ -71,7 +91,12 @@ import {
   readCodePair,
 } from "./tiles";
 
-/** Load the area's release, draw the imagery and code tiles in view, and search on every click and every drawn polygon. */
+// What the status line suggests on the map and in the cloud
+const MAP_HINT = "Click a place or draw polygons to find similar ones";
+const CLOUD_HINT =
+  "Click a point to find similar places. Drag to turn the cloud";
+
+/** Load the area's release, draw the imagery and code tiles in view, search on every click and every drawn polygon, and switch to the cloud of the polygons or the view. */
 async function main(): Promise<void> {
   const metadata = await fetchReleaseMetadata(AREA_ID);
   const projection = createProjection(metadata);
@@ -127,6 +152,23 @@ async function main(): Promise<void> {
   let imageryZoom = 0;
   let neededImageryTiles: [number, number][] = [];
   let loadTimer: number | undefined;
+  // The part of the map plane in view, the cloud's selection when nothing is drawn
+  let view: Bounds = rasterBounds;
+  // The cloud while it is shown, its points, the position of every code, the width of its
+  // pixels and its axes' explained variance, and the map's camera to return to. Every
+  // cloud request gets the next number, like searches.
+  let cloud: {
+    data: CloudData;
+    codes: Float32Array;
+    positionTexture: Texture;
+    pixelSize: number;
+    explainedVariance: number[];
+  } | null = null;
+  let mapCamera: OrbitViewState | null = null;
+  let latestCloud = 0;
+  // Positions of ±1 in the cloud lie this far from its centre in scene metres
+  const cloudHalfWidth =
+    ((metadata.width * metadata.pixel_size_m) / 2) * CLOUD_HALF_WIDTH_SHARE;
 
   /** Return the imagery layers over the backdrop, with loaded coarser tiles standing in under missing ones. */
   function imageryLayers(): Layer[] {
@@ -204,8 +246,27 @@ async function main(): Promise<void> {
     });
   }
 
-  /** Hand the loaded tiles and the search state to deck.gl, the imagery under the background and the code tiles. */
+  /** Hand the loaded tiles and the search state to deck.gl, the imagery under the background and the code tiles, or the cloud's points while the cloud is shown. */
   function render(): void {
+    if (cloud) {
+      deck.setProps({
+        layers: [
+          cloudLayer(cloud.data, {
+            release: metadata,
+            positionTexture: cloud.positionTexture,
+            stage1ScoreTexture,
+            stage2ScoreTexture,
+            threshold: getThreshold(sliderPosition, sliderTable),
+            searched,
+            queryCodes,
+            halfWidth: cloudHalfWidth,
+            pixelSize: cloud.pixelSize,
+          }),
+          ...cloudAxesLayers(cloudHalfWidth, cloud.explainedVariance),
+        ],
+      });
+      return;
+    }
     // Outside the area the page's background covers the imagery, around the raster,
     // in the squares of the tile grid without area and in the code tiles' outside pixels
     const emptySquares = emptyTiles.map(([col, row]) =>
@@ -224,7 +285,11 @@ async function main(): Promise<void> {
 
   /** Find the tiles a new view needs, redraw at once with those loaded and schedule loading the others. */
   function showView(viewport: Viewport): void {
-    const view = visibleBounds(viewport);
+    // The cloud's camera orbits around the cloud, which needs no tiles
+    if (cloud) {
+      return;
+    }
+    view = visibleBounds(viewport);
     // Code tiles of the pyramid level that suits the zoom, and the squares of its grid
     // without pixels of the area
     zoom = viewport.zoom;
@@ -297,31 +362,39 @@ async function main(): Promise<void> {
     render();
   }
 
-  /** Search for the code pair of the clicked pixel, which replaces any drawn polygons. */
-  async function searchPixel(info: PickingInfo): Promise<void> {
+  /** Return the code pair of the clicked map pixel or cloud point, or null for a click elsewhere or while drawing. */
+  function readClickedCodes(info: PickingInfo): [number, number] | null {
+    // A point of the cloud keeps its codes in the cloud's arrays, in point order
+    if (cloud) {
+      return info.layer?.id === "cloud" && info.index >= 0
+        ? [cloud.codes[2 * info.index], cloud.codes[2 * info.index + 1]]
+        : null;
+    }
     // In draw mode a click belongs to drawing
     if (drawing) {
-      return;
+      return null;
     }
     // Tile layers are named after their tile, and picking reports the clicked tile pixel
     const tile = codeTiles.get(info.layer?.id.replace("codes-", "") ?? "");
     const pixel = (info as BitmapLayerPickingInfo).bitmap?.pixel;
-    const readyDevice = device;
-    if (!tile || !pixel || !readyDevice) {
-      return;
+    if (!tile || !pixel) {
+      return null;
     }
-    const codes = readCodePair(
-      tile.png,
-      pixel[0],
-      pixel[1],
-      metadata.stage2_bits,
-    );
-    if (!codes) {
+    return readCodePair(tile.png, pixel[0], pixel[1], metadata.stage2_bits);
+  }
+
+  /** Search for the code pair of a clicked pixel or point. A click on the map also removes the drawn polygons. */
+  async function searchCodePair(codes: [number, number]): Promise<void> {
+    const readyDevice = device;
+    if (!readyDevice) {
       return;
     }
 
-    // The click becomes the query, so the polygons of an earlier search go
-    rings = [];
+    // On the map the click becomes the query, so the polygons of an earlier search go. In
+    // the cloud they stay, since the cloud shows their pixels and the next cloud is theirs.
+    if (!cloud) {
+      rings = [];
+    }
     const search = ++latestSearch;
     showStatus(`Searching code pair ${codes[0]}, ${codes[1]}…`);
     render();
@@ -396,14 +469,95 @@ async function main(): Promise<void> {
     showShareLabel(describePosition(sliderPosition, sliderTable));
     showShareBreaks(listSliderBreaks(sliderTable), moveSlider);
     render();
+    if (cloud) {
+      showStatus(CLOUD_HINT);
+    } else {
+      showStatus(drawing ? "Drag to draw a polygon" : MAP_HINT);
+    }
+  }
+
+  /** Show the cloud of the drawn polygons, or of the part of the area in view if none are drawn. */
+  async function showCloud(): Promise<void> {
+    const readyDevice = device;
+    if (!readyDevice) {
+      return;
+    }
+    const viewRing = getViewRing(view, rasterBounds);
+    const selectionRings =
+      rings.length > 0 ? rings : viewRing ? [viewRing] : [];
+    if (selectionRings.length === 0) {
+      showStatus("Move the area into view to see its cloud");
+      return;
+    }
+    const request = ++latestCloud;
+    const what =
+      rings.length > 0
+        ? `${rings.length} polygon${rings.length > 1 ? "s" : ""}`
+        : "the view";
+    showStatus(`Building the cloud of ${what}…`);
+    // The position of every code from the API, then the selected pixels as points from
+    // the code tiles at the level the API read
+    const result = await fetchCloud(
+      AREA_ID,
+      buildSelection(selectionRings, metadata),
+      metadata,
+    );
+    const points = await buildCloudPoints(
+      metadata,
+      projection,
+      rasterBounds,
+      AREA_ID,
+      selectionRings,
+      result.level,
+    );
+    if (request !== latestCloud) {
+      return;
+    }
+
+    // Keep the map's camera to return to, stop drawing, and look at the cloud from the
+    // side, turning it with a drag. A level-L pixel is 2^L full-resolution pixels wide.
+    const pixelSize = metadata.pixel_size_m * 2 ** result.level;
+    cloud = {
+      data: buildCloudData(points),
+      codes: points.codes,
+      positionTexture: createPositionTexture(readyDevice, result.positions),
+      pixelSize,
+      explainedVariance: result.explainedVariance,
+    };
+    mapCamera = scene.getCamera();
+    drawing = false;
+    lasso = null;
+    enableDrawButton(false);
+    showCloudButton(true);
+    setDragMode(deck, "orbit");
+    scene.setCamera(areaViewState(rasterBounds, CLOUD_ROTATION_X));
+    render();
+    const variance = result.explainedVariance
+      .map((share) => `${Math.round(share * 100)} %`)
+      .join(", ");
     showStatus(
-      drawing
-        ? "Drag to draw a polygon"
-        : "Click a place or draw polygons to find similar ones",
+      `Cloud of ${what} · ${points.count.toLocaleString("en")} points at ${pixelSize} m · axes explain ${variance}. ${CLOUD_HINT}`,
     );
   }
 
-  const deck = createDeck(
+  /** Leave the cloud for the map, back at the camera it had, and free the cloud's positions on the GPU. */
+  function showMap(): void {
+    // Drop a cloud still on its way
+    latestCloud++;
+    cloud?.positionTexture.destroy();
+    cloud = null;
+    enableDrawButton(true);
+    showCloudButton(false);
+    setDragMode(deck, "pan");
+    // The camera's move reports the map's view again, which loads its tiles
+    if (mapCamera) {
+      scene.setCamera(mapCamera);
+    }
+    render();
+    showStatus(MAP_HINT);
+  }
+
+  const scene = createScene(
     sceneBounds(metadata),
     // The GPU is ready, so the score textures for "no search yet" can be made
     (readyDevice) => {
@@ -419,9 +573,12 @@ async function main(): Promise<void> {
     },
     {
       onClick: (info) => {
-        searchPixel(info).catch((error: unknown) =>
-          showStatus(`Search failed. ${error}`),
-        );
+        const codes = readClickedCodes(info);
+        if (codes) {
+          searchCodePair(codes).catch((error: unknown) =>
+            showStatus(`Search failed. ${error}`),
+          );
+        }
       },
       // In draw mode a drag draws a lasso through the pointer's positions on the map plane
       onDragStart: (info) => {
@@ -449,17 +606,25 @@ async function main(): Promise<void> {
     },
     showView,
   );
+  const deck = scene.deck;
   initDrawButtons((isDrawing) => {
     drawing = isDrawing;
     lasso = null;
-    setDrawing(deck, isDrawing);
+    setDragMode(deck, isDrawing ? "draw" : "pan");
     showStatus(
-      isDrawing
-        ? "Drag to draw a polygon. The wheel still zooms"
-        : "Click a place or draw polygons to find similar ones",
+      isDrawing ? "Drag to draw a polygon. The wheel still zooms" : MAP_HINT,
     );
   }, clearPolygons);
-  showStatus("Click a place or draw polygons to find similar ones");
+  initCloudButton(() => {
+    if (cloud) {
+      showMap();
+      return;
+    }
+    showCloud().catch((error: unknown) =>
+      showStatus(`No cloud. ${error instanceof Error ? error.message : error}`),
+    );
+  });
+  showStatus(MAP_HINT);
 }
 
 // Show a failed load on the page instead of only in the browser console

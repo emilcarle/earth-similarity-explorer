@@ -1,4 +1,5 @@
 import type { ReleaseMetadata } from "./release";
+import type { Bounds } from "./scene";
 import { MAX_SELECTION_POLYGONS, MAX_SELECTION_VERTICES } from "./settings";
 
 /** A drawn polygon's outline in scene coordinates, [x, y] per vertex, not closed. */
@@ -59,4 +60,29 @@ export function buildSelection(
       [...ring, ring[0]].map(([x, y]) => [x + centreX, y + centreY]),
     ]),
   };
+}
+
+/** Return the part of the code raster in view as a ring, or null if none of it is. */
+export function getViewRing(view: Bounds, raster: Bounds): Ring | null {
+  // The overlap of the two rectangles
+  const left = Math.max(view[0], raster[0]);
+  const bottom = Math.max(view[1], raster[1]);
+  const right = Math.min(view[2], raster[2]);
+  const top = Math.min(view[3], raster[3]);
+  if (left >= right || bottom >= top) {
+    return null;
+  }
+  return [
+    [left, bottom],
+    [right, bottom],
+    [right, top],
+    [left, top],
+  ];
+}
+
+/** Return the rectangle around the drawn polygons, in scene coordinates. */
+export function getRingBounds(rings: Ring[]): Bounds {
+  const xs = rings.flatMap((ring) => ring.map(([x]) => x));
+  const ys = rings.flatMap((ring) => ring.map(([, y]) => y));
+  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
 }
