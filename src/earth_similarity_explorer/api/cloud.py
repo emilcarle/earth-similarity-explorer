@@ -122,21 +122,21 @@ def get_cloud_positions(
     # Place the stage-2 codes along each axis without the centre (K2 × 3), since a
     # pixel's approximation is the sum of its two codes and the centre is subtracted once
     stage2_positions: np.ndarray = stage2_codes @ pca.axes.T
-    # Calculate the positions of the selected pixels, one per pair (N × 3)
-    pair_positions: np.ndarray = (
-        stage1_positions[pairs.stage1_codes] + stage2_positions[pairs.stage2_codes]
+    # Calculate the position of every selected pixel, each pair's position repeated once
+    # per pixel (pixels × 3, at most 24 MB within the selection budget)
+    # A plain percentile over the pixels takes 8 ms for the whole area, a percentile
+    # over the pairs weighted by their pixels 150 ms
+    pixel_positions: np.ndarray = np.repeat(
+        a=stage1_positions[pairs.stage1_codes] + stage2_positions[pairs.stage2_codes],
+        repeats=pairs.pixel_counts,
+        axis=0,
     )
-    # Calculate the cloud's radius as the CLOUD_RADIUS_PERCENTILE of the selected pixels'
-    # coordinates on all three axes (each pair's coordinates counted once per pixel)
+    # Calculate the cloud's radius as the CLOUD_RADIUS_PERCENTILE of the pixels'
+    # coordinates on all three axes
     # One radius for all axes keeps the cloud's proportions, and a percentile keeps a
     # few outliers from squeezing the rest of the cloud together
     radius: float = float(
-        np.percentile(
-            a=np.abs(pair_positions),
-            q=CLOUD_RADIUS_PERCENTILE,
-            weights=np.broadcast_to(pairs.pixel_counts[:, None], pair_positions.shape),
-            method="inverted_cdf",
-        )
+        np.percentile(a=np.abs(pixel_positions), q=CLOUD_RADIUS_PERCENTILE)
     )
     # Divide every code's position by the radius ((K1 + K2) × 3, 16-bit floats)
     positions: np.ndarray = np.concatenate([stage1_positions, stage2_positions])

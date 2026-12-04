@@ -88,6 +88,9 @@ export const SELECTION_LEVEL_HEADER = "X-Selection-Level";
 // The API names the slider positions of a search's natural breaks in this response header,
 // separated by commas and empty when the search has none
 export const SLIDER_BREAKS_HEADER = "Slider-Breaks";
+// The API names the share of a selection's variance along each of its cloud's three axes
+// in this response header, separated by commas
+export const CLOUD_EXPLAINED_VARIANCE_HEADER = "Explained-Variance";
 
 // The cloud still colours points that are not highlighted in this colour (red, green, blue
 // from 0 to 255)

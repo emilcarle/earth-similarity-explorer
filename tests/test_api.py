@@ -17,11 +17,13 @@ from earth_similarity_explorer.pipeline.stages.release import (
     pack_code_ids,
 )
 from earth_similarity_explorer.settings import (
+    CLOUD_EXPLAINED_VARIANCE_HEADER,
     CODE_TILES_DIR,
     CODEBOOK_BIN_FILE,
     CODEBOOK_DTYPE,
     CODES_NODATA,
     EMBEDDING_BANDS,
+    POSITION_DTYPE,
     RELEASE_METADATA_FILE,
     SCORE_DTYPE,
     SELECTION_LEVEL_HEADER,
@@ -252,11 +254,12 @@ def test_similar_to_selection_rejects_selections_without_pixels_of_a_loaded_area
 
 
 @pytest.mark.parametrize(
-    argnames=("body", "status_code"),
+    argnames=("url", "body", "status_code"),
     argvalues=[
         # The largest selection the model accepts, 50 circles of 197 vertices around the
         # top row's pixel centres, with coordinates in full precision (about 0.4 MB)
         (
+            "/areas/test/similar",
             json.dumps(
                 obj={
                     "type": "MultiPolygon",
@@ -272,18 +275,66 @@ def test_similar_to_selection_rejects_selections_without_pixels_of_a_loaded_area
             ),
             200,
         ),
-        # One byte more than the limit
-        ("x" * (SELECTION_MAX_BODY_BYTES + 1), 413),
+        # One byte more than the limit, for a search and for a cloud
+        ("/areas/test/similar", "x" * (SELECTION_MAX_BODY_BYTES + 1), 413),
+        ("/areas/test/cloud", "x" * (SELECTION_MAX_BODY_BYTES + 1), 413),
     ],
 )
-def test_similar_to_selection_refuses_bodies_larger_than_any_valid_selection(
-    client: TestClient, body: str, status_code: int
+def test_selections_refuse_bodies_larger_than_any_valid_selection(
+    client: TestClient, url: str, body: str, status_code: int
 ) -> None:
     """A body above the size limit is refused, while the largest selection within the polygon and vertex caps stays below it."""
     response: Response = client.post(
-        url="/areas/test/similar",
+        url=url,
         content=body,
         headers={"content-type": "application/json"},
     )
 
     assert response.status_code == status_code
+
+
+def test_cloud_places_every_code_with_the_selected_pixels_filling_the_radius(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cloud returns three 16-bit floats per stage-1 code and then per stage-2 code, with the selected pixels at ±1, and names the explained variance and the level read in headers."""
+    # The top row selects two pairs, below the minimum of real selections
+    monkeypatch.setattr(target=app_module, name="CLOUD_MIN_PAIRS", value=2)
+
+    # The pairs (0, 0) at (1.1, 0) and (1, 1) at (0, 1.1) differ only along the
+    # diagonal, so the first axis explains all their variance and each pixel lies one
+    # radius from the centre along it
+    response: Response = client.post(
+        url="/areas/test/cloud",
+        json={
+            "type": "MultiPolygon",
+            "coordinates": [[[[0, 10], [20, 10], [20, 20], [0, 20], [0, 10]]]],
+        },
+    )
+
+    assert response.headers[SELECTION_LEVEL_HEADER] == "0"
+    assert response.headers[CLOUD_EXPLAINED_VARIANCE_HEADER] == "1.0000,0.0000,0.0000"
+    # 3 stage-1 positions and then 2 stage-2 positions
+    positions: np.ndarray = np.frombuffer(
+        buffer=response.content, dtype=POSITION_DTYPE
+    ).reshape(5, 3)
+    pixel_positions: np.ndarray = positions[[0, 1]] + positions[[3, 4]]
+    np.testing.assert_allclose(
+        actual=np.sort(pixel_positions[:, 0]), desired=[-1, 1], atol=1e-3
+    )
+    np.testing.assert_allclose(actual=pixel_positions[:, 1:], desired=0, atol=1e-3)
+
+
+def test_cloud_refuses_selections_with_fewer_code_pairs_than_the_minimum(
+    client: TestClient,
+) -> None:
+    """A selection with fewer different code pairs than the minimum returns an error status instead of a cloud."""
+    # The whole tile holds only three pairs
+    response: Response = client.post(
+        url="/areas/test/cloud",
+        json={
+            "type": "MultiPolygon",
+            "coordinates": [[[[0, 0], [20, 0], [20, 20], [0, 20], [0, 0]]]],
+        },
+    )
+
+    assert response.status_code == 422

@@ -126,6 +126,9 @@ CLOUD_FIT_SEED: int = 0
 # four different vectors, and at 20 pairs only about 1 in 100 drawn fields of 1 to 2 ha
 # is refused, against 9 in 10 at 100 pairs.
 CLOUD_MIN_PAIRS: int = 20
+# The response to a cloud request names the share of the selection's variance along each
+# of its three axes in this header, separated by commas
+CLOUD_EXPLAINED_VARIANCE_HEADER: str = "Explained-Variance"
 # A selection holds at most this many polygons and vertices in all its rings, so a
 # request can't make the API mask with huge geometries
 SELECTION_MAX_POLYGONS: int = 50

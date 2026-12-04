@@ -44,6 +44,8 @@ def read_web_setting(name: str) -> Any:
         ("SLIDER_STEPS_PER_DECADE", "SLIDER_STEPS_PER_DECADE"),
         # The header that names a search's natural breaks
         ("SLIDER_BREAKS_HEADER", "SLIDER_BREAKS_HEADER"),
+        # The header that names the explained variance of a cloud's axes
+        ("CLOUD_EXPLAINED_VARIANCE_HEADER", "CLOUD_EXPLAINED_VARIANCE_HEADER"),
     ],
 )
 def test_web_page_holds_the_same_values_as_the_package(
