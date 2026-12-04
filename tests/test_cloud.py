@@ -1,27 +1,76 @@
-"""Tests for the PCA of the 3D point cloud."""
+"""Tests for the 3D point cloud of a selection."""
 
 import numpy as np
 import pytest
 
 from earth_similarity_explorer.api.cloud import (
     PCA,
+    CodePairs,
+    count_code_pairs,
     fit_pca,
-    project_positions,
-    quantize_positions,
+    get_cloud_positions,
 )
 from earth_similarity_explorer.settings import EMBEDDING_BANDS
 
 
-# TESTS
-def test_axes_follow_the_segments_with_the_most_pixels() -> None:
-    """The first axis runs along the spread of the heavier segments and explains the most."""
-    # Two segments of 100 pixels spread along A00, and two of 1 pixel spread twice as far
-    # along A01. Unweighted, A01 would be the first axis.
-    vectors: np.ndarray = np.zeros(shape=(4, len(EMBEDDING_BANDS)))
-    vectors[:, :2] = [[0.5, 0], [-0.5, 0], [0, 1], [0, -1]]
-    weights: np.ndarray = np.array(object=[100, 100, 1, 1])
+# HELPER FUNCTIONS
+def build_codebook() -> tuple[np.ndarray, np.ndarray]:
+    """Return two stage-1 means and three stage-2 codes whose pairs (0, 0), (0, 1), (1, 0) and (1, 2) lie at (0.7, 0), (−0.3, 0), (0.2, 1) and (0.2, −1) in bands A00 and A01."""
+    stage1_means: np.ndarray = np.zeros(shape=(2, len(EMBEDDING_BANDS)))
+    stage1_means[:, :2] = [[0.7, 0], [0.2, 1]]
+    stage2_codes: np.ndarray = np.zeros(shape=(3, len(EMBEDDING_BANDS)))
+    stage2_codes[:, :2] = [[0, 0], [-1, 0], [0, -2]]
+    return stage1_means, stage2_codes
 
-    pca: PCA = fit_pca(vectors=vectors, weights=weights)
+
+def build_pairs(pixel_counts: list[int]) -> CodePairs:
+    """Return the four code pairs of build_codebook with the given pixel counts."""
+    return CodePairs(
+        stage1_codes=np.array(object=[0, 0, 1, 1]),
+        stage2_codes=np.array(object=[0, 1, 0, 2]),
+        pixel_counts=np.array(object=pixel_counts),
+    )
+
+
+def build_random_selection() -> tuple[np.ndarray, np.ndarray, CodePairs]:
+    """Return 50 random stage-1 means, one stage-2 code of zeros and a selection of one pixel per stage-1 mean."""
+    rng: np.random.Generator = np.random.default_rng(seed=0)
+    return (
+        rng.standard_normal(size=(50, len(EMBEDDING_BANDS))),
+        np.zeros(shape=(1, len(EMBEDDING_BANDS))),
+        CodePairs(
+            stage1_codes=np.arange(50),
+            stage2_codes=np.zeros(shape=50, dtype=int),
+            pixel_counts=np.ones(shape=50, dtype=int),
+        ),
+    )
+
+
+# TESTS
+def test_pixels_with_the_same_code_pair_count_as_one_pair() -> None:
+    """Each pair of stage-1 and stage-2 code appears once, with the number of its pixels."""
+    pairs: CodePairs = count_code_pairs(
+        stage1_codes=np.array(object=[5, 5, 9, 5]),
+        stage2_codes=np.array(object=[2, 7, 2, 2]),
+        stage2_count=8,
+    )
+
+    assert pairs.stage1_codes.tolist() == [5, 5, 9]
+    assert pairs.stage2_codes.tolist() == [2, 7, 2]
+    assert pairs.pixel_counts.tolist() == [2, 1, 1]
+
+
+def test_axes_follow_the_pairs_with_the_most_pixels() -> None:
+    """The first axis runs along the spread of the pairs with more pixels and explains the most."""
+    stage1_means, stage2_codes = build_codebook()
+
+    # Two pairs of 100 pixels spread along A00, and two of 1 pixel spread twice as far
+    # along A01. Unweighted, A01 would be the first axis.
+    pca: PCA = fit_pca(
+        stage1_means=stage1_means,
+        stage2_codes=stage2_codes,
+        pairs=build_pairs(pixel_counts=[100, 100, 1, 1]),
+    )
 
     assert abs(pca.axes[0, 0]) == pytest.approx(expected=1)
     # Weighted variances 200 × 0.5² along A00 and 2 × 1² along A01 give a share of 25/26
@@ -30,10 +79,11 @@ def test_axes_follow_the_segments_with_the_most_pixels() -> None:
 
 def test_global_axes_have_a_positive_largest_component() -> None:
     """Without reference axes, the largest component of each axis is positive."""
-    rng: np.random.Generator = np.random.default_rng(seed=0)
-    vectors: np.ndarray = rng.standard_normal(size=(50, len(EMBEDDING_BANDS)))
+    stage1_means, stage2_codes, pairs = build_random_selection()
 
-    pca: PCA = fit_pca(vectors=vectors, weights=np.ones(shape=50))
+    pca: PCA = fit_pca(
+        stage1_means=stage1_means, stage2_codes=stage2_codes, pairs=pairs
+    )
 
     # The component with the largest absolute value in each row (axis)
     largest: np.ndarray = pca.axes[np.arange(3), np.argmax(a=np.abs(pca.axes), axis=1)]
@@ -42,59 +92,98 @@ def test_global_axes_have_a_positive_largest_component() -> None:
 
 def test_axes_point_the_same_way_as_the_reference_axes() -> None:
     """Each axis is flipped if it points against the reference axis of the same rank."""
-    rng: np.random.Generator = np.random.default_rng(seed=0)
-    vectors: np.ndarray = rng.standard_normal(size=(50, len(EMBEDDING_BANDS)))
-    weights: np.ndarray = np.ones(shape=50)
-    unaligned: PCA = fit_pca(vectors=vectors, weights=weights)
+    stage1_means, stage2_codes, pairs = build_random_selection()
+    unaligned: PCA = fit_pca(
+        stage1_means=stage1_means, stage2_codes=stage2_codes, pairs=pairs
+    )
     # References that point against the first and third axis and along the second
     reference_axes: np.ndarray = unaligned.axes * np.array(object=[[-1], [1], [-1]])
 
     aligned: PCA = fit_pca(
-        vectors=vectors, weights=weights, reference_axes=reference_axes
+        stage1_means=stage1_means,
+        stage2_codes=stage2_codes,
+        pairs=pairs,
+        reference_axes=reference_axes,
     )
 
     assert np.allclose(aligned.axes, reference_axes)
 
 
-def test_positions_are_coordinates_along_the_axes_around_the_mean() -> None:
-    """A segment's position is its offset from the mean, measured along each axis."""
-    # The vectors of the first test, whose weighted mean is 0 and whose first two axes
-    # are A00 and A01
-    vectors: np.ndarray = np.zeros(shape=(4, len(EMBEDDING_BANDS)))
-    vectors[:, :2] = [[0.5, 0], [-0.5, 0], [0, 1], [0, -1]]
-    pca: PCA = fit_pca(vectors=vectors, weights=np.array(object=[100, 100, 1, 1]))
+def test_a_pixels_position_is_the_sum_of_its_two_codes_positions() -> None:
+    """A stage-1 position plus a stage-2 position is the pair's offset from the cloud's centre along each axis."""
+    stage1_means, stage2_codes = build_codebook()
+    # A centre at 0.2 along A00, and the bands A00, A01 and A02 as the axes
+    pca: PCA = PCA(
+        mean=np.eye(N=1, M=len(EMBEDDING_BANDS))[0] * 0.2,
+        axes=np.eye(N=3, M=len(EMBEDDING_BANDS)),
+        explained_variance=np.zeros(shape=3),
+    )
 
-    positions: np.ndarray = project_positions(pca=pca, vectors=vectors)
+    positions: np.ndarray = get_cloud_positions(
+        pca=pca,
+        stage1_means=stage1_means,
+        stage2_codes=stage2_codes,
+        pairs=build_pairs(pixel_counts=[1, 1, 1, 1]),
+    )
 
-    # The A00 and A01 values themselves, with PC3 at 0 since no segment varies along it
+    # The pairs' offsets from the centre, within the radius of 1 that the pair at A01 = 1
+    # sets, so they are not scaled. Subtracting the centre from both codes would move
+    # the pairs by −0.2 along A00.
+    pair_positions: np.ndarray = positions[[0, 0, 1, 1]] + positions[[2, 3, 2, 4]]
     expected: np.ndarray = np.array(
         object=[[0.5, 0, 0], [-0.5, 0, 0], [0, 1, 0], [0, -1, 0]]
     )
-    assert np.allclose(positions, expected)
+    assert np.allclose(pair_positions, expected, atol=1e-3)
 
 
-def test_quantized_axes_share_one_scale_centred_at_128() -> None:
-    """The origin becomes 128, and an axis with half the spread fills half the bytes."""
-    # PC1 spreads from −1 to 1, PC2 from −0.5 to 0.5, and PC3 not at all
-    positions: np.ndarray = np.zeros(shape=(1000, 3))
-    positions[:, 0] = np.linspace(start=-1, stop=1, num=1000)
-    positions[:, 1] = np.linspace(start=-0.5, stop=0.5, num=1000)
+def test_cloud_radius_holds_nearly_all_selected_pixels() -> None:
+    """The cloud is scaled by the 99.9th percentile of the pixels' coordinates, so one far pixel doesn't set its size."""
+    # 999 pixels at 1 along A00 and one pixel at 100, with A00, A01 and A02 as the axes
+    # (3,000 coordinates, 2,000 of them 0)
+    stage1_means: np.ndarray = np.zeros(shape=(2, len(EMBEDDING_BANDS)))
+    stage1_means[:, 0] = [1, 100]
+    pca: PCA = PCA(
+        mean=np.zeros(shape=len(EMBEDDING_BANDS)),
+        axes=np.eye(N=3, M=len(EMBEDDING_BANDS)),
+        explained_variance=np.zeros(shape=3),
+    )
 
-    levels: np.ndarray = quantize_positions(positions=positions)
+    positions: np.ndarray = get_cloud_positions(
+        pca=pca,
+        stage1_means=stage1_means,
+        stage2_codes=np.zeros(shape=(1, len(EMBEDDING_BANDS))),
+        pairs=CodePairs(
+            stage1_codes=np.array(object=[0, 1]),
+            stage2_codes=np.array(object=[0, 0]),
+            pixel_counts=np.array(object=[999, 1]),
+        ),
+    )
 
-    assert (levels[:, 2] == 128).all()
-    assert (levels[:, 0].min(), levels[:, 0].max()) == (1, 255)
-    assert (levels[:, 1].min(), levels[:, 1].max()) == (64, 192)
+    # A radius of 1 leaves the positions unscaled. Counted per pair instead of per pixel,
+    # the far pair would be 1 in 6 coordinates and set the radius to 100.
+    assert positions[:2, 0].tolist() == [1, 100]
 
 
-def test_quantization_clips_outliers_instead_of_shrinking_the_cloud() -> None:
-    """One far outlier lands on the edge byte, and the other segments keep their bytes."""
-    positions: np.ndarray = np.zeros(shape=(1000, 3))
-    positions[:, 0] = np.linspace(start=-1, stop=1, num=1000)
-    with_outlier: np.ndarray = np.vstack(tup=[positions, [[100, 0, 0]]])
+def test_cloud_places_every_code_scaled_by_the_radius_with_stage1_codes_first() -> None:
+    """The cloud holds the two stage-1 positions and then the three stage-2 positions as 16-bit floats, divided by the selected pixels' radius."""
+    stage1_means, stage2_codes = build_codebook()
+    # Nearly all pixels lie 0.5 from the centre along A00, which makes 0.5 the radius
+    pairs: CodePairs = build_pairs(pixel_counts=[1000, 1000, 1, 1])
+    pca: PCA = fit_pca(
+        stage1_means=stage1_means,
+        stage2_codes=stage2_codes,
+        pairs=pairs,
+        reference_axes=np.eye(N=3, M=len(EMBEDDING_BANDS)),
+    )
 
-    levels: np.ndarray = quantize_positions(positions=with_outlier)
+    positions: np.ndarray = get_cloud_positions(
+        pca=pca, stage1_means=stage1_means, stage2_codes=stage2_codes, pairs=pairs
+    )
 
-    assert levels[-1, 0] == 255
-    # Without clipping, the outlier would set the scale and squeeze PC1 into 127 to 129
-    assert np.array_equal(levels[:-1], quantize_positions(positions=positions))
+    # The codes' offsets in A00 and A01 (the stage-1 means from the centre at 0.2 along
+    # A00) divided by 0.5
+    expected: np.ndarray = np.array(
+        object=[[1, 0, 0], [0, 2, 0], [0, 0, 0], [-2, 0, 0], [0, -4, 0]]
+    )
+    assert positions.dtype == np.float16
+    assert np.allclose(positions, expected, atol=1e-3)

@@ -1,4 +1,4 @@
-"""The 3D point cloud, which places segments by a weighted PCA of their vectors."""
+"""Creation of the 3D PCA point cloud of a selection."""
 
 from dataclasses import dataclass
 
@@ -7,15 +7,23 @@ import numpy as np
 from earth_similarity_explorer.settings import (
     CLOUD_FIT_SAMPLE_SIZE,
     CLOUD_FIT_SEED,
-    POSITION_BYTE_CENTRE,
-    POSITION_BYTE_HALF_RANGE,
-    POSITION_CLIP_PERCENTILE,
+    CLOUD_RADIUS_PERCENTILE,
+    POSITION_DTYPE,
 )
 
 
 @dataclass(frozen=True)
+class CodePairs:
+    """Every pair of stage-1 and stage-2 code among a selection's pixels and their pixel counts."""
+
+    stage1_codes: np.ndarray
+    stage2_codes: np.ndarray
+    pixel_counts: np.ndarray
+
+
+@dataclass(frozen=True)
 class PCA:
-    """Three PCA axes for a set of segment vectors."""
+    """Three principal axes of a selection's pixels."""
 
     # Weighted mean vector (the centre of the cloud)
     mean: np.ndarray
@@ -25,19 +33,57 @@ class PCA:
     explained_variance: np.ndarray
 
 
+# CODE PAIRS
+def count_code_pairs(
+    stage1_codes: np.ndarray, stage2_codes: np.ndarray, stage2_count: int
+) -> CodePairs:
+    """Count the selected pixels per unique pair of stage-1 and stage-2 code."""
+    # Number each pair as one integer (stage-1 code × K2 + stage-2 code), since counting
+    # single numbers is much faster than counting rows of two
+    pair_ids, pixel_counts = np.unique(
+        ar=stage1_codes.astype(dtype=np.int64) * stage2_count + stage2_codes,
+        return_counts=True,
+    )
+    # Split each number back into its two codes
+    return CodePairs(
+        stage1_codes=pair_ids // stage2_count,
+        stage2_codes=pair_ids % stage2_count,
+        pixel_counts=pixel_counts,
+    )
+
+
+# PCA
 def fit_pca(
-    vectors: np.ndarray, weights: np.ndarray, reference_axes: np.ndarray | None = None
+    stage1_means: np.ndarray,
+    stage2_codes: np.ndarray,
+    pairs: CodePairs,
+    reference_axes: np.ndarray | None = None,
 ) -> PCA:
-    """Fit the three principal axes of segment vectors, weighted by pixel count.
+    """Fit the three principal axes of a selection's pixels from a sample of its code pairs, each pair weighted by its pixels.
 
     If reference_axes (3 × 64, the global axes) is supplied each axis is flipped
     to point the same way as the reference axis of the same rank.
     Without them each axis is flipped so that its largest component is positive.
     """
-    # Calculate the weighted mean (by segment size) for each band (64)
+    # Draw at most CLOUD_FIT_SAMPLE_SIZE pairs to fit on (fixed seed, so the same
+    # selection always gets the same axes)
+    rng: np.random.Generator = np.random.default_rng(seed=CLOUD_FIT_SEED)
+    sample: np.ndarray = rng.choice(
+        a=len(pairs.pixel_counts),
+        size=min(len(pairs.pixel_counts), CLOUD_FIT_SAMPLE_SIZE),
+        replace=False,
+    )
+    # Build the approximations of the sampled pairs (stage-1 mean plus stage-2 code,
+    # N × 64) only for the sample, since all pairs of the whole area take 160 MB
+    vectors: np.ndarray = (
+        stage1_means[pairs.stage1_codes[sample]]
+        + stage2_codes[pairs.stage2_codes[sample]]
+    )
+    weights: np.ndarray = pairs.pixel_counts[sample]
+    # Calculate the weighted mean (by pixel count) for each band (64)
     # The mean vector is the centre of the cloud
     mean: np.ndarray = np.average(a=vectors, axis=0, weights=weights)
-    # Calculate the weighted covariance (by segment size) between the bands (64 × 64)
+    # Calculate the weighted covariance (by pixel count) between the bands (64 × 64)
     covariance: np.ndarray = np.cov(
         m=vectors, rowvar=False, aweights=weights, bias=True
     )
@@ -62,38 +108,36 @@ def fit_pca(
     )
 
 
-def project_positions(pca: PCA, vectors: np.ndarray) -> np.ndarray:
-    """Place segment vectors in the cloud as coordinates along the PCA axes (N × 3)."""
-    # Subtract the mean so the centre of the cloud becomes the origin (0, 0, 0)
-    # and take the dot product with each axis (one column per axis)
-    return (vectors - pca.mean) @ pca.axes.T
+# POSITIONS
+def get_cloud_positions(
+    pca: PCA, stage1_means: np.ndarray, stage2_codes: np.ndarray, pairs: CodePairs
+) -> np.ndarray:
+    """Return the cloud position of every stage-1 code and then every stage-2 code, scaled so that nearly all selected pixels lie within ±1 on each axis.
 
-
-def quantize_positions(positions: np.ndarray) -> np.ndarray:
-    """Turn cloud positions (N × 3) into one byte per uint8 axis centred at 128."""
-    # Calculate one clipping range for all three axes, so PC3 keeps its smaller spread
-    clip_range: float = np.percentile(a=np.abs(positions), q=POSITION_CLIP_PERCENTILE)
-    # Clip the outliers beyond the range to its edge
-    clipped: np.ndarray = np.clip(a=positions, a_min=-clip_range, a_max=clip_range)
-    # Scale −range…range to 1…255 with the origin at 128
-    levels: np.ndarray = np.round(
-        a=POSITION_BYTE_CENTRE + clipped / clip_range * POSITION_BYTE_HALF_RANGE
+    A pixel's position is the sum of its stage-1 code's and its stage-2 code's position.
+    """
+    # Place the stage-1 means by their offset from the cloud's centre along each axis
+    # (K1 × 3)
+    stage1_positions: np.ndarray = (stage1_means - pca.mean) @ pca.axes.T
+    # Place the stage-2 codes along each axis without the centre (K2 × 3), since a
+    # pixel's approximation is the sum of its two codes and the centre is subtracted once
+    stage2_positions: np.ndarray = stage2_codes @ pca.axes.T
+    # Calculate the positions of the selected pixels, one per pair (N × 3)
+    pair_positions: np.ndarray = (
+        stage1_positions[pairs.stage1_codes] + stage2_positions[pairs.stage2_codes]
     )
-    return levels.astype(dtype=np.uint8)
-
-
-def build_cloud(
-    vectors: np.ndarray, weights: np.ndarray, reference_axes: np.ndarray | None = None
-) -> tuple[np.ndarray, PCA]:
-    """Fit a PCA to a sample of the segments and generate 3D cloud coordinates in uint8."""
-    # Draw at most CLOUD_FIT_SAMPLE_SIZE segments to fit on (fixed seed)
-    rng: np.random.Generator = np.random.default_rng(seed=CLOUD_FIT_SEED)
-    sample: np.ndarray = rng.choice(
-        a=len(vectors), size=min(len(vectors), CLOUD_FIT_SAMPLE_SIZE), replace=False
+    # Calculate the cloud's radius as the CLOUD_RADIUS_PERCENTILE of the selected pixels'
+    # coordinates on all three axes (each pair's coordinates counted once per pixel)
+    # One radius for all axes keeps the cloud's proportions, and a percentile keeps a
+    # few outliers from squeezing the rest of the cloud together
+    radius: float = float(
+        np.percentile(
+            a=np.abs(pair_positions),
+            q=CLOUD_RADIUS_PERCENTILE,
+            weights=np.broadcast_to(pairs.pixel_counts[:, None], pair_positions.shape),
+            method="inverted_cdf",
+        )
     )
-    pca: PCA = fit_pca(
-        vectors=vectors[sample], weights=weights[sample], reference_axes=reference_axes
-    )
-    # Place every segment (not only the sample) and turn the positions into bytes
-    positions: np.ndarray = project_positions(pca=pca, vectors=vectors)
-    return quantize_positions(positions=positions), pca
+    # Divide every code's position by the radius ((K1 + K2) × 3, 16-bit floats)
+    positions: np.ndarray = np.concatenate([stage1_positions, stage2_positions])
+    return (positions / radius).astype(dtype=POSITION_DTYPE)

@@ -33,10 +33,8 @@ def read_web_setting(name: str) -> Any:
     argvalues=[
         # How code tiles mark pixels outside the area
         ("NO_SEGMENT_ID", "NO_CODE_ID"),
-        # How the API encodes scores and cloud positions
+        # How the API encodes scores
         ("SCORE_LEVEL_MAX", "SCORE_LEVEL_MAX"),
-        ("POSITION_BYTE_CENTRE", "POSITION_BYTE_CENTRE"),
-        ("POSITION_BYTE_HALF_RANGE", "POSITION_BYTE_HALF_RANGE"),
         # The selection caps the API checks and the page enforces while drawing
         ("SELECTION_MAX_POLYGONS", "MAX_SELECTION_POLYGONS"),
         ("SELECTION_MAX_VERTICES", "MAX_SELECTION_VERTICES"),
