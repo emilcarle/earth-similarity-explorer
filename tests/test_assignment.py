@@ -13,6 +13,7 @@ from earth_similarity_explorer.pipeline.stages.assignment import (
     get_best_f1_threshold,
     get_best_model,
     get_overlap_shares,
+    get_pixel_errors,
 )
 from earth_similarity_explorer.settings import CODES_NODATA, EXPORT_INT8_NODATA
 
@@ -146,3 +147,24 @@ def test_code_tables_count_the_pixels_of_every_code() -> None:
     assert stage2_table["pixel_count"].tolist() == [1, 2]
     assert stage1_table["homogeneity"].tolist() == [1, 0.5, 1]
     assert stage1_table["A01"].tolist() == [0, 0.5, 0]
+
+
+def test_pixel_error_is_one_minus_the_cosine_of_pixel_and_approximation() -> None:
+    """A pixel's error is 1 minus the cosine similarity of the pixel and its approximation, whatever the approximation's length."""
+    # One stage-1 mean of length 2 and two stage-2 codes, in two dimensions
+    codebook: Codebook = Codebook(
+        stage1_codes=np.array(object=[[1.0, 0.0]]),
+        stage1_means=np.array(object=[[2.0, 0.0]]),
+        stage2_codes=np.array(object=[[0.0, 0.0], [0.0, 2.0]]),
+    )
+
+    # The approximations are (2, 0), (2, 2) and (2, 0)
+    errors: np.ndarray = get_pixel_errors(
+        vectors=np.array(object=[[1.0, 0.0], [1.0, 0.0], [0.0, 1.0]]),
+        stage1_ids=np.array(object=[0, 0, 0]),
+        stage2_ids=np.array(object=[0, 1, 0]),
+        codebook=codebook,
+    )
+
+    # Same direction, 45 degrees apart and at a right angle
+    np.testing.assert_allclose(actual=errors, desired=[0, 1 - np.sqrt(0.5), 1])

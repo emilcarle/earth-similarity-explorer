@@ -8,6 +8,8 @@ docs/
 .venv/
 __pycache__/
 dist/
+# Data file of the test coverage report (pytest --cov)
+.coverage
 
 # macOS
 .DS_Store

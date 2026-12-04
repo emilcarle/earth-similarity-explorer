@@ -3,12 +3,15 @@
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 
 from earth_similarity_explorer.pipeline.embeddings import (
+    add_stored_values,
     decode_vectors,
     extract_pixels,
     get_pixel_offsets,
 )
+from earth_similarity_explorer.settings import EMBEDDING_BANDS
 
 
 # TESTS
@@ -58,3 +61,27 @@ def test_stored_values_decode_to_unit_vectors() -> None:
         actual=decode_vectors(stored=np.asfortranarray(a=random_values)),
         desired=decode_vectors(stored=random_values),
     )
+
+
+def test_each_table_gets_the_stored_values_of_its_own_pixels(
+    two_tiles: list[Path],
+) -> None:
+    """Each table gets the stored values of its own pixels next to its columns, whatever its index."""
+    # The first table has an index that is not 0, 1, … as after filtering a larger table
+    tables: list[pd.DataFrame] = [
+        pd.DataFrame(data={"pixel_id": [4, 0], "rarity": [0.2, 0.1]}, index=[7, 3]),
+        pd.DataFrame(data={"pixel_id": [2], "rarity": [0.3]}),
+    ]
+
+    with_values: list[pd.DataFrame] = add_stored_values(
+        tables=tables,
+        tile_dirs=two_tiles,
+        offsets=get_pixel_offsets(tile_dirs=two_tiles),
+    )
+
+    assert with_values[0]["rarity"].tolist() == [0.2, 0.1]
+    assert with_values[0][EMBEDDING_BANDS[:2]].to_numpy().tolist() == [
+        [127, -127],
+        [127, 0],
+    ]
+    assert with_values[1][EMBEDDING_BANDS[:2]].to_numpy().tolist() == [[-127, 0]]

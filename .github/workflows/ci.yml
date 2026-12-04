@@ -37,6 +37,43 @@ jobs:
         if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
         run: uv run ty check
 
+      # The fixture pipeline checks that the entire pipeline (except export) executes and 
+      # builds the release files that the release fidelity tests check.
+      # It starts from the fixture's committed export, so it needs neither Earth Engine
+      # nor the DVC remote. Each stage runs only if the one before it succeeded
+      - name: Copy the fixture's export
+        id: fixture_export
+        if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
+        run: cp -R tests/data/embeddings data/
+
+      - name: "Fixture pipeline: sampling"
+        id: fixture_sampling
+        if: ${{ !cancelled() && steps.fixture_export.outcome == 'success' }}
+        run: uv run python -m earth_similarity_explorer.pipeline.stages.sampling schlehdorf
+
+      - name: "Fixture pipeline: benchmark"
+        id: fixture_benchmark
+        if: ${{ !cancelled() && steps.fixture_sampling.outcome == 'success' }}
+        run: uv run python -m earth_similarity_explorer.pipeline.stages.benchmark schlehdorf
+
+      - name: "Fixture pipeline: training"
+        id: fixture_training
+        if: ${{ !cancelled() && steps.fixture_benchmark.outcome == 'success' }}
+        # Settings requires it, but only the export stage reads it. Set for this step
+        # alone, since the Earth Engine tests skip only where it is missing
+        env:
+          EE_PROJECT: unused
+        run: uv run python -m earth_similarity_explorer.pipeline.stages.training schlehdorf
+
+      - name: "Fixture pipeline: assignment"
+        id: fixture_assignment
+        if: ${{ !cancelled() && steps.fixture_training.outcome == 'success' }}
+        run: uv run python -m earth_similarity_explorer.pipeline.stages.assignment schlehdorf
+
+      - name: "Fixture pipeline: release"
+        if: ${{ !cancelled() && steps.fixture_assignment.outcome == 'success' }}
+        run: uv run python -m earth_similarity_explorer.pipeline.stages.release schlehdorf
+
       - name: Testing
         if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
         run: uv run pytest
