@@ -1,13 +1,13 @@
-"""Tests for the shares of an area that similarity thresholds highlight."""
+"""Tests for the similarity slider's thresholds and the shares of the area they highlight."""
 
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from earth_similarity_explorer.api import shares as shares_module
-from earth_similarity_explorer.api.shares import (
-    CodeCombinations,
+from earth_similarity_explorer.api import slider_thresholds as slider_thresholds_module
+from earth_similarity_explorer.api.slider_thresholds import (
+    PixelCounts,
     choose_share_level,
     count_code_combinations,
 )
@@ -63,7 +63,9 @@ def test_share_level_is_the_finest_whose_tiles_fit_the_budget(
         tiles=[[(0, 0), (1, 0), (0, 1), (1, 1)], [(0, 0), (1, 0)], [(0, 0)]]
     )
     monkeypatch.setattr(
-        target=shares_module, name="SHARE_MAX_TILE_PIXELS", value=max_tile_pixels
+        target=slider_thresholds_module,
+        name="SHARE_MAX_TILE_PIXELS",
+        value=max_tile_pixels,
     )
 
     assert choose_share_level(metadata=metadata) == expected_level
@@ -94,7 +96,7 @@ def test_combinations_count_the_area_pixels_with_each_codes_and_inverse_length(
             )
         )
 
-    combinations: CodeCombinations = count_code_combinations(
+    combinations: PixelCounts = count_code_combinations(
         release_dir=tmp_path,
         metadata=build_metadata(tiles=[[(0, 0), (1, 0)]]),
         level=0,

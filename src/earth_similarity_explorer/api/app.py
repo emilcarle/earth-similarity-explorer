@@ -24,7 +24,7 @@ from earth_similarity_explorer.api.selection import (
     find_selected_pixels,
     get_code_weights,
 )
-from earth_similarity_explorer.api.shares import (
+from earth_similarity_explorer.api.slider_thresholds import (
     PixelCounts,
     choose_share_level,
     count_code_combinations,

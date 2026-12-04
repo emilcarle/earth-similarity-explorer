@@ -5,16 +5,12 @@ from pathlib import Path
 
 import numpy as np
 
-from earth_similarity_explorer.api.selection import (
-    decode_code_tile,
+from earth_similarity_explorer.api.code_tiles import (
     decode_inverse_lengths,
+    read_code_tile,
     split_code_ids,
 )
-from earth_similarity_explorer.settings import (
-    CODE_TILES_DIR,
-    NO_SEGMENT_ID,
-    SHARE_MAX_TILE_PIXELS,
-)
+from earth_similarity_explorer.settings import NO_SEGMENT_ID, SHARE_MAX_TILE_PIXELS
 from earth_similarity_explorer.shared import ReleaseMetadata
 
 
@@ -46,10 +42,8 @@ def count_code_combinations(
     """Count the pixels of the area with each combination of codes and inverse length."""
     tile_keys: list[np.ndarray] = []
     for col, row in metadata.tiles[level]:
-        packed_ids, inverse_length_bytes = decode_code_tile(
-            png=(
-                release_dir / CODE_TILES_DIR / str(level) / f"{col}_{row}.png"
-            ).read_bytes()
+        packed_ids, inverse_length_bytes = read_code_tile(
+            release_dir=release_dir, level=level, col=col, row=row
         )
         # Keep the pixels of the area
         is_in_area: np.ndarray = packed_ids != NO_SEGMENT_ID
