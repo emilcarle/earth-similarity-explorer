@@ -151,12 +151,13 @@ def find_selected_pixels(
     stage1_codes, stage2_codes = split_code_ids(
         packed_ids=np.concatenate(selected_ids), stage2_bits=metadata.stage2_bits
     )
-    # Map the bytes 0 to 255 linearly back onto the release's range of inverse lengths
-    byte_shares: np.ndarray = np.concatenate(selected_bytes) / INVERSE_LENGTH_BYTE_MAX
-    inverse_lengths: np.ndarray = metadata.inverse_length_min + byte_shares * (
-        metadata.inverse_length_max - metadata.inverse_length_min
+    return (
+        stage1_codes,
+        stage2_codes,
+        decode_inverse_lengths(
+            inverse_length_bytes=np.concatenate(selected_bytes), metadata=metadata
+        ),
     )
-    return stage1_codes, stage2_codes, inverse_lengths
 
 
 def get_code_weights(
@@ -179,6 +180,17 @@ def decode_code_tile(png: bytes) -> tuple[np.ndarray, np.ndarray]:
         | rgba[..., 2]
     )
     return packed_ids, rgba[..., 3]
+
+
+def decode_inverse_lengths(
+    inverse_length_bytes: np.ndarray, metadata: ReleaseMetadata
+) -> np.ndarray:
+    """Return the inverse length that each pixel's inverse length byte stands for."""
+    # Map the bytes 0 to 255 linearly back onto the release's range of inverse lengths
+    byte_shares: np.ndarray = inverse_length_bytes / INVERSE_LENGTH_BYTE_MAX
+    return metadata.inverse_length_min + byte_shares * (
+        metadata.inverse_length_max - metadata.inverse_length_min
+    )
 
 
 def split_code_ids(

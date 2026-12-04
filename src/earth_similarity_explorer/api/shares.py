@@ -1,0 +1,74 @@
+"""Compute the share of an area that a similarity threshold highlights."""
+
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+from earth_similarity_explorer.api.selection import (
+    decode_code_tile,
+    decode_inverse_lengths,
+    split_code_ids,
+)
+from earth_similarity_explorer.settings import (
+    CODE_TILES_DIR,
+    NO_SEGMENT_ID,
+    SHARE_MAX_TILE_PIXELS,
+)
+from earth_similarity_explorer.shared import ReleaseMetadata
+
+
+@dataclass(frozen=True)
+class PixelCounts:
+    """Every combination of stage-1 code, stage-2 code and inverse length and their pixel counts."""
+
+    stage1_codes: np.ndarray
+    stage2_codes: np.ndarray
+    inverse_lengths: np.ndarray
+    pixel_counts: np.ndarray
+
+
+def choose_share_level(metadata: ReleaseMetadata) -> int:
+    """Return the finest pyramid level whose code tiles hold at most SHARE_MAX_TILE_PIXELS pixels."""
+    for level, tiles in enumerate(metadata.tiles):
+        # Count every pixel of the level's tiles, also those outside the area, since the
+        # area's own pixels are known only once the tiles are read
+        if len(tiles) * metadata.tile_size_px**2 <= SHARE_MAX_TILE_PIXELS:
+            return level
+    # The coarsest level holds the whole raster in one tile, so it is within the budget
+    # unless SHARE_MAX_TILE_PIXELS is set below one tile's pixels
+    return len(metadata.tiles) - 1
+
+
+def count_code_combinations(
+    release_dir: Path, metadata: ReleaseMetadata, level: int
+) -> PixelCounts:
+    """Count the pixels of the area with each combination of codes and inverse length."""
+    tile_keys: list[np.ndarray] = []
+    for col, row in metadata.tiles[level]:
+        packed_ids, inverse_length_bytes = decode_code_tile(
+            png=(
+                release_dir / CODE_TILES_DIR / str(level) / f"{col}_{row}.png"
+            ).read_bytes()
+        )
+        # Keep the pixels of the area
+        is_in_area: np.ndarray = packed_ids != NO_SEGMENT_ID
+        # Join each pixel's packed ID (24 bits) and inverse length byte (8 bits) into one
+        # 32-bit key, since counting single numbers is 30 times faster than counting pairs
+        tile_keys.append(packed_ids[is_in_area] << 8 | inverse_length_bytes[is_in_area])
+    # Count the pixels with each key
+    keys, pixel_counts = np.unique(
+        ar=np.concatenate(tile_keys, dtype=np.uint32), return_counts=True
+    )
+    # Split the keys back into the two codes and the inverse length
+    stage1_codes, stage2_codes = split_code_ids(
+        packed_ids=keys >> 8, stage2_bits=metadata.stage2_bits
+    )
+    return PixelCounts(
+        stage1_codes=stage1_codes,
+        stage2_codes=stage2_codes,
+        inverse_lengths=decode_inverse_lengths(
+            inverse_length_bytes=keys & 255, metadata=metadata
+        ),
+        pixel_counts=pixel_counts,
+    )

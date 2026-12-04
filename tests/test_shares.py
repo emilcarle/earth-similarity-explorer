@@ -1,0 +1,109 @@
+"""Tests for the shares of an area that similarity thresholds highlight."""
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from earth_similarity_explorer.api import shares as shares_module
+from earth_similarity_explorer.api.shares import (
+    CodeCombinations,
+    choose_share_level,
+    count_code_combinations,
+)
+from earth_similarity_explorer.pipeline.stages.release import (
+    encode_code_tile,
+    pack_code_ids,
+)
+from earth_similarity_explorer.settings import CODE_TILES_DIR, CODES_NODATA
+from earth_similarity_explorer.shared import ReleaseMetadata
+
+
+# HELPER FUNCTIONS
+def build_metadata(tiles: list[list[tuple[int, int]]]) -> ReleaseMetadata:
+    """Return the metadata of a raster of 10 m pixels in tiles of 2 × 2 pixels, with 3 stage-1 and 2 stage-2 codes and inverse lengths whose bytes are steps of 0.001 from 0.9."""
+    return ReleaseMetadata(
+        epsg=32632,
+        west=0.0,
+        north=20.0,
+        pixel_size_m=10.0,
+        width=4,
+        height=4,
+        stage1_codes=3,
+        stage2_codes=2,
+        stage2_bits=1,
+        tile_size_px=2,
+        tiles=tiles,
+        inverse_length_min=0.9,
+        inverse_length_max=1.155,
+        stage1_score_bound=1.0,
+        stage2_score_bound=0.1,
+    )
+
+
+# TESTS
+@pytest.mark.parametrize(
+    argnames=("max_tile_pixels", "expected_level"),
+    argvalues=[
+        # The full-resolution tiles fit exactly
+        (16, 0),
+        (15, 1),
+        (8, 1),
+        (7, 2),
+        # Below the coarsest level's single tile the coarsest level is still read
+        (3, 2),
+    ],
+)
+def test_share_level_is_the_finest_whose_tiles_fit_the_budget(
+    max_tile_pixels: int, expected_level: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pixels are counted at the finest level whose tiles hold at most the budget's pixels, or at the coarsest level if none does."""
+    # 4, 2 and 1 tiles of 2 × 2 pixels hold 16, 8 and 4 pixels
+    metadata: ReleaseMetadata = build_metadata(
+        tiles=[[(0, 0), (1, 0), (0, 1), (1, 1)], [(0, 0), (1, 0)], [(0, 0)]]
+    )
+    monkeypatch.setattr(
+        target=shares_module, name="SHARE_MAX_TILE_PIXELS", value=max_tile_pixels
+    )
+
+    assert choose_share_level(metadata=metadata) == expected_level
+
+
+def test_combinations_count_the_area_pixels_with_each_codes_and_inverse_length(
+    tmp_path: Path,
+) -> None:
+    """The area's pixels are counted across tiles per combination of stage-1 code, stage-2 code and inverse length, and pixels outside the area are left out."""
+    # Codes (2 bands × 2 × 2) and inverse length bytes of two tiles side by side, each
+    # with one pixel outside the area. The pair (0, 1) occurs with the bytes 10 and 255,
+    # the pair (2, 0) with the byte 10.
+    tiles: dict[int, tuple[list[list[list[int]]], list[list[int]]]] = {
+        0: ([[[0, 0], [CODES_NODATA, 2]], [[1, 1], [0, 0]]], [[10, 10], [0, 10]]),
+        1: ([[[0, 0], [2, CODES_NODATA]], [[1, 1], [0, 0]]], [[10, 255], [10, 0]]),
+    }
+    level_dir: Path = tmp_path / CODE_TILES_DIR / "0"
+    level_dir.mkdir(parents=True)
+    for col, (codes, inverse_length_bytes) in tiles.items():
+        (level_dir / f"{col}_0.png").write_bytes(
+            data=encode_code_tile(
+                packed_ids=pack_code_ids(
+                    codes=np.array(object=codes, dtype=np.uint16), stage2_bits=1
+                ),
+                inverse_length_bytes=np.array(
+                    object=inverse_length_bytes, dtype=np.uint8
+                ),
+            )
+        )
+
+    combinations: CodeCombinations = count_code_combinations(
+        release_dir=tmp_path,
+        metadata=build_metadata(tiles=[[(0, 0), (1, 0)]]),
+        level=0,
+    )
+
+    # (0, 1, 0.91) on 3 pixels, (0, 1, 1.155) on 1 and (2, 0, 0.91) on 2
+    np.testing.assert_array_equal(actual=combinations.stage1_codes, desired=[0, 0, 2])
+    np.testing.assert_array_equal(actual=combinations.stage2_codes, desired=[1, 1, 0])
+    np.testing.assert_allclose(
+        actual=combinations.inverse_lengths, desired=[0.91, 1.155, 0.91]
+    )
+    np.testing.assert_array_equal(actual=combinations.pixel_counts, desired=[3, 1, 2])

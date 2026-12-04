@@ -138,6 +138,11 @@ SELECTION_MAX_TILES: int = 30
 # The response to a selection names the pyramid level the API read in this header, so the
 # page can load the same tiles for the selection's points
 SELECTION_LEVEL_HEADER: str = "X-Selection-Level"
+# For the similarity slider the API counts the area's pixels at the finest pyramid level
+# whose tiles hold at most this many pixels (inside and outside the area). A fixed count
+# keeps the slider equally accurate for areas of every size and bounds the memory each
+# area takes (Upper Bavaria is counted at level 2, 66 tiles with 11 million pixels)
+SHARE_MAX_TILE_PIXELS: int = 20_000_000
 # The sampling stage draws the evaluation pixels, the pilot, the scan codes and the
 # random numbers of the sample pools with this seed, so a rerun draws the same pixels
 SAMPLING_SEED: int = 0

@@ -24,6 +24,11 @@ from earth_similarity_explorer.api.selection import (
     find_selected_pixels,
     get_code_weights,
 )
+from earth_similarity_explorer.api.shares import (
+    PixelCounts,
+    choose_share_level,
+    count_code_combinations,
+)
 from earth_similarity_explorer.settings import (
     CODEBOOK_BIN_FILE,
     CODEBOOK_DTYPE,
@@ -61,10 +66,13 @@ class LoadedArea:
     # The codebook in ID order, the stage-1 means (K1 × 64) and the stage-2 codes (K2 × 64)
     stage1_means: np.ndarray
     stage2_codes: np.ndarray
+    # The area's pixels counted per combination of codes and inverse length, from which
+    # the similarity slider's shares are calculated
+    combinations: PixelCounts
 
 
 def load_area(release_dir: Path) -> LoadedArea:
-    """Read an area's release metadata and its codebook from the area's release folder."""
+    """Read an area's release metadata and its codebook, and count its pixels per combination of codes, from the area's release folder."""
     # Read and check the metadata, which gives the number of codes in each stage
     metadata: ReleaseMetadata = ReleaseMetadata.model_validate_json(
         json_data=(release_dir / RELEASE_METADATA_FILE).read_text(encoding="utf-8")
@@ -75,12 +83,18 @@ def load_area(release_dir: Path) -> LoadedArea:
         np.fromfile(file=release_dir / CODEBOOK_BIN_FILE, dtype=CODEBOOK_DTYPE),
         shape=(metadata.stage1_codes + metadata.stage2_codes, len(EMBEDDING_BANDS)),
     )
-    # Split the stage-1 means (first K1 rows) from the stage-2 codes (the rest)
+    # Split the stage-1 means (first K1 rows) from the stage-2 codes (the rest), and count
+    # the area's pixels at the finest level within the budget
     return LoadedArea(
         release_dir=release_dir,
         metadata=metadata,
         stage1_means=codebook[: metadata.stage1_codes],
         stage2_codes=codebook[metadata.stage1_codes :],
+        combinations=count_code_combinations(
+            release_dir=release_dir,
+            metadata=metadata,
+            level=choose_share_level(metadata=metadata),
+        ),
     )
 
 
