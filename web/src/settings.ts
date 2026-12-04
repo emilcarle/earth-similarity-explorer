@@ -85,6 +85,9 @@ export const MAX_SELECTION_VERTICES = 10_000;
 export const LASSO_MIN_STEP_PX = 4;
 // The API names the pyramid level it read a selection at in this response header
 export const SELECTION_LEVEL_HEADER = "X-Selection-Level";
+// The API names the slider positions of a search's natural breaks in this response header,
+// separated by commas and empty when the search has none
+export const SLIDER_BREAKS_HEADER = "Slider-Breaks";
 
 // The cloud still colours points that are not highlighted in this colour (red, green, blue
 // from 0 to 255)

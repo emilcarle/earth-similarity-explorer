@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from httpx import Response
 
 from earth_similarity_explorer.api import app as app_module
+from earth_similarity_explorer.api import slider_thresholds as slider_thresholds_module
 from earth_similarity_explorer.pipeline.stages.release import (
     encode_code_tile,
     pack_code_ids,
@@ -26,6 +27,7 @@ from earth_similarity_explorer.settings import (
     SELECTION_LEVEL_HEADER,
     SELECTION_MAX_BODY_BYTES,
     SELECTION_MAX_POLYGONS,
+    SLIDER_BREAKS_HEADER,
     SLIDER_DTYPE,
 )
 from earth_similarity_explorer.shared import ReleaseMetadata
@@ -147,6 +149,25 @@ def test_similar_ends_with_the_slider_thresholds_and_their_shares_of_the_area(
     np.testing.assert_allclose(
         actual=highlighted_shares[[0, 400]], desired=[1, 1 / 3], rtol=1e-6
     )
+
+
+def test_similar_names_the_slider_positions_of_its_natural_breaks_in_a_header(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A search names the slider position of each natural break in its similarities in a header, separated by commas."""
+    # The same click as above. Its three pixels lie at three similarities with shallow
+    # valleys between them, which count as breaks at a lower depth. The valley below the
+    # top third is at position 48 (log10 of 3, times 100), the one below the top two
+    # thirds is left out as more than half of the area.
+    monkeypatch.setattr(
+        target=slider_thresholds_module, name="SLIDER_BREAK_MIN_DEPTH", value=0.01
+    )
+
+    response: Response = client.get(
+        url="/areas/test/similar", params={"stage1_code": 2, "stage2_code": 0}
+    )
+
+    assert response.headers[SLIDER_BREAKS_HEADER] == "48"
 
 
 @pytest.mark.parametrize(

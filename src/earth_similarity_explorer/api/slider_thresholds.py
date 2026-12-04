@@ -15,6 +15,7 @@ from earth_similarity_explorer.api.tiles import (
 from earth_similarity_explorer.settings import (
     NO_SEGMENT_ID,
     SLIDER_BREAK_BINS,
+    SLIDER_BREAK_MAX_SHARE,
     SLIDER_BREAK_MIN_DEPTH,
     SLIDER_BREAK_SMOOTHING_BINS,
     SLIDER_HISTOGRAM_BINS,
@@ -110,7 +111,7 @@ def get_slider_thresholds(
 
 
 def get_slider_breaks(bin_pixels: np.ndarray) -> np.ndarray:
-    """Return the slider positions of the search's natural breaks, the valleys in its similarities where few pixels lie, from the least similar break up."""
+    """Return the slider positions of the search's natural breaks, the valleys in its similarities where few pixels lie, from the least similar break up and up to SLIDER_BREAK_MAX_SHARE of the area."""
     # Merge the narrow bins into wider ones (SLIDER_BREAK_BINS)
     merged_pixels: np.ndarray = bin_pixels.reshape(SLIDER_BREAK_BINS, -1).sum(axis=1)
     # Count the pixels of each bin in factors of ten (plus one, so an empty bin is 0)
@@ -127,9 +128,11 @@ def get_slider_breaks(bin_pixels: np.ndarray) -> np.ndarray:
     valley_shares: np.ndarray = (
         np.cumsum(a=merged_pixels[::-1])[::-1][valley_bins] / merged_pixels.sum()
     )
-    # Keep the valleys within the slider's shares and give each the position of its share
-    # on the slider's log scale
-    valley_shares = valley_shares[valley_shares >= SLIDER_MIN_SHARE]
+    # Keep the valleys within the slider's shares, up to SLIDER_BREAK_MAX_SHARE, and give
+    # each the position of its share on the slider's log scale
+    valley_shares = valley_shares[
+        (valley_shares >= SLIDER_MIN_SHARE) & (valley_shares <= SLIDER_BREAK_MAX_SHARE)
+    ]
     return np.round(-np.log10(valley_shares) * SLIDER_STEPS_PER_DECADE).astype(int)
 
 

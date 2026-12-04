@@ -163,9 +163,15 @@ SLIDER_BREAK_BINS: int = 256
 # this many bins, so a valley lasting one or two bins doesn't count as a break
 SLIDER_BREAK_SMOOTHING_BINS: float = 2.0
 # A valley is a break when it lies at least this many factors of ten below the lower of
-# the two peaks beside it (its prominence). At 0.15 about 4 of 10 random clicks on Upper
-# Bavaria showed a break, at 0.5 only clicks on water
+# the two peaks beside it (its prominence). At 0.15 about half of the random clicks on
+# Upper Bavaria showed a break up to SLIDER_BREAK_MAX_SHARE, at 0.5 only clicks on water
 SLIDER_BREAK_MIN_DEPTH: float = 0.15
+# Breaks with more than this share of the area above them are left out, since they only
+# separate the pixels least like the query from the rest of the area
+SLIDER_BREAK_MAX_SHARE: float = 0.5
+# The response to a search names the slider positions of its breaks in this header,
+# separated by commas and empty when the search has none
+SLIDER_BREAKS_HEADER: str = "Slider-Breaks"
 # After the scores the API sends the threshold of every slider position and then the
 # share each one highlights, as float32 in little-endian byte order (the order a
 # browser's Float32Array reads)

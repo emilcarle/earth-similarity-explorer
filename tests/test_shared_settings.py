@@ -44,6 +44,8 @@ def read_web_setting(name: str) -> Any:
         # The share each slider position stands for
         ("SLIDER_MIN_SHARE", "SLIDER_MIN_SHARE"),
         ("SLIDER_STEPS_PER_DECADE", "SLIDER_STEPS_PER_DECADE"),
+        # The header that names a search's natural breaks
+        ("SLIDER_BREAKS_HEADER", "SLIDER_BREAKS_HEADER"),
     ],
 )
 def test_web_page_holds_the_same_values_as_the_package(

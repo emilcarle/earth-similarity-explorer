@@ -156,14 +156,16 @@ def test_slider_thresholds_highlight_the_smallest_share_at_least_each_positions(
         # A gap with a quarter fewer pixels than the top lies 0.12 factors of ten below it,
         # too shallow for a break
         (12, 3, 4, []),
-        # A top below the slider's smallest share (0.001 %) gives no position
+        # A top below the slider's smallest share (0.001 %) gives no position, and one
+        # above the largest share of a break (57 %) is left out
         (40_000, 0, 1, []),
+        (1, 0, 4, []),
     ],
 )
-def test_slider_breaks_are_deep_valleys_within_the_sliders_shares(
+def test_slider_breaks_are_deep_valleys_within_the_shares_a_break_may_have(
     bulk_pixels: int, gap_pixels: int, top_pixels: int, expected_positions: list[int]
 ) -> None:
-    """A valley in the area's similarities deep enough to count is a break at the slider position of the share above it, and a shallow valley or one outside the slider's shares isn't."""
+    """A valley in the area's similarities deep enough to count is a break at the slider position of the share above it, and a shallow valley or one outside the shares a break may have isn't."""
     # 100,000 similarities from 0 to 1 in even steps, the bulk below 0.6, a gap up to
     # 0.8 and the top above, each with its own pixels per similarity
     similarities: np.ndarray = np.linspace(start=0, stop=1, num=100_000, endpoint=False)

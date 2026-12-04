@@ -31,6 +31,7 @@ from earth_similarity_explorer.api.slider_thresholds import (
     count_code_combinations,
     get_combination_similarities,
     get_similarity_histogram,
+    get_slider_breaks,
     get_slider_thresholds,
 )
 from earth_similarity_explorer.settings import (
@@ -41,6 +42,7 @@ from earth_similarity_explorer.settings import (
     RELEASE_METADATA_FILE,
     SELECTION_LEVEL_HEADER,
     SELECTION_MAX_BODY_BYTES,
+    SLIDER_BREAKS_HEADER,
     SLIDER_DTYPE,
 )
 from earth_similarity_explorer.shared import ReleaseMetadata
@@ -130,7 +132,7 @@ def get_area(area: str) -> LoadedArea:
 
 
 def build_score_response(loaded: LoadedArea, query_vector: np.ndarray) -> Response:
-    """Return the similarity of every stage-1 code and then every stage-2 code to a query, followed by the similarity slider's threshold and highlighted share at every position, as a binary response."""
+    """Return the similarity of every stage-1 code and then every stage-2 code to a query, followed by the similarity slider's threshold and highlighted share at every position, as a binary response with the slider positions of the search's natural breaks in a header."""
     # Score every code against the query and encode the stage-1 scores and the stage-2
     # scores, each on its own bound
     stage1_scores, stage2_scores = score_codes(
@@ -163,13 +165,19 @@ def build_score_response(loaded: LoadedArea, query_vector: np.ndarray) -> Respon
     thresholds, highlighted_shares = get_slider_thresholds(
         bin_pixels=bin_pixels, bin_edges=bin_edges
     )
-    # Send the scores, then the thresholds, then the shares
+    # Send the scores, then the thresholds, then the shares, and the slider positions of
+    # the natural breaks in a header
     return Response(
         content=encoded_stage1_scores
         + encoded_stage2_scores
         + thresholds.astype(dtype=SLIDER_DTYPE).tobytes()
         + highlighted_shares.astype(dtype=SLIDER_DTYPE).tobytes(),
         media_type="application/octet-stream",
+        headers={
+            SLIDER_BREAKS_HEADER: ",".join(
+                str(position) for position in get_slider_breaks(bin_pixels=bin_pixels)
+            )
+        },
     )
 
 
