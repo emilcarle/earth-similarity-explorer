@@ -1,9 +1,11 @@
-"""Compute the share of an area that a similarity threshold highlights."""
+"""Compute the share of an area that a similarity threshold highlights, and the natural breaks of a search."""
 
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+from scipy.ndimage import gaussian_filter1d
+from scipy.signal import find_peaks
 
 from earth_similarity_explorer.api.tiles import (
     decode_inverse_lengths,
@@ -12,6 +14,9 @@ from earth_similarity_explorer.api.tiles import (
 )
 from earth_similarity_explorer.settings import (
     NO_SEGMENT_ID,
+    SLIDER_BREAK_BINS,
+    SLIDER_BREAK_MIN_DEPTH,
+    SLIDER_BREAK_SMOOTHING_BINS,
     SLIDER_HISTOGRAM_BINS,
     SLIDER_MAX_TILE_PIXELS,
     SLIDER_MIN_SHARE,
@@ -74,8 +79,18 @@ def count_code_combinations(
     )
 
 
-def get_slider_thresholds(
+def get_similarity_histogram(
     similarities: np.ndarray, pixel_counts: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return how many of the area's pixels lie in each narrow bin of similarity to the query, and the bins' edges, from the least similar bin up."""
+    # Count the pixels of each combination of codes and inverse length in its bin
+    return np.histogram(
+        a=similarities, bins=SLIDER_HISTOGRAM_BINS, weights=pixel_counts
+    )
+
+
+def get_slider_thresholds(
+    bin_pixels: np.ndarray, bin_edges: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray]:
     """Return for each slider position the strictest similarity threshold that highlights at least the position's share of the area."""
     # The share each position stands for, from the whole area down to SLIDER_MIN_SHARE in
@@ -84,19 +99,38 @@ def get_slider_thresholds(
     position_shares: np.ndarray = np.logspace(
         start=0, stop=np.log10(SLIDER_MIN_SHARE), num=step_count + 1
     )
-    # Count the area's pixels in narrow bins of similarity (weighted by the pixels of each
-    # combination of codes and inverse length)
-    bin_pixels, bin_edges = np.histogram(
-        a=similarities, bins=SLIDER_HISTOGRAM_BINS, weights=pixel_counts
-    )
     # Calculate the share of the area at or above each bin's lower edge, from the most
     # similar bin down, so the shares grow
-    shares_from_top: np.ndarray = np.cumsum(a=bin_pixels[::-1]) / pixel_counts.sum()
+    shares_from_top: np.ndarray = np.cumsum(a=bin_pixels[::-1]) / bin_pixels.sum()
     lower_edges_from_top: np.ndarray = bin_edges[:-1][::-1]
     # Find for each position the first bin from the top whose lower edge highlights at
     # least the position's share
     bins_reached: np.ndarray = np.searchsorted(a=shares_from_top, v=position_shares)
     return lower_edges_from_top[bins_reached], shares_from_top[bins_reached]
+
+
+def get_slider_breaks(bin_pixels: np.ndarray) -> np.ndarray:
+    """Return the slider positions of the search's natural breaks, the valleys in its similarities where few pixels lie, from the least similar break up."""
+    # Merge the narrow bins into wider ones (SLIDER_BREAK_BINS)
+    merged_pixels: np.ndarray = bin_pixels.reshape(SLIDER_BREAK_BINS, -1).sum(axis=1)
+    # Count the pixels of each bin in factors of ten (plus one, so an empty bin is 0)
+    # and smooth them
+    smoothed_log_pixels: np.ndarray = gaussian_filter1d(
+        input=np.log10(1 + merged_pixels), sigma=SLIDER_BREAK_SMOOTHING_BINS
+    )
+    # Find the valleys at least SLIDER_BREAK_MIN_DEPTH below the lower peak beside them,
+    # as the peaks of the negated counts
+    valley_bins, _ = find_peaks(
+        x=-smoothed_log_pixels, prominence=SLIDER_BREAK_MIN_DEPTH
+    )
+    # Calculate the share of the area at or above each valley's bin
+    valley_shares: np.ndarray = (
+        np.cumsum(a=merged_pixels[::-1])[::-1][valley_bins] / merged_pixels.sum()
+    )
+    # Keep the valleys within the slider's shares and give each the position of its share
+    # on the slider's log scale
+    valley_shares = valley_shares[valley_shares >= SLIDER_MIN_SHARE]
+    return np.round(-np.log10(valley_shares) * SLIDER_STEPS_PER_DECADE).astype(int)
 
 
 def get_combination_similarities(

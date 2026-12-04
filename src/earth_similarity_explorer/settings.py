@@ -155,6 +155,17 @@ SLIDER_STEPS_PER_DECADE: int = 100
 # The API finds each position's threshold in a histogram of the area's similarities with
 # this many bins, about 0.00002 wide for a query whose similarities span −0.2 to 1
 SLIDER_HISTOGRAM_BINS: int = 65_536
+# The slider marks the natural breaks of each search, valleys in the area's similarities
+# where few pixels lie. The API finds them in the histogram's bins merged into this many
+# wider bins (it must divide SLIDER_HISTOGRAM_BINS), about 0.005 of similarity wide
+SLIDER_BREAK_BINS: int = 256
+# The pixels per merged bin are compared in factors of ten and smoothed with a Gaussian of
+# this many bins, so a valley lasting one or two bins doesn't count as a break
+SLIDER_BREAK_SMOOTHING_BINS: float = 2.0
+# A valley is a break when it lies at least this many factors of ten below the lower of
+# the two peaks beside it (its prominence). At 0.15 about 4 of 10 random clicks on Upper
+# Bavaria showed a break, at 0.5 only clicks on water
+SLIDER_BREAK_MIN_DEPTH: float = 0.15
 # After the scores the API sends the threshold of every slider position and then the
 # share each one highlights, as float32 in little-endian byte order (the order a
 # browser's Float32Array reads)

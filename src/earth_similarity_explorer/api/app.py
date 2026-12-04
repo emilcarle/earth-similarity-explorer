@@ -30,6 +30,7 @@ from earth_similarity_explorer.api.slider_thresholds import (
     choose_slider_level,
     count_code_combinations,
     get_combination_similarities,
+    get_similarity_histogram,
     get_slider_thresholds,
 )
 from earth_similarity_explorer.settings import (
@@ -143,9 +144,9 @@ def build_score_response(loaded: LoadedArea, query_vector: np.ndarray) -> Respon
     encoded_stage2_scores: bytes = encode_scores(
         scores=stage2_scores, score_bound=loaded.metadata.stage2_score_bound
     )
-    # Find the slider's thresholds from the scores as the page decodes them, so each
-    # threshold highlights on the page the share it was found for
-    thresholds, highlighted_shares = get_slider_thresholds(
+    # Count the area's pixels by similarity from the scores as the page decodes them, so
+    # each threshold highlights on the page the share it was found for
+    bin_pixels, bin_edges = get_similarity_histogram(
         similarities=get_combination_similarities(
             combinations=loaded.combinations,
             stage1_scores=decode_scores(
@@ -158,6 +159,9 @@ def build_score_response(loaded: LoadedArea, query_vector: np.ndarray) -> Respon
             ),
         ),
         pixel_counts=loaded.combinations.pixel_counts,
+    )
+    thresholds, highlighted_shares = get_slider_thresholds(
+        bin_pixels=bin_pixels, bin_edges=bin_edges
     )
     # Send the scores, then the thresholds, then the shares
     return Response(

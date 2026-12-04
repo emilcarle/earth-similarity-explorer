@@ -11,6 +11,8 @@ from earth_similarity_explorer.api.slider_thresholds import (
     choose_slider_level,
     count_code_combinations,
     get_combination_similarities,
+    get_similarity_histogram,
+    get_slider_breaks,
     get_slider_thresholds,
 )
 from earth_similarity_explorer.pipeline.stages.release import (
@@ -122,8 +124,11 @@ def test_slider_thresholds_highlight_the_smallest_share_at_least_each_positions(
     similarities: np.ndarray = np.array(object=[0.9, 0.5, 0.1, -0.3])
     pixel_counts: np.ndarray = np.array(object=[5, 195, 1_800, 8_000])
 
-    thresholds, highlighted_shares = get_slider_thresholds(
+    bin_pixels, bin_edges = get_similarity_histogram(
         similarities=similarities, pixel_counts=pixel_counts
+    )
+    thresholds, highlighted_shares = get_slider_thresholds(
+        bin_pixels=bin_pixels, bin_edges=bin_edges
     )
 
     # Positions 0, 100, 200 and 400 stand for 100 %, 10 %, 1 % and 0.01 %. The 5 most
@@ -140,6 +145,40 @@ def test_slider_thresholds_highlight_the_smallest_share_at_least_each_positions(
             for threshold in thresholds
         ],
         desired=highlighted_shares,
+    )
+
+
+@pytest.mark.parametrize(
+    argnames=("bulk_pixels", "gap_pixels", "top_pixels", "expected_positions"),
+    argvalues=[
+        # An empty gap below the top 10 % of the area is a break at position 100
+        (12, 0, 4, [100]),
+        # A gap with a quarter fewer pixels than the top lies 0.12 factors of ten below it,
+        # too shallow for a break
+        (12, 3, 4, []),
+        # A top below the slider's smallest share (0.001 %) gives no position
+        (40_000, 0, 1, []),
+    ],
+)
+def test_slider_breaks_are_deep_valleys_within_the_sliders_shares(
+    bulk_pixels: int, gap_pixels: int, top_pixels: int, expected_positions: list[int]
+) -> None:
+    """A valley in the area's similarities deep enough to count is a break at the slider position of the share above it, and a shallow valley or one outside the slider's shares isn't."""
+    # 100,000 similarities from 0 to 1 in even steps, the bulk below 0.6, a gap up to
+    # 0.8 and the top above, each with its own pixels per similarity
+    similarities: np.ndarray = np.linspace(start=0, stop=1, num=100_000, endpoint=False)
+    pixel_counts: np.ndarray = np.select(
+        condlist=[similarities < 0.6, similarities < 0.8],
+        choicelist=[bulk_pixels, gap_pixels],
+        default=top_pixels,
+    )
+
+    bin_pixels, _ = get_similarity_histogram(
+        similarities=similarities, pixel_counts=pixel_counts
+    )
+
+    np.testing.assert_array_equal(
+        actual=get_slider_breaks(bin_pixels=bin_pixels), desired=expected_positions
     )
 
 
