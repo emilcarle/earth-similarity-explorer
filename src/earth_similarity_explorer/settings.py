@@ -127,6 +127,9 @@ CLOUD_MIN_SEGMENTS: int = 100
 # request can't make the API mask with huge geometries
 SELECTION_MAX_POLYGONS: int = 50
 SELECTION_MAX_VERTICES: int = 10_000
+# The API refuses a request body above this many bytes before reading it on. A selection at
+# both caps with coordinates in full precision is about 0.4 MB of JSON
+SELECTION_MAX_BODY_BYTES: int = 1_000_000
 # The API reads a selection at the finest pyramid level where it holds at most this many
 # pixels and reaches into at most this many tiles, so a large or scattered selection is
 # read more coarsely instead of refused

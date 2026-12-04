@@ -31,6 +31,7 @@ from earth_similarity_explorer.settings import (
     RELEASE_DIR,
     RELEASE_METADATA_FILE,
     SELECTION_LEVEL_HEADER,
+    SELECTION_MAX_BODY_BYTES,
 )
 from earth_similarity_explorer.shared import ReleaseMetadata
 
@@ -146,7 +147,7 @@ def health() -> Health:
 
 
 @app.get(path="/areas/{area}/similar")
-def similar(
+def similar_to_pixel(
     area: str,
     stage1_code: Annotated[int, Query(ge=0)],
     stage2_code: Annotated[int, Query(ge=0)],
@@ -172,7 +173,8 @@ def similar(
     )
 
 
-@app.post(path="/areas/{area}/similar")
+# Refuse larger bodies with 413 while they arrive, before they are parsed
+@app.post(path="/areas/{area}/similar", max_body_size=SELECTION_MAX_BODY_BYTES)
 def similar_to_selection(area: str, selection: Selection) -> Response:
     """Return the similarity of every stage-1 code and then every stage-2 code to the mean of the selected pixels, with the pyramid level read in a header."""
     loaded: LoadedArea = get_area(area=area)

@@ -1,10 +1,12 @@
 """Tests for the search API."""
 
+import json
 from collections.abc import Iterator
 from pathlib import Path
 
 import numpy as np
 import pytest
+import shapely
 from fastapi.testclient import TestClient
 from httpx import Response
 
@@ -22,6 +24,8 @@ from earth_similarity_explorer.settings import (
     RELEASE_METADATA_FILE,
     SCORE_DTYPE,
     SELECTION_LEVEL_HEADER,
+    SELECTION_MAX_BODY_BYTES,
+    SELECTION_MAX_POLYGONS,
 )
 from earth_similarity_explorer.shared import ReleaseMetadata
 
@@ -189,6 +193,44 @@ def test_similar_to_selection_rejects_selections_without_pixels_of_a_loaded_area
     """A selection in an unknown area, or one that holds no pixel of the area, returns an error status instead of scores."""
     response: Response = client.post(
         url=url, json={"type": "MultiPolygon", "coordinates": coordinates}
+    )
+
+    assert response.status_code == status_code
+
+
+@pytest.mark.parametrize(
+    argnames=("body", "status_code"),
+    argvalues=[
+        # The largest selection the model accepts, 50 circles of 197 vertices around the
+        # top row's pixel centres, with coordinates in full precision (about 0.4 MB)
+        (
+            json.dumps(
+                obj={
+                    "type": "MultiPolygon",
+                    "coordinates": [
+                        [
+                            shapely.Point(10, 15)
+                            .buffer(distance=7, quad_segs=49)
+                            .exterior.coords[:]
+                        ]
+                    ]
+                    * SELECTION_MAX_POLYGONS,
+                }
+            ),
+            200,
+        ),
+        # One byte more than the limit
+        ("x" * (SELECTION_MAX_BODY_BYTES + 1), 413),
+    ],
+)
+def test_similar_to_selection_refuses_bodies_larger_than_any_valid_selection(
+    client: TestClient, body: str, status_code: int
+) -> None:
+    """A body above the size limit is refused, while the largest selection within the polygon and vertex caps stays below it."""
+    response: Response = client.post(
+        url="/areas/test/similar",
+        content=body,
+        headers={"content-type": "application/json"},
     )
 
     assert response.status_code == status_code
