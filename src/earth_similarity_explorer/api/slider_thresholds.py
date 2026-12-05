@@ -13,7 +13,7 @@ from earth_similarity_explorer.api.tiles import (
     split_code_ids,
 )
 from earth_similarity_explorer.settings import (
-    NO_SEGMENT_ID,
+    NO_CODE_ID,
     SLIDER_BEND_MIN_CURVATURE,
     SLIDER_BEND_SMOOTHING_BINS,
     SLIDER_BREAK_BINS,
@@ -61,7 +61,7 @@ def count_code_combinations(
             release_dir=release_dir, level=level, col=col, row=row
         )
         # Keep the pixels of the area
-        is_in_area: np.ndarray = packed_ids != NO_SEGMENT_ID
+        is_in_area: np.ndarray = packed_ids != NO_CODE_ID
         # Join each pixel's packed ID (24 bits) and inverse length byte (8 bits) into one
         # 32-bit key, since counting single numbers is 30 times faster than counting pairs
         tile_keys.append(packed_ids[is_in_area] << 8 | inverse_length_bytes[is_in_area])

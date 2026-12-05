@@ -33,7 +33,7 @@ from earth_similarity_explorer.settings import (
     EMBEDDING_BANDS,
     INVERSE_LENGTH_BYTE_MAX,
     METRICS_FILE,
-    NO_SEGMENT_ID,
+    NO_CODE_ID,
     RELEASE_DIR,
     RELEASE_METADATA_FILE,
     STAGE1_CODES_FILE,
@@ -113,11 +113,11 @@ def get_inverse_lengths(
 def pack_code_ids(codes: np.ndarray, stage2_bits: int) -> np.ndarray:
     """Return each pixel's packed ID, its stage-1 code in the upper bits and its stage-2 code in the lowest stage2_bits bits.
 
-    Pixels outside the area get NO_SEGMENT_ID.
+    Pixels outside the area get NO_CODE_ID.
     """
     # Shift the stage-1 code above the stage-2 bits and add the stage-2 code
     packed: np.ndarray = (codes[0].astype(dtype=np.uint32) << stage2_bits) + codes[1]
-    return np.where(codes[0] == CODES_NODATA, NO_SEGMENT_ID, packed).astype(
+    return np.where(codes[0] == CODES_NODATA, NO_CODE_ID, packed).astype(
         dtype=np.uint32
     )
 

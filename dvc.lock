@@ -808,8 +808,8 @@ stages:
       size: 3219
     - path: src/earth_similarity_explorer/pipeline/stages/release.py
       hash: md5
-      md5: 7b31d70652aae85c7f656c1cc2209337
-      size: 12350
+      md5: b3c08bf45da22cb82b4b03ed88836f54
+      size: 12341
     - path: src/earth_similarity_explorer/shared.py
       hash: md5
       md5: 8ddebfb884e7155ab096e8b228d93313
@@ -818,9 +818,10 @@ stages:
       src/earth_similarity_explorer/settings.py:
         CODEBOOK_DTYPE: <f4
         CODES_NODATA: 65535
-        CODE_ID_BITS: 24
         CODE_TILE_SIZE_PX: 500
         INVERSE_LENGTH_BYTE_MAX: 255
+      src/earth_similarity_explorer/shared_settings.json:
+        CODE_ID_BITS: 24
     outs:
     - path: data/release/schlehdorf
       hash: md5
@@ -853,8 +854,8 @@ stages:
       size: 3219
     - path: src/earth_similarity_explorer/pipeline/stages/release.py
       hash: md5
-      md5: 7b31d70652aae85c7f656c1cc2209337
-      size: 12350
+      md5: b3c08bf45da22cb82b4b03ed88836f54
+      size: 12341
     - path: src/earth_similarity_explorer/shared.py
       hash: md5
       md5: 8ddebfb884e7155ab096e8b228d93313
@@ -863,9 +864,10 @@ stages:
       src/earth_similarity_explorer/settings.py:
         CODEBOOK_DTYPE: <f4
         CODES_NODATA: 65535
-        CODE_ID_BITS: 24
         CODE_TILE_SIZE_PX: 500
         INVERSE_LENGTH_BYTE_MAX: 255
+      src/earth_similarity_explorer/shared_settings.json:
+        CODE_ID_BITS: 24
     outs:
     - path: data/release/upper-bavaria
       hash: md5

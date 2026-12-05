@@ -20,7 +20,7 @@ from earth_similarity_explorer.settings import (
     CODE_TILE_SIZE_PX,
     CODEBOOK_DTYPE,
     CODES_NODATA,
-    NO_SEGMENT_ID,
+    NO_CODE_ID,
 )
 
 
@@ -85,7 +85,7 @@ def test_inverse_lengths_are_one_over_the_length_of_each_pair() -> None:
 
 
 def test_packed_id_holds_both_codes_and_marks_pixels_outside() -> None:
-    """A pixel's packed ID is its stage-1 code times 2^stage2_bits plus its stage-2 code, and pixels outside the area get NO_SEGMENT_ID."""
+    """A pixel's packed ID is its stage-1 code times 2^stage2_bits plus its stage-2 code, and pixels outside the area get NO_CODE_ID."""
     # Three pixels in one row (2 bands × 1 × 3), the last one outside the area
     codes: np.ndarray = np.array(
         object=[[[5, 0, CODES_NODATA]], [[3, 31, CODES_NODATA]]], dtype=np.uint16
@@ -94,7 +94,7 @@ def test_packed_id_holds_both_codes_and_marks_pixels_outside() -> None:
     packed_ids: np.ndarray = pack_code_ids(codes=codes, stage2_bits=5)
 
     np.testing.assert_array_equal(
-        actual=packed_ids, desired=[[5 * 32 + 3, 31, NO_SEGMENT_ID]]
+        actual=packed_ids, desired=[[5 * 32 + 3, 31, NO_CODE_ID]]
     )
 
 

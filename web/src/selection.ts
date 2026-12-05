@@ -1,6 +1,6 @@
 import type { ReleaseMetadata } from "./release";
 import type { Bounds } from "./scene";
-import { MAX_SELECTION_POLYGONS, MAX_SELECTION_VERTICES } from "./settings";
+import { SELECTION_MAX_POLYGONS, SELECTION_MAX_VERTICES } from "./settings";
 
 /** A drawn polygon's outline in scene coordinates, [x, y] per vertex, not closed. */
 export type Ring = [number, number][];
@@ -30,16 +30,16 @@ export function findLassoProblem(rings: Ring[], lasso: Ring): string | null {
   if (lasso.length < 3) {
     return "Drag to draw a polygon";
   }
-  if (rings.length >= MAX_SELECTION_POLYGONS) {
-    return `At most ${MAX_SELECTION_POLYGONS} polygons. Clear them to draw new ones`;
+  if (rings.length >= SELECTION_MAX_POLYGONS) {
+    return `At most ${SELECTION_MAX_POLYGONS} polygons. Clear them to draw new ones`;
   }
   // Each ring is sent closed, with its first vertex repeated at the end
   const vertexCount = [...rings, lasso].reduce(
     (sum, ring) => sum + ring.length + 1,
     0,
   );
-  if (vertexCount > MAX_SELECTION_VERTICES) {
-    return `At most ${MAX_SELECTION_VERTICES} vertices. Clear the polygons or draw a simpler one`;
+  if (vertexCount > SELECTION_MAX_VERTICES) {
+    return `At most ${SELECTION_MAX_VERTICES} vertices. Clear the polygons or draw a simpler one`;
   }
   return null;
 }

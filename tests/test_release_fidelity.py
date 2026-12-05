@@ -40,7 +40,7 @@ from earth_similarity_explorer.settings import (
     EMBEDDING_BANDS,
     INVERSE_LENGTH_BYTE_MAX,
     METRICS_FILE,
-    NO_SEGMENT_ID,
+    NO_CODE_ID,
     RELEASE_DIR,
     RELEASE_METADATA_FILE,
     SCORE_DTYPE,
@@ -116,7 +116,7 @@ def pixels(loaded: LoadedArea) -> AreaPixels:
     # where no tile was written
     packed_ids: np.ndarray = np.full(
         shape=(metadata.height, metadata.width),
-        fill_value=NO_SEGMENT_ID,
+        fill_value=NO_CODE_ID,
         dtype=np.uint32,
     )
     inverse_length_bytes: np.ndarray = np.zeros_like(a=packed_ids, dtype=np.uint8)
@@ -149,8 +149,8 @@ def pixels(loaded: LoadedArea) -> AreaPixels:
         tile_vectors.append(decode_tile(stored=stored))
     area_ids: np.ndarray = np.concatenate(tile_ids)
     # The code tiles mark exactly the export's pixels as inside the area
-    assert not np.any(area_ids == NO_SEGMENT_ID)
-    assert len(area_ids) == np.count_nonzero(packed_ids != NO_SEGMENT_ID)
+    assert not np.any(area_ids == NO_CODE_ID)
+    assert len(area_ids) == np.count_nonzero(packed_ids != NO_CODE_ID)
 
     stage1_codes, stage2_codes = split_code_ids(
         packed_ids=area_ids, stage2_bits=metadata.stage2_bits
