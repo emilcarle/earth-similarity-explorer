@@ -1,6 +1,16 @@
-"""API for the Earth Similarity Explorer.
+"""Search API that scores an area's codes against a click or a selection.
 
-Run from the project root with uv run uvicorn earth_similarity_explorer.api.app:app
+At start-up the API loads the release of every area in the release folder. It answers a
+click on a pixel or a selection of polygons with the score of every code and the
+thresholds of the similarity slider. It answers a request for the cloud of a selection
+with the cloud position of every code.
+
+Terms of the release are defined in shared, those of the search in api.search, those
+of the slider in api.slider_thresholds, those of the selection in api.selection and
+those of the cloud in api.cloud.
+
+Run from the project root with
+    uv run uvicorn earth_similarity_explorer.api.app:app
 """
 
 from collections.abc import AsyncGenerator
@@ -60,14 +70,24 @@ from earth_similarity_explorer.shared import ReleaseMetadata
 
 # RESPONSE MODELS
 class ReleaseSummary(BaseModel):
-    """The loaded release of one area."""
+    """Codebook size of one area's loaded release.
+
+    Attributes:
+        stage1_codes: Number of stage-1 codes (K1).
+        stage2_codes: Number of stage-2 codes (K2).
+    """
 
     stage1_codes: int
     stage2_codes: int
 
 
 class Health(BaseModel):
-    """The API's status and the release it has loaded for each area."""
+    """Status of the API and the codebook size of each loaded area.
+
+    Attributes:
+        status: The text ok while the API runs.
+        areas: Codebook size of each loaded area (dict from area ID to ReleaseSummary).
+    """
 
     status: str
     areas: dict[str, ReleaseSummary]
@@ -76,22 +96,43 @@ class Health(BaseModel):
 # LOADING
 @dataclass(frozen=True)
 class LoadedArea:
-    """Everything the API keeps in memory for one area, and where it reads the area's code tiles."""
+    """Everything the API keeps in memory for one area.
+
+    Attributes:
+        release_dir: The area's release folder.
+        metadata: Metadata of the release (ReleaseMetadata).
+        stage1_means: Stage-1 means (float32 array, K1 × 64).
+        stage2_codes: Stage-2 codes (float32 array, K2 × 64).
+        combinations: Pixel counts of the area per combination of codes and inverse
+            length (PixelCounts).
+        global_axes: Cloud axes of the whole area (float64 array, 3 × 64).
+    """
 
     release_dir: Path
     metadata: ReleaseMetadata
-    # The codebook in ID order, the stage-1 means (K1 × 64) and the stage-2 codes (K2 × 64)
     stage1_means: np.ndarray
     stage2_codes: np.ndarray
-    # The area's pixels counted per combination of codes and inverse length, from which
-    # the similarity slider's shares are calculated
     combinations: PixelCounts
-    # The cloud axes of the whole area (3 × 64), which every cloud's axes point along
     global_axes: np.ndarray
 
 
 def load_area(release_dir: Path) -> LoadedArea:
-    """Read an area's release metadata and its codebook, count its pixels per combination of codes, and fit the cloud axes of the whole area, from the area's release folder."""
+    """Load an area's release into memory.
+
+    The metadata and the codebook come from their files. The pixel counts for the slider
+    and the cloud axes of the whole area come from the code tiles.
+
+    Args:
+        release_dir: The area's release folder.
+
+    Returns:
+        Everything the API keeps in memory for the area (LoadedArea).
+
+    Raises:
+        pydantic.ValidationError: The metadata file misses a field or holds an invalid
+            or unknown field.
+        ValueError: The codebook file doesn't hold exactly K1 + K2 codes.
+    """
     # Read and check the metadata, which gives the number of codes in each stage
     metadata: ReleaseMetadata = ReleaseMetadata.model_validate_json(
         json_data=(release_dir / RELEASE_METADATA_FILE).read_text(encoding="utf-8")
@@ -147,7 +188,12 @@ def load_area(release_dir: Path) -> LoadedArea:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
-    """Load every area's release before the first request."""
+    """Load the release of every area in the release folder before the first request.
+
+    Args:
+        app: The API. It keeps the loaded areas in app.state.areas (dict from area ID to
+            LoadedArea).
+    """
     # One entry per area, keyed by the area id in the release folder's name
     areas: dict[str, LoadedArea] = {
         path.parent.name: load_area(release_dir=path.parent)
@@ -162,7 +208,17 @@ app: FastAPI = FastAPI(title="Earth Similarity Explorer", lifespan=lifespan)
 
 
 def get_area(area: str) -> LoadedArea:
-    """Return a loaded area, or answer 404 when the API has no area of that name."""
+    """Return the loaded area with an area ID.
+
+    Args:
+        area: ID of the area.
+
+    Returns:
+        The loaded area (LoadedArea).
+
+    Raises:
+        HTTPException: 404 if the API has no area with that ID.
+    """
     loaded: LoadedArea | None = app.state.areas.get(area)
     if loaded is None:
         raise HTTPException(
@@ -174,7 +230,21 @@ def get_area(area: str) -> LoadedArea:
 def read_selection(
     loaded: LoadedArea, selection: Selection
 ) -> tuple[int, np.ndarray, np.ndarray, np.ndarray]:
-    """Return the pyramid level a selection is read at and the stage-1 code, stage-2 code and inverse length of each of its pixels, or answer 422 when it holds no pixel of the area."""
+    """Read the codes and inverse lengths of a selection's pixels from the code tiles.
+
+    Args:
+        loaded: The area that the selection lies in (LoadedArea).
+        selection: Polygons that select pixels (Selection).
+
+    Returns:
+        level: Pyramid level at which the pixels were read.
+        stage1_codes: Stage-1 code of each selected pixel (uint32 array, pixels).
+        stage2_codes: Stage-2 code of each selected pixel (uint32 array, pixels).
+        inverse_lengths: Inverse length of each selected pixel (float64 array, pixels).
+
+    Raises:
+        HTTPException: 422 if the selection holds no pixel of the area.
+    """
     # Read the selected pixels at the finest level within the budgets
     level: int = choose_selection_level(
         metadata=loaded.metadata, geometry=selection.geometry
@@ -195,7 +265,25 @@ def read_selection(
 
 
 def build_score_response(loaded: LoadedArea, query_vector: np.ndarray) -> Response:
-    """Return the similarity of every stage-1 code and then every stage-2 code to a query, followed by the similarity slider's threshold and highlighted share at every position, as a binary response with the slider positions of the search's natural breaks in a header."""
+    """Score every code against a query and return the scores as a binary response.
+
+    Args:
+        loaded: The area to search (LoadedArea).
+        query_vector: Query of any length (float array, 64).
+
+    Returns:
+        HTTP response of the type application/octet-stream. Its body holds three parts
+        one after the other.
+            - The score level of every stage-1 code and then of every stage-2 code
+              (little-endian uint16 each).
+            - The threshold of every slider position from position 0 up (little-endian
+              float32 each).
+            - The share of the area that each threshold highlights (little-endian
+              float32 each).
+        The header SLIDER_BREAKS_HEADER lists the slider positions of the search's
+        natural breaks, separated by commas. The header is empty for a search without
+        breaks.
+    """
     # Score every code against the query and encode the stage-1 scores and the stage-2
     # scores, each on its own bound
     stage1_scores, stage2_scores = score_codes(
@@ -247,7 +335,13 @@ def build_score_response(loaded: LoadedArea, query_vector: np.ndarray) -> Respon
 # ENDPOINTS
 @app.get(path="/health")
 def health() -> Health:
-    """Report that the API runs and which release it has loaded for each area."""
+    """Report that the API runs and the codebook size of each loaded area.
+
+    \f
+
+    Returns:
+        Status of the API and the codebook size of each loaded area (Health).
+    """
     return Health(
         status="ok",
         areas={
@@ -266,7 +360,23 @@ def similar_to_pixel(
     stage1_code: Annotated[int, Query(ge=0)],
     stage2_code: Annotated[int, Query(ge=0)],
 ) -> Response:
-    """Return the similarity of every stage-1 code and then every stage-2 code to the clicked code pair."""
+    """Score every code of an area against a clicked pixel's pair of codes.
+
+    The query is the clicked pixel's stage-1 mean plus its stage-2 code.
+
+    \f
+
+    Args:
+        area: ID of a loaded area.
+        stage1_code: Stage-1 code of the clicked pixel.
+        stage2_code: Stage-2 code of the clicked pixel.
+
+    Returns:
+        The binary response of build_score_response.
+
+    Raises:
+        HTTPException: 404 if the area isn't loaded or has no such pair of codes.
+    """
     # Check that both codes exist in the area's codebook
     loaded: LoadedArea = get_area(area=area)
     if (
@@ -290,7 +400,25 @@ def similar_to_pixel(
 # Refuse larger bodies with 413 while they arrive, before they are parsed
 @app.post(path="/areas/{area}/similar", max_body_size=SELECTION_MAX_BODY_BYTES)
 def similar_to_selection(area: str, selection: Selection) -> Response:
-    """Return the similarity of every stage-1 code and then every stage-2 code to the mean of the selected pixels, with the pyramid level read in a header."""
+    """Score every code of an area against the selected pixels.
+
+    The query is the sum of the selected pixels' approximations. The API refuses a
+    request body larger than SELECTION_MAX_BODY_BYTES with 413.
+
+    \f
+
+    Args:
+        area: ID of a loaded area.
+        selection: Polygons that select pixels (Selection).
+
+    Returns:
+        The binary response of build_score_response. Its header SELECTION_LEVEL_HEADER
+        names the pyramid level at which the pixels were read.
+
+    Raises:
+        HTTPException: 404 if the area isn't loaded and 422 if the selection holds no
+            pixel of the area.
+    """
     loaded: LoadedArea = get_area(area=area)
     level, stage1_codes, stage2_codes, inverse_lengths = read_selection(
         loaded=loaded, selection=selection
@@ -320,7 +448,30 @@ def similar_to_selection(area: str, selection: Selection) -> Response:
 
 @app.post(path="/areas/{area}/cloud", max_body_size=SELECTION_MAX_BODY_BYTES)
 def cloud(area: str, selection: Selection) -> Response:
-    """Return the cloud position of every stage-1 code and then every stage-2 code from a PCA of the selected pixels, as 16-bit floats, with the explained variance of the three axes and the pyramid level read in headers."""
+    """Place every code of an area in the point cloud of a selection.
+
+    The cloud axes are the principal axes of the selected pixels. Each axis points the
+    same way as the area's own cloud axis of the same rank. The API refuses a request
+    body larger than SELECTION_MAX_BODY_BYTES with 413.
+
+    \f
+
+    Args:
+        area: ID of a loaded area.
+        selection: Polygons that select pixels (Selection).
+
+    Returns:
+        HTTP response of the type application/octet-stream. Its body holds the cloud
+        position of every stage-1 code and then of every stage-2 code (three
+        little-endian float16 values x, y and z per code). Its header
+        SELECTION_LEVEL_HEADER names the pyramid level at which the pixels were read.
+        Its header CLOUD_EXPLAINED_VARIANCE_HEADER lists the share of the selection's
+        variance along each axis, separated by commas and rounded to four decimals.
+
+    Raises:
+        HTTPException: 404 if the area isn't loaded and 422 if the selection holds no
+            pixel of the area or fewer than CLOUD_MIN_PAIRS different code pairs.
+    """
     loaded: LoadedArea = get_area(area=area)
     level, stage1_codes, stage2_codes, _ = read_selection(
         loaded=loaded, selection=selection

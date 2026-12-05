@@ -1,4 +1,4 @@
-"""Tests for the sampling stage's draws of the held-out pixels and the sample pools."""
+"""Tests of the sampling stage's draws (pipeline.stages.sampling)."""
 
 import numpy as np
 
@@ -7,7 +7,7 @@ from earth_similarity_explorer.pipeline.stages.sampling import draw_held_out, dr
 
 # TESTS
 def test_evaluation_pixels_and_pilot_never_overlap() -> None:
-    """The evaluation pixels and the pilot have their sizes and share no pixel."""
+    """The evaluation pixels and the pilot get their sizes and share no pixel."""
     evaluation, pilot = draw_held_out(
         total=100,
         evaluation_pixels=40,
@@ -21,7 +21,7 @@ def test_evaluation_pixels_and_pilot_never_overlap() -> None:
 
 
 def test_pools_exclude_held_out_pixels() -> None:
-    """A pool never holds a held-out pixel, even when it takes almost all other pixels."""
+    """Even a pool of nearly all other pixels never holds a held-out pixel."""
     rarity: np.ndarray = np.random.default_rng(seed=0).random(
         size=1000, dtype=np.float32
     )

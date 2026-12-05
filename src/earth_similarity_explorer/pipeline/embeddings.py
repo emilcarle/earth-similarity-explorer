@@ -1,8 +1,22 @@
-"""Reading, decoding and extracting the pixels of an area's exported embedding tiles.
+"""Reading and decoding of the pixels in an area's exported embedding tiles.
 
-Every pixel inside the area has a global pixel ID. Tiles count in the order of their
-folder names, and pixels count row by row inside each tile, skipping no-data.
-A pixel's ID is its position in this count, starting at 0.
+read_tile reads the stored values of a tile. decode_tile turns the tile's pixels inside
+the area into unit vectors. extract_pixels reads single pixels from all tiles by their
+pixel IDs.
+
+Terms:
+    export tile: A square of the area's embeddings that Earth Engine exports as one
+        folder of GeoTIFFs. The folder's name holds the area's id and the tile's west
+        and north edge in UTM metres.
+    stored value: An embedding value that an export tile holds as an int8 integer q. The
+        integer decodes to sign(q)·(q / EXPORT_INT8_SCALE)².
+    no-data: The stored value EXPORT_INT8_NODATA that pixels outside the area hold in
+        every band.
+    unit vector: A pixel's 64 decoded embedding values scaled to length 1.
+    pixel ID: A pixel's position in the count of the area's pixels, starting at 0. The
+        count runs through the tiles in the order of their folder names and row by row
+        inside each tile. Pixels outside the area are skipped. Arrays with one row per
+        pixel of the area hold the pixels in pixel ID order.
 """
 
 from pathlib import Path
@@ -22,8 +36,16 @@ from earth_similarity_explorer.settings import (
 
 # INT8 DECODING
 def decode_int8(stored: np.ndarray) -> np.ndarray:
-    """Return the embedding values of int8 integers as float32, with NaN for no-data."""
-    # Decode by sign(q)·(q / 127.5)² in float64, which rounds to AlphaEarth's float32 values
+    """Decode stored values into AlphaEarth's embedding values.
+
+    Args:
+        stored: Stored values (int8 array of any shape).
+
+    Returns:
+        Embedding values with NaN for no-data (float32 array, same shape as stored).
+    """
+    # Decode by sign(q)·(q / EXPORT_INT8_SCALE)² in float64, which rounds to
+    # AlphaEarth's float32 values
     values: np.ndarray = (np.sign(stored) * (stored / EXPORT_INT8_SCALE) ** 2).astype(
         dtype=np.float32
     )
@@ -34,7 +56,16 @@ def decode_int8(stored: np.ndarray) -> np.ndarray:
 
 # READING THE TILES
 def list_tile_dirs(area_id: str) -> list[Path]:
-    """Return the folders of the area tiles, sorted by name."""
+    """Return the folders of an area's export tiles in the order of their names.
+
+    Folders of tiles that are still downloading end in .partial and are left out.
+
+    Args:
+        area_id: The area's id.
+
+    Returns:
+        Folders of the export tiles (list of Paths).
+    """
     # A .partial folder is a tile still downloading
     return sorted(
         path
@@ -46,24 +77,46 @@ def list_tile_dirs(area_id: str) -> list[Path]:
 def read_tile(
     tile_dir: Path, indexes: list[int] | None = None
 ) -> tuple[np.ndarray, Any]:
-    """Return a tile's stored int8 values (bands × rows × columns) and its transform.
+    """Read the stored values of one export tile.
 
-    Earth Engine may split a tile into several files, which are merged into one raster.
+    Earth Engine may split a tile into several GeoTIFFs. They are merged into one
+    raster.
+
+    Args:
+        tile_dir: Folder of the export tile.
+        indexes: Bands to read counted from 1 as in rasterio, or None for all bands.
+
+    Returns:
+        stored: Stored values (int8 array, bands × rows × columns).
+        transform: Transform from pixel column and row to UTM metres (rasterio Affine).
     """
     return merge(sources=sorted(tile_dir.glob(pattern="*.tif")), indexes=indexes)
 
 
 def get_inside_mask(stored: np.ndarray) -> np.ndarray:
-    """Return the mask of a tile's pixels inside the area from its stored values.
+    """Return which pixels of a tile lie inside the area.
 
-    Pixels outside the area hold the no-data value in every band, so stored values of
-    the first band alone are enough.
+    Only the first band is checked because no-data fills every band of a pixel outside
+    the area.
+
+    Args:
+        stored: Stored values of the tile (int8 array, bands × rows × columns).
+
+    Returns:
+        True for each pixel inside the area (bool array, rows × columns).
     """
     return stored[0] != EXPORT_INT8_NODATA
 
 
 def decode_vectors(stored: np.ndarray) -> np.ndarray:
-    """Return the unit vectors (pixels × bands, float32) of pixels from their stored int8 values (pixels × bands)."""
+    """Decode the stored values of pixels into unit vectors.
+
+    Args:
+        stored: Stored values of the pixels (int8 array, pixels × 64).
+
+    Returns:
+        Unit vectors of the pixels (float32 array, pixels × 64).
+    """
     # Decode the values row by row in memory (a table's columns come column by column),
     # so that a pixel's length is summed in the same order wherever it comes from
     vectors: np.ndarray = decode_int8(stored=np.ascontiguousarray(a=stored))
@@ -75,16 +128,26 @@ def decode_vectors(stored: np.ndarray) -> np.ndarray:
 def decode_tile(stored: np.ndarray) -> np.ndarray:
     """Return the unit vectors of a tile's pixels inside the area.
 
-    The vectors (pixels × bands, float32) are in row-major order, the order of the
-    global pixel IDs inside the tile.
+    Args:
+        stored: Stored values of the tile (int8 array, 64 × rows × columns).
+
+    Returns:
+        Unit vectors of the pixels inside the area (float32 array, pixels × 64).
     """
     return decode_vectors(stored=stored[:, get_inside_mask(stored=stored)].T)
 
 
 def get_pixel_offsets(tile_dirs: list[Path]) -> np.ndarray:
-    """Return the pixel ID of each tile's first pixel, followed by the total pixel count.
+    """Return the pixel ID of each tile's first pixel and the area's pixel count.
 
     Tile i holds the pixel IDs offsets[i] to offsets[i + 1] - 1.
+
+    Args:
+        tile_dirs: Folders of the area's export tiles in the order of list_tile_dirs.
+
+    Returns:
+        First pixel ID of each tile followed by the number of pixels in the area (int64
+        array, tiles + 1).
     """
     # Count the pixels inside the area of every tile from its first band alone
     counts: list[int] = [
@@ -99,9 +162,18 @@ def get_pixel_offsets(tile_dirs: list[Path]) -> np.ndarray:
 def extract_pixels(
     pixel_ids: np.ndarray, tile_dirs: list[Path], offsets: np.ndarray
 ) -> np.ndarray:
-    """Return the stored int8 values (pixels × bands) of the pixels with these IDs, in the order of the IDs.
+    """Return the stored values of the pixels with the given IDs.
 
-    Each tile is read once, and only if it holds one of the pixels.
+    Each tile is read once and only if it holds one of the pixels.
+
+    Args:
+        pixel_ids: IDs of the pixels to read in any order (int64 array, pixels).
+        tile_dirs: Folders of the area's export tiles in the order of list_tile_dirs.
+        offsets: First pixel ID of each tile and the area's pixel count from
+            get_pixel_offsets (int64 array, tiles + 1).
+
+    Returns:
+        Stored values of the pixels in the order of pixel_ids (int8 array, pixels × 64).
     """
     stored_values: np.ndarray = np.empty(
         shape=(len(pixel_ids), len(EMBEDDING_BANDS)), dtype=np.int8
@@ -128,10 +200,19 @@ def extract_pixels(
 def add_stored_values(
     tables: list[pd.DataFrame], tile_dirs: list[Path], offsets: np.ndarray
 ) -> list[pd.DataFrame]:
-    """Return the tables with the stored int8 values of each row's pixel_id added as columns A00 to A63.
+    """Add the stored values of each row's pixel to the tables.
 
-    The pixels of all tables are extracted together, in one pass over the tiles.
-    decode_vectors turns the columns into unit vectors.
+    The pixels of all tables are extracted together in one pass over the tiles.
+
+    Args:
+        tables: Tables with one row per pixel and a pixel_id column (int64).
+        tile_dirs: Folders of the area's export tiles in the order of list_tile_dirs.
+        offsets: First pixel ID of each tile and the area's pixel count from
+            get_pixel_offsets (int64 array, tiles + 1).
+
+    Returns:
+        The tables in the same order with a reset index and one int8 column added per
+        band of EMBEDDING_BANDS.
     """
     stored_values: np.ndarray = extract_pixels(
         pixel_ids=np.concatenate([table["pixel_id"].to_numpy() for table in tables]),

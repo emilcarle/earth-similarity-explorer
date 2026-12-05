@@ -1,4 +1,4 @@
-"""Checks on params.yaml, the area configs, the boundaries and the class polygons."""
+"""Tests of params.yaml and the files in inputs/ (configs, boundaries, classes)."""
 
 import json
 from pathlib import Path
@@ -25,7 +25,7 @@ AREAS_DIR: Path = REPOSITORY_ROOT / "inputs" / "areas"
     ids=lambda p: p.stem,
 )
 def test_area_config_and_boundary_are_valid(config_path: Path) -> None:
-    """Every area config in inputs/areas/ is valid and points to a valid boundary file."""
+    """Every area config in inputs/areas/ is valid and names a valid boundary file."""
     config: AreaConfig = load_area_config(config_yaml_path=config_path)
 
     load_boundary(path=REPOSITORY_ROOT / config.boundary)
@@ -43,7 +43,7 @@ def test_area_config_and_boundary_are_valid(config_path: Path) -> None:
     ids=lambda value: value.stem if isinstance(value, Path) else value,
 )
 def test_class_file_is_valid(config_path: Path, class_name: str) -> None:
-    """Every evaluation class has a file of valid OSM polygons in its area's class folder."""
+    """Each evaluation class has a file of valid OSM polygons in its area's folder."""
     config: AreaConfig = load_area_config(config_yaml_path=config_path)
     path: Path = config.evaluation_classes[class_name]
 
@@ -72,7 +72,7 @@ def test_class_file_is_valid(config_path: Path, class_name: str) -> None:
 
 
 def test_params_are_valid_and_list_existing_areas() -> None:
-    """params.yaml is valid with every listed area's overrides, and every area has a config."""
+    """params.yaml is valid with each area's overrides, and each area has a config."""
     for area_id in load_params(params_yaml_path=REPOSITORY_ROOT / "params.yaml").areas:
         config_path: Path = AREAS_DIR / f"{area_id}.yaml"
         assert config_path.is_file(), f"no config for {area_id!r}"

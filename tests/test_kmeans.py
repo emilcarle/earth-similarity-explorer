@@ -1,4 +1,4 @@
-"""Tests for k-means and the nearest-code search."""
+"""Tests of k-means and the nearest-code search (pipeline.kmeans)."""
 
 import numpy as np
 
@@ -9,7 +9,7 @@ from earth_similarity_explorer.pipeline.kmeans import find_nearest_codes, train_
 def test_spherical_kmeans_finds_the_clusters_with_a_fixed_seed(
     three_clusters: np.ndarray,
 ) -> None:
-    """Spherical k-means puts one unit code on each cluster, the same for the same seed."""
+    """With a fixed seed, spherical k-means puts a unit code on each cluster."""
     vectors: np.ndarray = three_clusters
 
     codes, _ = train_codes(
@@ -39,7 +39,7 @@ def test_spherical_kmeans_finds_the_clusters_with_a_fixed_seed(
 
 
 def test_kmeans_stops_at_the_first_iteration_below_the_tolerance() -> None:
-    """k-means stops at the first iteration that lowers the error by less than the tolerance, or at the most iterations."""
+    """k-means stops at a gain below the tolerance or at the iteration limit."""
     # 1,000 random directions in 3D space, which 20 codes fit only over many iterations
     rng: np.random.Generator = np.random.default_rng(seed=0)
     vectors: np.ndarray = rng.normal(size=(1000, 3))
@@ -84,7 +84,7 @@ def test_nearest_code_has_the_highest_inner_product() -> None:
 
 
 def test_euclidean_metric_finds_the_closest_code_by_distance() -> None:
-    """A small residual gets the small stage-2 code next to it, not the long one pointing the same way."""
+    """A small residual gets the nearby short code over a long code in its direction."""
     codes: np.ndarray = np.array(object=[[0.1, 0], [1, 0]], dtype=np.float32)
     residuals: np.ndarray = np.array(object=[[0.12, 0]], dtype=np.float32)
 

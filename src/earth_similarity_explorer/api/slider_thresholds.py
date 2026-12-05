@@ -1,4 +1,29 @@
-"""Compute the share of an area that a similarity threshold highlights, and the natural breaks of a search."""
+"""Thresholds of the similarity slider and the natural breaks of a search.
+
+The area's pixels are counted once per combination of codes and inverse length. For each
+search, the similarities of these combinations give a histogram of the area's pixels by
+similarity. This histogram gives the threshold at every slider position and the search's
+natural breaks.
+
+Terms:
+    slider position: One step of the similarity slider. Position 0 stands for the whole
+        area. Each higher position stands for a smaller share, down to SLIDER_MIN_SHARE
+        in SLIDER_STEPS_PER_DECADE steps per factor of ten.
+    share: Fraction of the area's pixels (0 to 1).
+    bin: Narrow range of similarity in the histogram of a search. Arrays with one value
+        per bin run from the least similar bin up.
+    threshold: Similarity at or above which a pixel is highlighted.
+    natural break: Slider position of a valley or a bend in the histogram of the area's
+        pixels by similarity to the query. The slider marks each natural break.
+    valley: Range of similarities with few pixels between more pixels on both sides. A
+        valley lies at least SLIDER_VALLEY_MIN_DEPTH factors of ten below the lower peak
+        beside it.
+    bend: Similarity at which the number of pixels per bin stops falling towards the
+        most similar pixels. Above a bend, a small group of similar pixels stands out
+        from the many less similar pixels.
+
+Terms of the release are defined in shared and those of the search in api.search.
+"""
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -31,7 +56,18 @@ from earth_similarity_explorer.shared import ReleaseMetadata
 
 @dataclass(frozen=True)
 class PixelCounts:
-    """Every combination of stage-1 code, stage-2 code and inverse length and their pixel counts."""
+    """The area's pixels counted per combination of codes and inverse length.
+
+    The combinations are sorted by packed ID and then by inverse length byte.
+
+    Attributes:
+        stage1_codes: Stage-1 code of each combination (uint32 array, combinations).
+        stage2_codes: Stage-2 code of each combination (uint32 array, combinations).
+        inverse_lengths: Inverse length of each combination (float64 array,
+            combinations).
+        pixel_counts: Number of the area's pixels in each combination (int64 array,
+            combinations).
+    """
 
     stage1_codes: np.ndarray
     stage2_codes: np.ndarray
@@ -40,7 +76,18 @@ class PixelCounts:
 
 
 def choose_slider_level(metadata: ReleaseMetadata) -> int:
-    """Return the finest pyramid level whose code tiles hold at most SLIDER_MAX_TILE_PIXELS pixels."""
+    """Return the finest pyramid level whose code tiles fit the slider's pixel budget.
+
+    The budget counts all pixels of a level's tiles, including those outside the area.
+    The tiles fit when they hold at most SLIDER_MAX_TILE_PIXELS pixels. If no level
+    fits, the function returns the coarsest level.
+
+    Args:
+        metadata: Metadata of the release (ReleaseMetadata).
+
+    Returns:
+        Pyramid level at which to count the area's pixels.
+    """
     for level, tiles in enumerate(metadata.tiles):
         # Count every pixel of the level's tiles, also those outside the area, since the
         # area's own pixels are known only once the tiles are read
@@ -54,7 +101,16 @@ def choose_slider_level(metadata: ReleaseMetadata) -> int:
 def count_code_combinations(
     release_dir: Path, metadata: ReleaseMetadata, level: int
 ) -> PixelCounts:
-    """Count the pixels of the area with each combination of codes and inverse length."""
+    """Count the area's pixels in each combination of codes and inverse length.
+
+    Args:
+        release_dir: Release folder of the area.
+        metadata: Metadata of the release (ReleaseMetadata).
+        level: Pyramid level whose code tiles are read.
+
+    Returns:
+        The combinations and their pixel counts (PixelCounts).
+    """
     tile_keys: list[np.ndarray] = []
     for col, row in metadata.tiles[level]:
         packed_ids, inverse_length_bytes = read_code_tile(
@@ -62,8 +118,8 @@ def count_code_combinations(
         )
         # Keep the pixels of the area
         is_in_area: np.ndarray = packed_ids != NO_CODE_ID
-        # Join each pixel's packed ID (24 bits) and inverse length byte (8 bits) into one
-        # 32-bit key, since counting single numbers is 30 times faster than counting pairs
+        # Join each pixel's packed ID and inverse length byte (8 bits) into one key,
+        # since counting single numbers is 30 times faster than counting pairs
         tile_keys.append(packed_ids[is_in_area] << 8 | inverse_length_bytes[is_in_area])
     # Count the pixels with each key
     keys, pixel_counts = np.unique(
@@ -86,7 +142,21 @@ def count_code_combinations(
 def get_similarity_histogram(
     similarities: np.ndarray, pixel_counts: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Return how many of the area's pixels lie in each narrow bin of similarity to the query, and the bins' edges, from the least similar bin up."""
+    """Count the area's pixels in narrow bins of similarity to the query.
+
+    The SLIDER_HISTOGRAM_BINS bins span the similarities from the smallest to the
+    largest in equal steps.
+
+    Args:
+        similarities: Similarity of each combination's pixels to the query (float64
+            array, combinations).
+        pixel_counts: Number of pixels in each combination (int64 array, combinations).
+
+    Returns:
+        bin_pixels: Number of pixels in each bin (int64 array, bins).
+        bin_edges: Similarity at the edges of the bins from low to high (float64 array,
+            bins + 1).
+    """
     # Count the pixels of each combination of codes and inverse length in its bin
     return np.histogram(
         a=similarities, bins=SLIDER_HISTOGRAM_BINS, weights=pixel_counts
@@ -96,9 +166,25 @@ def get_similarity_histogram(
 def get_slider_thresholds(
     bin_pixels: np.ndarray, bin_edges: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Return for each slider position the strictest similarity threshold that highlights at least the position's share of the area."""
-    # The share each position stands for, from the whole area down to SLIDER_MIN_SHARE in
-    # equal steps on a log scale (401 positions)
+    """Return the threshold of each slider position and the share that it highlights.
+
+    A position's threshold is the strictest bin edge that highlights at least the
+    position's share of the area. The share that the threshold highlights can therefore
+    be a little larger than the position's share.
+
+    Args:
+        bin_pixels: Number of pixels in each bin (int64 array, bins).
+        bin_edges: Similarity at the edges of the bins from low to high (float64 array,
+            bins + 1).
+
+    Returns:
+        thresholds: Threshold of each slider position from position 0 up (float64 array,
+            positions).
+        highlighted_shares: Share of the area that each threshold highlights (float64
+            array, positions).
+    """
+    # The share each position stands for, from the whole area down to SLIDER_MIN_SHARE
+    # in equal steps on a log scale
     step_count: int = round(-np.log10(SLIDER_MIN_SHARE) * SLIDER_STEPS_PER_DECADE)
     position_shares: np.ndarray = np.logspace(
         start=0, stop=np.log10(SLIDER_MIN_SHARE), num=step_count + 1
@@ -117,7 +203,21 @@ def get_slider_thresholds(
 def get_break_positions(
     merged_pixels: np.ndarray, break_bins: np.ndarray
 ) -> np.ndarray:
-    """Return the slider position of the break at each merged bin, in the order given, for the breaks within the slider's shares up to SLIDER_BREAK_MAX_SHARE."""
+    """Return the slider position of each break that falls within the slider's range.
+
+    The slider position of a break is the position for the share of the area that lies
+    at or above the break's bin. Breaks with a share below SLIDER_MIN_SHARE or above
+    SLIDER_BREAK_MAX_SHARE are left out.
+
+    Args:
+        merged_pixels: Number of pixels in each merged bin (int64 array,
+            SLIDER_BREAK_BINS).
+        break_bins: Merged bin of each break (int64 array, breaks).
+
+    Returns:
+        Slider position of each kept break in the order of break_bins (int64 array,
+        breaks).
+    """
     # Calculate the share of the area at or above each break's bin
     break_shares: np.ndarray = (
         np.cumsum(a=merged_pixels[::-1])[::-1][break_bins] / merged_pixels.sum()
@@ -133,7 +233,19 @@ def get_break_positions(
 
 
 def find_valley_breaks(bin_pixels: np.ndarray) -> np.ndarray:
-    """Return the slider positions of the valleys in the search's similarities, where few pixels lie between more on both sides, deepest first."""
+    """Return the slider positions of the valleys in a search's similarities.
+
+    The function merges the narrow bins into SLIDER_BREAK_BINS wider bins and smooths
+    their pixel counts over SLIDER_VALLEY_SMOOTHING_BINS bins before it looks for
+    valleys.
+
+    Args:
+        bin_pixels: Number of pixels in each bin (int64 array, bins).
+
+    Returns:
+        Slider positions of the valleys with the deepest valley first (int64 array,
+        valleys).
+    """
     # Merge the narrow bins into wider ones (SLIDER_BREAK_BINS)
     merged_pixels: np.ndarray = bin_pixels.reshape(SLIDER_BREAK_BINS, -1).sum(axis=1)
     # Count the pixels of each bin in factors of ten (plus one, so an empty bin is 0)
@@ -141,8 +253,8 @@ def find_valley_breaks(bin_pixels: np.ndarray) -> np.ndarray:
     smoothed_log_pixels: np.ndarray = gaussian_filter1d(
         input=np.log10(1 + merged_pixels), sigma=SLIDER_VALLEY_SMOOTHING_BINS
     )
-    # Find the valleys at least SLIDER_VALLEY_MIN_DEPTH below the lower peak beside them,
-    # as the peaks of the negated counts, and order them deepest first
+    # Find the valleys at least SLIDER_VALLEY_MIN_DEPTH below the lower peak beside
+    # them, as the peaks of the negated counts, and order them deepest first
     valley_bins, valley_properties = find_peaks(
         x=-smoothed_log_pixels, prominence=SLIDER_VALLEY_MIN_DEPTH
     )
@@ -153,11 +265,23 @@ def find_valley_breaks(bin_pixels: np.ndarray) -> np.ndarray:
 
 
 def find_bend_breaks(bin_pixels: np.ndarray) -> np.ndarray:
-    """Return the slider positions where the search's pixels counted by similarity stop falling, as a small group of similar pixels stands out of the many less similar ones, sharpest bend first."""
+    """Return the slider positions of the bends in a search's similarities.
+
+    The function merges the narrow bins into SLIDER_BREAK_BINS wider bins and smooths
+    their pixel counts over SLIDER_BEND_SMOOTHING_BINS bins. A bend curves upward by at
+    least SLIDER_BEND_MIN_CURVATURE factors of ten per bin squared.
+
+    Args:
+        bin_pixels: Number of pixels in each bin (int64 array, bins).
+
+    Returns:
+        Slider positions of the bends with the sharpest bend first (int64 array, bends).
+    """
     # Merge the narrow bins into wider ones (SLIDER_BREAK_BINS)
     merged_pixels: np.ndarray = bin_pixels.reshape(SLIDER_BREAK_BINS, -1).sum(axis=1)
-    # Calculate the curvature of the pixel counts in factors of ten (plus one, so an empty
-    # bin is 0), as the second derivative of the counts smoothed with a Gaussian (per bin²)
+    # Calculate the curvature of the pixel counts in factors of ten (plus one, so an
+    # empty bin is 0), as the second derivative of the counts smoothed with a Gaussian
+    # (per bin²)
     curvature: np.ndarray = gaussian_filter1d(
         input=np.log10(1 + merged_pixels), sigma=SLIDER_BEND_SMOOTHING_BINS, order=2
     )
@@ -173,7 +297,20 @@ def find_bend_breaks(bin_pixels: np.ndarray) -> np.ndarray:
 
 
 def space_slider_breaks(break_positions: np.ndarray) -> np.ndarray:
-    """Return the breaks that lie at least SLIDER_BREAK_MIN_GAP positions from every break before them in the list, so marks on the slider don't overlap, from the least similar break up."""
+    """Keep the breaks that lie far enough from every break kept before them.
+
+    A break is kept if it lies at least SLIDER_BREAK_MIN_GAP positions from every
+    earlier kept break in the list. A break earlier in the list therefore wins over a
+    later break near it.
+
+    Args:
+        break_positions: Slider positions of the breaks in order of priority (int64
+            array, breaks).
+
+    Returns:
+        Slider positions of the kept breaks from the least similar break up (int64
+        array, breaks).
+    """
     spaced_positions: list[int] = []
     for position in break_positions:
         # Keep a break only if no break kept before it lies too close
@@ -185,7 +322,18 @@ def space_slider_breaks(break_positions: np.ndarray) -> np.ndarray:
 
 
 def get_slider_breaks(bin_pixels: np.ndarray) -> np.ndarray:
-    """Return the slider positions of the search's natural breaks, its valleys and its bends, at least SLIDER_BREAK_MIN_GAP positions apart, from the least similar break up."""
+    """Return the slider positions of a search's natural breaks.
+
+    The breaks are the search's valleys and bends at least SLIDER_BREAK_MIN_GAP
+    positions apart. A valley wins over a bend near it.
+
+    Args:
+        bin_pixels: Number of pixels in each bin (int64 array, bins).
+
+    Returns:
+        Slider positions of the natural breaks from the least similar break up (int64
+        array, breaks).
+    """
     # Put the valleys first, so a valley wins over a bend near it
     return space_slider_breaks(
         break_positions=np.concatenate(
@@ -200,7 +348,18 @@ def get_slider_breaks(bin_pixels: np.ndarray) -> np.ndarray:
 def get_combination_similarities(
     combinations: PixelCounts, stage1_scores: np.ndarray, stage2_scores: np.ndarray
 ) -> np.ndarray:
-    """Return how similar the pixels of each combination of codes and inverse length are to the query."""
+    """Return the similarity of each combination's pixels to the query.
+
+    Args:
+        combinations: The area's pixels counted per combination of codes and inverse
+            length (PixelCounts).
+        stage1_scores: Score of each stage-1 code (float64 array, K1).
+        stage2_scores: Score of each stage-2 code (float64 array, K2).
+
+    Returns:
+        Similarity of each combination's pixels to the query (float64 array,
+        combinations).
+    """
     # Add the scores of the two codes and multiply by the inverse length
     return (
         stage1_scores[combinations.stage1_codes]

@@ -1,4 +1,4 @@
-"""Tests for the search API."""
+"""Tests of the search API (api.app)."""
 
 import json
 from collections.abc import Iterator
@@ -38,10 +38,21 @@ from earth_similarity_explorer.shared import ReleaseMetadata
 # FIXTURES
 @pytest.fixture
 def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
-    """Start the API on one tiny area named test with 3 stage-1 means, 2 stage-2 codes and one code tile of 2 × 2 pixels.
+    """Start the API on a tiny area named test and yield a test client of the API.
 
-    The tile's top row holds the pairs (0, 0) and (1, 1), its bottom row a pixel outside
-    the area and the pair (2, 0). The raster's top-left corner lies at 0, 20 m.
+    The area has 3 stage-1 means that point east, north and west. Its 2 short stage-2
+    codes point east and north. All of them lie in the bands A00 and A01. The only code
+    tile has 2 × 2 pixels of 10 m with these code pairs (stage-1 code, stage-2 code)
+    and · for the pixel outside the area.
+
+                 x 0–10   10–20
+        y 10–20  (0, 0)   (1, 1)
+        y 0–10     ·      (2, 0)
+
+    Every pixel has the inverse length byte 12.
+
+    Yields:
+        Test client of the running API (TestClient).
     """
     # Stage-1 means that point east, north and west, and two short stage-2 codes that
     # point east and north
@@ -72,8 +83,8 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
     (release_dir / RELEASE_METADATA_FILE).write_text(
         data=metadata.model_dump_json(), encoding="utf-8"
     )
-    # The codes (2 bands × 2 × 2) of the only tile, with the same inverse length byte for
-    # every pixel
+    # The codes (2 bands × 2 × 2) of the only tile, with the same inverse length byte
+    # for every pixel
     level_dir: Path = release_dir / CODE_TILES_DIR / "0"
     level_dir.mkdir(parents=True)
     (level_dir / "0_0.png").write_bytes(
@@ -100,7 +111,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
 def test_health_lists_each_loaded_area_with_its_codebook_size(
     client: TestClient,
 ) -> None:
-    """Health reports ok and the number of codes per stage of every area found in the release folder."""
+    """The health check reports ok and the number of codes per stage of every area."""
     response: Response = client.get(url="/health")
 
     assert response.json() == {
@@ -112,7 +123,7 @@ def test_health_lists_each_loaded_area_with_its_codebook_size(
 def test_similar_returns_the_stage1_then_the_stage2_scores_as_16_bit_integers(
     client: TestClient,
 ) -> None:
-    """A click returns one uint16 per stage-1 code and then one per stage-2 code, each on its stage's score bound."""
+    """A click returns one uint16 score per stage-1 code and then per stage-2 code."""
     # The clicked pair (west plus a short east) points west, so the stage-1 means score
     # −1, 0 and 1 (bound 1) and the stage-2 codes −0.1 and 0 (bound 0.1)
     response: Response = client.get(
@@ -129,7 +140,7 @@ def test_similar_returns_the_stage1_then_the_stage2_scores_as_16_bit_integers(
 def test_similar_ends_with_the_slider_thresholds_and_their_shares_of_the_area(
     client: TestClient,
 ) -> None:
-    """After the scores a search returns the slider's 401 thresholds and then the 401 shares of the area they highlight, as float32."""
+    """The scores are followed by the float32 slider thresholds and their shares."""
     # The same click as above. With the inverse length 0.9094 (byte 12) the area's three
     # pixels (0, 0), (1, 1) and (2, 0) have the similarities (−1 − 0.1) · 0.9094, 0 and
     # (1 − 0.1) · 0.9094, so a third of the area lies at the top.
@@ -156,11 +167,12 @@ def test_similar_ends_with_the_slider_thresholds_and_their_shares_of_the_area(
 def test_similar_names_the_slider_positions_of_its_natural_breaks_in_a_header(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A search names the slider position of each natural break in its similarities in a header, separated by commas."""
+    """The slider positions of a search's natural breaks come in a header."""
     # The same click as above. Its three pixels lie at three similarities with shallow
     # valleys between them, which count as breaks at a lower depth. The valley below the
-    # top third is at position 48 (log10 of 3, times 100), the one below the top two
-    # thirds is left out as more than half of the area.
+    # top third is at position 48 (log10 of 3 times SLIDER_STEPS_PER_DECADE). The one
+    # below the top two thirds is left out because two thirds exceed
+    # SLIDER_BREAK_MAX_SHARE.
     monkeypatch.setattr(
         target=slider_thresholds_module, name="SLIDER_VALLEY_MIN_DEPTH", value=0.01
     )
@@ -187,7 +199,7 @@ def test_similar_names_the_slider_positions_of_its_natural_breaks_in_a_header(
 def test_similar_rejects_code_pairs_outside_the_codebook(
     client: TestClient, url: str, status_code: int
 ) -> None:
-    """Searches in an unknown area or for codes the codebook doesn't have return an error status."""
+    """Searches in an unknown area or for codes outside the codebook return an error."""
     response: Response = client.get(url=url)
 
     assert response.status_code == status_code
@@ -196,11 +208,11 @@ def test_similar_rejects_code_pairs_outside_the_codebook(
 def test_similar_to_selection_scores_the_codes_against_the_mean_of_its_pixels(
     client: TestClient,
 ) -> None:
-    """A selection returns the scores of every code against the mean of its pixels' unit approximations, and names the level read in a header."""
+    """A selection is scored by its pixels' mean and names the level it was read at."""
     # The top row selects an east pixel (1.1, 0) and a north pixel (0, 1.1), whose mean
     # points north-east. The stage-1 means then score 0.707, 0.707 and −0.707 (bound 1),
     # the stage-2 codes 0.0707 and 0.0707 (bound 0.1), so the levels are
-    # (1 ± 0.707) / 2 · 65535
+    # (1 ± 0.707) / 2 · SCORE_LEVEL_MAX
     response: Response = client.post(
         url="/areas/test/similar",
         json={
@@ -245,7 +257,7 @@ def test_similar_to_selection_rejects_selections_without_pixels_of_a_loaded_area
     coordinates: list[list[list[list[float]]]],
     status_code: int,
 ) -> None:
-    """A selection in an unknown area, or one that holds no pixel of the area, returns an error status instead of scores."""
+    """A selection in an unknown area or without pixels of the area returns an error."""
     response: Response = client.post(
         url=url, json={"type": "MultiPolygon", "coordinates": coordinates}
     )
@@ -256,8 +268,9 @@ def test_similar_to_selection_rejects_selections_without_pixels_of_a_loaded_area
 @pytest.mark.parametrize(
     argnames=("url", "body", "status_code"),
     argvalues=[
-        # The largest selection the model accepts, 50 circles of 197 vertices around the
-        # top row's pixel centres, with coordinates in full precision (about 0.4 MB)
+        # The largest selection the model accepts holds SELECTION_MAX_POLYGONS circles
+        # of 197 vertices around the top row's pixel centres, with coordinates in full
+        # precision
         (
             "/areas/test/similar",
             json.dumps(
@@ -283,7 +296,7 @@ def test_similar_to_selection_rejects_selections_without_pixels_of_a_loaded_area
 def test_selections_refuse_bodies_larger_than_any_valid_selection(
     client: TestClient, url: str, body: str, status_code: int
 ) -> None:
-    """A body above the size limit is refused, while the largest selection within the polygon and vertex caps stays below it."""
+    """A body above the size limit is refused but the largest valid selection is not."""
     response: Response = client.post(
         url=url,
         content=body,
@@ -296,7 +309,7 @@ def test_selections_refuse_bodies_larger_than_any_valid_selection(
 def test_cloud_places_every_code_with_the_selected_pixels_filling_the_radius(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A cloud returns three 16-bit floats per stage-1 code and then per stage-2 code, with the selected pixels at ±1, and names the explained variance and the level read in headers."""
+    """A cloud places the selected pixels at ±1 and names its explained variance."""
     # The top row selects two pairs, below the minimum of real selections
     monkeypatch.setattr(target=app_module, name="CLOUD_MIN_PAIRS", value=2)
 
@@ -327,7 +340,7 @@ def test_cloud_places_every_code_with_the_selected_pixels_filling_the_radius(
 def test_cloud_refuses_selections_with_fewer_code_pairs_than_the_minimum(
     client: TestClient,
 ) -> None:
-    """A selection with fewer different code pairs than the minimum returns an error status instead of a cloud."""
+    """A cloud of fewer code pairs than the minimum is refused."""
     # The whole tile holds only three pairs
     response: Response = client.post(
         url="/areas/test/cloud",

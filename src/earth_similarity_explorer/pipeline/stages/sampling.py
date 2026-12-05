@@ -1,10 +1,26 @@
-"""Rarity scan of every pixel and creation of the sample pools that the codebooks are trained on.
+"""The sampling stage that scans every pixel's rarity and draws the sample pools.
 
-The scan holds out the evaluation pixels, trains coarse scan codes on a pilot of other
-random pixels and measures every pixel's rarity. The sample pools are then drawn with
-weights that grow with rarity.
+The stage holds out the evaluation pixels and draws a pilot of other random pixels. It
+trains the scan codebook on the pilot and measures the rarity of every pixel of the
+area. It then draws one sample pool per alpha.
 
-Run from the project root with uv run python -m earth_similarity_explorer.pipeline.stages.sampling <area id>
+Terms:
+    evaluation pixels: Random pixels that are held out of all training and that the
+        codebooks are scored on.
+    pilot: Random pixels outside the evaluation pixels that the scan codebook is trained
+        on.
+    scan codebook: A one-stage codebook that spherical k-means trains on the pilot.
+    rarity: 1 minus a pixel's cosine similarity to its nearest scan code. Common pixels
+        have a rarity near 0.
+    sample pool: Pixels drawn one after another without replacement and weighted by
+        rarity^alpha. The first n pixels of a pool form a sample of n pixels.
+    alpha: Exponent of the draw weight rarity^alpha. An alpha of 0 draws a uniform
+        sample, and a larger alpha draws more rare pixels.
+
+Terms of the embeddings are defined in pipeline.embeddings.
+
+Run from the project root with
+    uv run python -m earth_similarity_explorer.pipeline.stages.sampling <area id>
 """
 
 import argparse
@@ -38,7 +54,18 @@ from earth_similarity_explorer.settings import (
 def draw_held_out(
     total: int, evaluation_pixels: int, pilot_pixels: int, rng: np.random.Generator
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Return the sorted pixel IDs of the evaluation pixels and of the pilot."""
+    """Draw the evaluation pixels and the pilot at random without overlap.
+
+    Args:
+        total: Number of pixels inside the area.
+        evaluation_pixels: Number of evaluation pixels to draw.
+        pilot_pixels: Number of pilot pixels to draw.
+        rng: Random number generator that draws the pixels.
+
+    Returns:
+        evaluation_pixels: Sorted pixel IDs of the evaluation pixels (int64 array).
+        pilot_pixels: Sorted pixel IDs of the pilot (int64 array).
+    """
     # Draw both sets in one draw without replacement, so no pixel is in both
     drawn: np.ndarray = rng.choice(
         a=total, size=evaluation_pixels + pilot_pixels, replace=False
@@ -53,14 +80,26 @@ def draw_pools(
     pool_size: int,
     rng: np.random.Generator,
 ) -> dict[float, np.ndarray]:
-    """Return for each alpha the IDs of pool_size pixels drawn by the weight rarity^alpha.
+    """Draw one sample pool per alpha.
 
-    Pixels are drawn one after another without replacement, so the first n pixels of a
-    pool are a sample of n. The held-out pixels never enter a pool.
+    Each pixel's weight is its rarity (at least MIN_RARITY) to the power of alpha. The
+    held-out pixels get the weight 0 and never enter a pool.
+
+    Args:
+        rarity: Rarity of every pixel of the area (float32 array, pixels).
+        held_out_ids: Pixel IDs that never enter a pool (int64 array).
+        alphas: Exponent of the weight for each pool.
+        pool_size: Number of pixels in each pool.
+        rng: Random number generator that draws the pixels.
+
+    Returns:
+        Pixel IDs of each pool in the order they were drawn (dict from alpha to int64
+        array).
     """
     pools: dict[float, np.ndarray] = {}
     for alpha in alphas:
-        # Calculate the sample weight rarity^alpha of every pixel (float64, so the weights sum precisely)
+        # Calculate the sample weight rarity^alpha of every pixel (float64, so the
+        # weights sum precisely)
         # Dividing rarity by its median would scale all weights alike and change no draw
         weights: np.ndarray = np.maximum(rarity, MIN_RARITY).astype(np.float64) ** alpha
         # Exclude the held-out pixels by a weight of 0
@@ -74,9 +113,15 @@ def draw_pools(
 
 # RARITY SCAN
 def scan_rarity(tile_dirs: list[Path], scan_codes: np.ndarray) -> np.ndarray:
-    """Return the rarity of every pixel, 1 minus its cosine similarity to the nearest scan code.
+    """Measure the rarity of every pixel of the area.
 
-    The tiles are scanned in order, so the rarity is in the order of the global pixel IDs.
+    Args:
+        tile_dirs: Folders of the area's export tiles from list_tile_dirs (list of
+            Paths).
+        scan_codes: Codes of the scan codebook (float32 array, codes × 64).
+
+    Returns:
+        Rarity of every pixel of the area (float32 array, pixels).
     """
     tile_rarities: list[np.ndarray] = []
     for tile, tile_dir in enumerate(tile_dirs):
@@ -95,7 +140,18 @@ def write_pixel_tables(
     tile_dirs: list[Path],
     offsets: np.ndarray,
 ) -> None:
-    """Write one Parquet table per path with its pixels' ID, rarity and stored int8 values."""
+    """Write one Parquet table per path with its pixels' IDs, rarity and stored values.
+
+    Args:
+        tables: Pixel IDs to write to each path (dict from path to int64 array). Each
+            file gets one row per pixel in the order of the IDs and the columns pixel_id
+            (int64), rarity (float32) and A00 to A63 (int8).
+        rarity: Rarity of every pixel of the area (float32 array, pixels).
+        tile_dirs: Folders of the area's export tiles from list_tile_dirs (list of
+            Paths).
+        offsets: Pixel offsets of the tiles from get_pixel_offsets (int64 array, tiles +
+            1).
+    """
     tables_with_values: list[pd.DataFrame] = add_stored_values(
         tables=[
             pd.DataFrame(data={"pixel_id": pixel_ids, "rarity": rarity[pixel_ids]})
@@ -110,7 +166,13 @@ def write_pixel_tables(
 
 # SAMPLING STAGE
 def main() -> None:
-    """Hold out evaluation pixels, scan every pixel's rarity and draw the sample pools."""
+    """Hold out the evaluation pixels, scan every pixel's rarity and draw the pools.
+
+    The stage reads the export tiles of the area named on the command line. It writes
+    the evaluation pixels and every sample pool as Parquet tables to the area's samples
+    folder. Each pool holds points_per_code pixels for every code of the sweep's largest
+    stage-1 codebook.
+    """
     # Read the area config from the command line, and the area's parameters
     config, _ = load_area_from_command_line(
         parser=argparse.ArgumentParser(

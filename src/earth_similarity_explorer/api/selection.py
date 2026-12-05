@@ -1,4 +1,16 @@
-"""Selections of pixels by polygons read from an area's code tiles."""
+"""Selections of pixels by polygons and the reading of their codes from code tiles.
+
+A selection is read at the finest pyramid level at which it stays within its budget of
+pixels and tiles. A large or scattered selection is therefore read more coarsely. The
+codes and inverse lengths of its pixels come from the code tiles that it reaches into.
+
+Terms:
+    selection: Polygons drawn on the map. A selection selects the area's pixels whose
+        centres lie inside the polygons. The API receives a selection as a GeoJSON
+        MultiPolygon in the area's UTM metres.
+
+Terms of the release are defined in shared.
+"""
 
 from functools import cached_property
 from pathlib import Path
@@ -30,15 +42,36 @@ from earth_similarity_explorer.shared import ReleaseMetadata
 
 # SELECTION MODEL
 class Selection(MultiPolygon):
-    """Polygons that select pixels, as a GeoJSON MultiPolygon in the area's UTM metres."""
+    """Polygons that select pixels as a GeoJSON MultiPolygon in the area's UTM metres.
+
+    A selection holds at most SELECTION_MAX_POLYGONS polygons and at most
+    SELECTION_MAX_VERTICES vertices in all its rings. All its coordinates are finite.
+
+    Attributes:
+        bbox: Bounding box of the polygons if the GeoJSON gives one (tuple of 4 or 6
+            floats, or None).
+        type: The GeoJSON type MultiPolygon.
+        coordinates: Rings of each polygon with the outer ring first and the holes after
+            it (list of polygons of rings of (x, y) positions). Each ring is closed and
+            has at least 4 positions.
+    """
 
     # Reject NaN and infinite coordinates, which JSON parsing in Python lets through
     model_config = ConfigDict(allow_inf_nan=False)
 
     @model_validator(mode="after")
     def check_size(self) -> Self:
-        """Reject a selection with more polygons or vertices than the API masks."""
-        # Count the polygons and the positions of all their rings (outer rings and holes)
+        """Reject a selection with more polygons or vertices than the caps allow.
+
+        Returns:
+            The selection itself (Selection).
+
+        Raises:
+            ValueError: The selection holds more than SELECTION_MAX_POLYGONS polygons or
+                more than SELECTION_MAX_VERTICES vertices.
+        """
+        # Count the polygons and the positions of all their rings (outer rings and
+        # holes)
         vertex_count: int = sum(
             len(ring) for polygon in self.coordinates for ring in polygon
         )
@@ -50,7 +83,12 @@ class Selection(MultiPolygon):
 
     @cached_property
     def geometry(self) -> BaseGeometry:
-        """The ground the selection covers as one valid shapely geometry, with overlapping polygons merged and self-crossing rings repaired, built once on first use."""
+        """The selection's ground as one valid shapely geometry in UTM metres.
+
+        Overlapping polygons are merged. A ring that crosses itself is split into the
+        parts that it encloses, and rings that enclose nothing are dropped. The geometry
+        is built once on first use.
+        """
         # The structure method merges overlapping polygons, splits a ring that crosses
         # itself (a lasso drawn as a figure eight) into the parts it encloses and drops
         # rings that enclose nothing
@@ -61,9 +99,18 @@ class Selection(MultiPolygon):
 
 # LEVEL CHOICE
 def get_tile_boxes(metadata: ReleaseMetadata, level: int) -> np.ndarray:
-    """Return the square each tile of a pyramid level covers in UTM metres, in the order of the level's tile list."""
-    # A tile at level L spans 500 · 2^L raster pixels in each direction, counted from the
-    # raster's top-left corner
+    """Return the square of ground that each tile of a pyramid level covers.
+
+    Args:
+        metadata: Metadata of the release (ReleaseMetadata).
+        level: Pyramid level of the tiles.
+
+    Returns:
+        Square of each tile in UTM metres in the order of the level's tiles (array of
+        shapely Polygons, tiles).
+    """
+    # A tile at level L spans tile_size_px · 2^L raster pixels in each direction,
+    # counted from the raster's top-left corner
     span_m: float = metadata.tile_size_px * 2**level * metadata.pixel_size_m
     cols, rows = np.array(object=metadata.tiles[level]).T
     return shapely.box(
@@ -77,7 +124,18 @@ def get_tile_boxes(metadata: ReleaseMetadata, level: int) -> np.ndarray:
 def find_touched_tiles(
     metadata: ReleaseMetadata, geometry: BaseGeometry, level: int
 ) -> list[tuple[int, int]]:
-    """Return the column and row of every tile of a pyramid level that the selection reaches into."""
+    """Return the tiles of a pyramid level that a selection reaches into.
+
+    A tile that the selection only touches at its edge doesn't count.
+
+    Args:
+        metadata: Metadata of the release (ReleaseMetadata).
+        geometry: The selection's ground in UTM metres (shapely geometry).
+        level: Pyramid level of the tiles.
+
+    Returns:
+        The tiles that the selection reaches into (list of (column, row) tuples).
+    """
     tile_boxes: np.ndarray = get_tile_boxes(metadata=metadata, level=level)
     # Count a tile when the selection reaches into it, not when it only meets its edge
     is_touched: np.ndarray = shapely.intersects(
@@ -91,7 +149,20 @@ def find_touched_tiles(
 
 
 def choose_selection_level(metadata: ReleaseMetadata, geometry: BaseGeometry) -> int:
-    """Return the finest pyramid level at which the selection holds at most SELECTION_MAX_PIXELS pixels and reaches into at most SELECTION_MAX_TILES tiles."""
+    """Return the finest pyramid level that keeps a selection within its budget.
+
+    A selection stays within its budget at a level where it holds at most
+    SELECTION_MAX_PIXELS pixels and reaches into at most SELECTION_MAX_TILES tiles. The
+    pixels are estimated from the selection's ground inside the full-resolution tiles.
+    If no level is within the budget, the function returns the coarsest level.
+
+    Args:
+        metadata: Metadata of the release (ReleaseMetadata).
+        geometry: The selection's ground in UTM metres (shapely geometry).
+
+    Returns:
+        Pyramid level at which to read the selection.
+    """
     # Measure the selection's ground inside the full-resolution tiles (in m²), since
     # squares of the raster without a pixel of the area have no tile
     selected_area_m2: float = shapely.area(
@@ -108,8 +179,8 @@ def choose_selection_level(metadata: ReleaseMetadata, geometry: BaseGeometry) ->
         )
         if pixel_count <= SELECTION_MAX_PIXELS and tile_count <= SELECTION_MAX_TILES:
             return level
-    # The coarsest level holds the whole raster in one tile, so it is within both budgets
-    # unless SELECTION_MAX_PIXELS is set below one tile's pixels
+    # The coarsest level holds the whole raster in one tile, so it is within both
+    # budgets unless SELECTION_MAX_PIXELS is set below one tile's pixels
     return len(metadata.tiles) - 1
 
 
@@ -117,8 +188,25 @@ def choose_selection_level(metadata: ReleaseMetadata, geometry: BaseGeometry) ->
 def find_selected_pixels(
     release_dir: Path, metadata: ReleaseMetadata, geometry: BaseGeometry, level: int
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Return the stage-1 code, the stage-2 code and the inverse length of every pixel of the area whose centre lies inside the selection, read from the code tiles of one pyramid level."""
-    # A pixel at level L is 2^L full-resolution pixels wide, and a tile 500 such pixels
+    """Read the codes and inverse lengths of the area's pixels inside a selection.
+
+    A pixel is selected when its centre lies inside the selection's ground and the pixel
+    belongs to the area. The pixels come tile by tile and row by row within each tile. A
+    selection without such a pixel gives empty arrays.
+
+    Args:
+        release_dir: Release folder of the area.
+        metadata: Metadata of the release (ReleaseMetadata).
+        geometry: The selection's ground in UTM metres (shapely geometry).
+        level: Pyramid level whose code tiles are read.
+
+    Returns:
+        stage1_codes: Stage-1 code of each selected pixel (uint32 array, pixels).
+        stage2_codes: Stage-2 code of each selected pixel (uint32 array, pixels).
+        inverse_lengths: Inverse length of each selected pixel (float64 array, pixels).
+    """
+    # A pixel at level L is 2^L full-resolution pixels wide, and a tile is tile_size_px
+    # such pixels wide
     pixel_size_m: float = metadata.pixel_size_m * 2**level
     span_m: float = metadata.tile_size_px * pixel_size_m
     # Start from an empty array, so a selection outside every tile gives no pixels
@@ -162,5 +250,17 @@ def find_selected_pixels(
 def get_code_weights(
     codes: np.ndarray, inverse_lengths: np.ndarray, code_count: int
 ) -> np.ndarray:
-    """Return the sum of the inverse lengths of the selected pixels with each code of one stage, one weight per code in ID order."""
+    """Return the weight of every code of one stage in a selection.
+
+    The weight of a code is the sum of the inverse lengths of all selected pixels that
+    use this code.
+
+    Args:
+        codes: Code of each selected pixel in the stage (uint32 array, pixels).
+        inverse_lengths: Inverse length of each selected pixel (float64 array, pixels).
+        code_count: Number of codes in the stage (K1 or K2).
+
+    Returns:
+        Weight of each code of the stage (float64 array, codes).
+    """
     return np.bincount(codes, weights=inverse_lengths, minlength=code_count)

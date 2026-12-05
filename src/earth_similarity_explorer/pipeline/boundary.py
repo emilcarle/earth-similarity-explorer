@@ -1,4 +1,7 @@
-"""Loading and checking boundary geometries, choosing their UTM zone and export tiles."""
+"""Loading of an area's boundary and the choice of its UTM zone and export tiles.
+
+Terms of the embeddings are defined in pipeline.embeddings.
+"""
 
 import math
 from pathlib import Path
@@ -11,7 +14,21 @@ from shapely.geometry.base import BaseGeometry
 
 
 def load_boundary(path: Path) -> Polygon | MultiPolygon:
-    """Read a boundary GeoJSON holding one valid (Multi)Polygon in longitude/latitude."""
+    """Read an area's boundary from a GeoJSON file and check it.
+
+    The file holds one valid Polygon or MultiPolygon in longitude and latitude. The
+    polygon may stand alone or be the only feature of a FeatureCollection.
+
+    Args:
+        path: GeoJSON file of the boundary.
+
+    Returns:
+        The boundary in longitude and latitude (shapely Polygon or MultiPolygon).
+
+    Raises:
+        ValueError: The file holds several features, coordinates outside longitude and
+            latitude, an invalid geometry or no Polygon or MultiPolygon.
+    """
     geometry: BaseGeometry = shapely.from_geojson(
         geometry=path.read_text(encoding="utf-8")
     )
@@ -37,7 +54,16 @@ def load_boundary(path: Path) -> Polygon | MultiPolygon:
 
 
 def define_utm_epsg(boundary: Polygon | MultiPolygon) -> str:
-    """Return the EPSG code of the UTM zone containing the boundary's centroid."""
+    """Return the EPSG code of the UTM zone that contains the boundary's centroid.
+
+    Args:
+        boundary: The area's boundary in longitude and latitude (shapely Polygon or
+            MultiPolygon).
+
+    Returns:
+        EPSG code of the zone (str of the form EPSG:326zz in the north and EPSG:327zz in
+        the south).
+    """
     centroid: Point = boundary.centroid
     # Zones are 6° wide, numbered from 1 at 180° W. EPSG 326xx is north, 327xx south
     zone: int = int((centroid.x + 180) // 6) + 1
@@ -47,10 +73,22 @@ def define_utm_epsg(boundary: Polygon | MultiPolygon) -> str:
 def define_tile_extent(
     boundary: Polygon | MultiPolygon, crs: str, tile_size_m: int
 ) -> tuple[int, int, int, int]:
-    """Return the west, south, east and north edges (in the crs) of the tiles that cover the boundary.
+    """Return the outer edges of the export tiles that cover the boundary.
 
-    The tiles lie on a grid anchored at (0, 0), so the edges are the boundary's bounding
-    box snapped outward to multiples of the tile size.
+    The tiles lie on a grid anchored at (0, 0). The edges are the boundary's bounding
+    box in the crs snapped outward to multiples of the tile size.
+
+    Args:
+        boundary: The area's boundary in longitude and latitude (shapely Polygon or
+            MultiPolygon).
+        crs: EPSG code of the area's UTM zone.
+        tile_size_m: Side of the square export tiles in metres.
+
+    Returns:
+        west: West edge of the westernmost tile in metres of the crs.
+        south: South edge of the southernmost tile.
+        east: East edge of the easternmost tile.
+        north: North edge of the northernmost tile.
     """
     # Reproject the boundary from longitude/latitude (EPSG:4326) to the crs
     projected: BaseGeometry = shape(
@@ -69,10 +107,20 @@ def define_tile_extent(
 def define_tiles(
     boundary: Polygon | MultiPolygon, crs: str, tile_size_m: int
 ) -> list[tuple[int, int]]:
-    """Defines tiles for Earth Engine exports based on the boundary geometry and the tile size
+    """Return the export tiles that share area with the boundary.
 
-    Tiles are squares on a grid anchored at (0, 0), listed north to south, then west
-    to east.
+    The tiles are squares on a grid anchored at (0, 0). A tile that touches the boundary
+    only along an edge is left out.
+
+    Args:
+        boundary: The area's boundary in longitude and latitude (shapely Polygon or
+            MultiPolygon).
+        crs: EPSG code of the area's UTM zone.
+        tile_size_m: Side of the square export tiles in metres.
+
+    Returns:
+        West and north edge of each tile in metres of the crs (list of int pairs). The
+        tiles run from north to south and within a row from west to east.
     """
     # Reproject the boundary from longitude/latitude (EPSG:4326) to the crs
     projected: BaseGeometry = shape(

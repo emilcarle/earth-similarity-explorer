@@ -1,1 +1,1 @@
-"""The search API and the files it serves to the web page."""
+"""The search API that scores the codes of an area's release for the web page."""

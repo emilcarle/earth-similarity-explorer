@@ -1,17 +1,31 @@
-"""Assignment of every pixel to its pair of codes in the winning codebook.
+"""The assignment stage that gives every pixel its codes in the winning codebook.
 
-The assignment stage chooses the winner among the training runs and writes its settings
-and scores as the area's metrics. It then gives every pixel the pair of codes whose
-approximation is most similar to it, trying the stage-1 codes an HNSW graph finds most
-similar, each with its exact stage-2 code.
+The stage chooses the winner among the runs of the sweep. It gives every pixel of the
+area the pair of codes whose approximation is most similar to the pixel. An HNSW graph
+finds each pixel's stage-1 candidates, and every candidate gets its exact stage-2 code.
+The stage also measures how faithful the winner is and writes these scores to the area's
+metrics.
 
-Next to the training scores, the metrics describe how faithful the winner is. They hold
-its approximation error on the evaluation pixels, on every pixel of the area and on each
-class, the scan codebook's error per rarity band (the yardstick of the relative error),
-and how far the pixels retrieved with the winner overlap those retrieved with the raw
-embeddings for the class queries.
+Terms:
+    winner: The run with the lowest relative approximation error. Of several tied runs,
+        the first listed wins.
+    HNSW graph: An index that finds similar vectors quickly without comparing every
+        pair.
+    code grid: The codes of the pixels of a raster as a uint16 array (2 × rows ×
+        columns). The first band holds the stage-1 codes and the second band holds the
+        stage-2 codes. Pixels outside the area hold CODES_NODATA in both bands.
+    best-F1 threshold: The similarity at or above which the pixels that a search
+        retrieves match a query's class best.
+    overlap shares: How the pixels that the raw search or the winner retrieves divide
+        into three groups. Both searches retrieve the first group, only the raw search
+        retrieves the second and only the winner retrieves the third.
 
-Run from the project root with uv run python -m earth_similarity_explorer.pipeline.stages.assignment <area id>
+Terms of the codebook are defined in pipeline.codebook, those of the evaluation in
+pipeline.evaluation, those of the sweep in pipeline.stages.training and those of the
+release in shared.
+
+Run from the project root with
+    uv run python -m earth_similarity_explorer.pipeline.stages.assignment <area id>
 """
 
 import argparse
@@ -74,14 +88,29 @@ from earth_similarity_explorer.settings import (
 
 # WINNER
 def get_best_model(runs: pd.DataFrame) -> pd.Series:
-    """Return the training run with the lowest relative approximation error, the first listed if several tie."""
+    """Choose the winner among the runs.
+
+    Args:
+        runs: The runs table (table with one row per run and among others the columns
+            run (str) and relative_approximation_error (float64)).
+
+    Returns:
+        The winner's row of the runs table (Series indexed by column name).
+    """
     # argmin gives the position of the first lowest error
     return runs.iloc[int(runs["relative_approximation_error"].to_numpy().argmin())]
 
 
 # PIXEL CODES
 def build_stage1_graph(stage1_codes: np.ndarray) -> Any:
-    """Return an HNSW graph over the stage-1 codes."""
+    """Build an HNSW graph that finds stage-1 codes by cosine similarity.
+
+    Args:
+        stage1_codes: Stage-1 codes (float32 array, K1 × 64).
+
+    Returns:
+        FAISS HNSW index over the stage-1 codes.
+    """
     # Link the codes by cosine similarity (the inner product of unit vectors)
     graph: Any = faiss.IndexHNSWFlat(
         stage1_codes.shape[1], HNSW_LINKS, faiss.METRIC_INNER_PRODUCT
@@ -95,7 +124,16 @@ def build_stage1_graph(stage1_codes: np.ndarray) -> Any:
 def find_tile_codes(
     stored: np.ndarray, codebook: Codebook, stage1_graph: Any
 ) -> np.ndarray:
-    """Return the two codes of every pixel in a tile (2 × rows × columns), with no-data outside the area."""
+    """Find the stage-1 code and the stage-2 code of every pixel of one export tile.
+
+    Args:
+        stored: Stored values of the tile (int8 array, 64 × rows × columns).
+        codebook: The winning codebook (Codebook).
+        stage1_graph: HNSW graph over the stage-1 codes from build_stage1_graph.
+
+    Returns:
+        The tile's code grid (uint16 array, 2 × rows × columns).
+    """
     # Find the codes of the pixels inside the area, in row-major order
     stage1_ids, stage2_ids = find_pixel_codes(
         vectors=decode_tile(stored=stored), codebook=codebook, stage1_graph=stage1_graph
@@ -117,12 +155,25 @@ def get_pixel_errors(
     stage2_ids: np.ndarray,
     codebook: Codebook,
 ) -> np.ndarray:
-    """Return how far each pixel's approximation lies from the pixel (1 minus their cosine similarity, 0 = identical)."""
+    """Measure the approximation error of each pixel.
+
+    The length of the approximation doesn't change the error.
+
+    Args:
+        vectors: Unit vectors of the pixels (float32 array, pixels × 64).
+        stage1_ids: Stage-1 code of each pixel (integer array, pixels).
+        stage2_ids: Stage-2 code of each pixel (integer array, pixels).
+        codebook: The codebook that the codes belong to (Codebook).
+
+    Returns:
+        Approximation error of each pixel (float32 array, pixels).
+    """
     # Add each pixel's stage-2 code to its stage-1 mean
     approximations: np.ndarray = (
         codebook.stage1_means[stage1_ids] + codebook.stage2_codes[stage2_ids]
     )
-    # Calculate the cosine similarity of each unit vector and its approximation scaled to unit length
+    # Calculate the cosine similarity of each unit vector and its approximation scaled
+    # to unit length
     similarities: np.ndarray = np.sum(
         a=vectors * approximations, axis=1
     ) / np.linalg.norm(x=approximations, axis=1)
@@ -132,19 +183,33 @@ def get_pixel_errors(
 def get_best_f1_threshold(
     similarities: np.ndarray, is_positive: np.ndarray, score_bins: int
 ) -> float:
-    """Return the similarity at or above which a search's retrieved pixels match the class best (its best-F1 threshold).
+    """Find the best-F1 threshold of a search for one query's class.
 
-    The pixels are binned like in the class scoring, so retrieving the pixels at or above
-    the threshold gives the same best F1.
+    The similarities are counted in equal bins between -1 and 1 like in the class
+    scoring. The threshold is the lower edge of the bin with the highest F1. Retrieving
+    the pixels at or above the threshold therefore gives that F1. Of several bins with
+    the same F1, the highest bin wins.
+
+    Args:
+        similarities: Similarity of every evaluation pixel to the query (float32 array,
+            evaluation pixels).
+        is_positive: Whether each evaluation pixel lies inside a polygon of the query's
+            class (bool array, evaluation pixels).
+        score_bins: Number of bins between -1 and 1.
+
+    Returns:
+        The best-F1 threshold (a bin edge between -1 and 1).
     """
-    # Clip the similarities to -1…1, since rounding can put the similarity of identical vectors just above 1
+    # Clip the similarities to -1…1, since rounding can put the similarity of identical
+    # vectors just above 1
     clipped: np.ndarray = np.clip(a=similarities, a_min=-1, a_max=1)
     # Count the positive pixels and all pixels in each bin (score_bins)
     positives, edges = np.histogram(
         a=clipped[is_positive], bins=score_bins, range=(-1, 1)
     )
     all_pixels, _ = np.histogram(a=clipped, bins=score_bins, range=(-1, 1))
-    # Add up the counts from the top bin down, which gives the pixels retrieved at each threshold
+    # Add up the counts from the top bin down, which gives the pixels retrieved at each
+    # threshold
     true_positives: np.ndarray = np.cumsum(a=positives[::-1])
     retrieved: np.ndarray = np.cumsum(a=all_pixels[::-1])
     # Calculate F1 at each threshold (2 TP divided by retrieved plus positive pixels)
@@ -156,10 +221,17 @@ def get_best_f1_threshold(
 def get_overlap_shares(
     raw_retrieved: np.ndarray, model_retrieved: np.ndarray
 ) -> dict[str, float]:
-    """Return how the pixels retrieved raw and model search split into:
-    a) those retrieved by both,
-    b) those retrieved by raw search only and
-    c) those retrieved by the model only.
+    """Split the pixels that either search retrieves into the overlap shares.
+
+    Args:
+        raw_retrieved: Whether the raw search retrieves each evaluation pixel (bool
+            array).
+        model_retrieved: Whether the search over the codebook retrieves each evaluation
+            pixel (bool array).
+
+    Returns:
+        The three overlap shares as a dict with the keys same_share, raw_only_share and
+        model_only_share.
     """
     # Count the pixels retrieved by at least one of the searches
     either: int = int((raw_retrieved | model_retrieved).sum())
@@ -178,10 +250,30 @@ def score_query_overlaps(
     is_class: dict[str, np.ndarray],
     score_bins: int,
 ) -> pd.DataFrame:
-    """Return for each class query both searches' best-F1 thresholds and how far the evaluation pixels they retrieve overlap.
+    """Compare the evaluation pixels that each class query retrieves with both searches.
 
-    Raw search compares the query with the evaluation pixels, the model compares the
-    query's approximation with theirs, as in the class scoring. Gives one row per query.
+    The raw search compares the query with the evaluation pixels. The search over the
+    codebook compares the query's approximation with the approximations of the
+    evaluation pixels. Each search retrieves the pixels at or above its own best-F1
+    threshold.
+
+    Args:
+        class_queries: The benchmark's class queries (table with one row per query and
+            at least the columns pixel_id (int64), class_name (str) and A00 to A63
+            (int8)).
+        codebook: The winning codebook (Codebook).
+        evaluation_vectors: Unit vectors of the evaluation pixels (float32 array,
+            evaluation pixels × 64).
+        approximated_evaluation: The codebook's approximations of the evaluation pixels
+            (float32 array, evaluation pixels × 64).
+        is_class: Whether each evaluation pixel lies inside a polygon of each class
+            (dict from class name to bool array).
+        score_bins: Number of bins between -1 and 1.
+
+    Returns:
+        Both best-F1 thresholds and the overlap shares of every query (table with one
+        row per query and the columns pixel_id (int64), class_name (str), raw_threshold,
+        model_threshold, same_share, raw_only_share and model_only_share (float64)).
     """
     # Decode the queries and approximate them with the winning codebook
     query_vectors: np.ndarray = decode_vectors(
@@ -230,10 +322,22 @@ def score_query_overlaps(
 def build_code_tables(
     codebook: Codebook, codes: np.ndarray
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Return the table of the stage-1 codes and the table of the stage-2 codes, one row per code.
+    """Build the table of the stage-1 codes and the table of the stage-2 codes.
 
-    The stage-1 table holds each code's pixel count, homogeneity and mean, the stage-2
-    table each code's pixel count and offset. A row's number is its code's ID.
+    A row's position is its code's ID. A code's pixel count is the number of pixels
+    inside the area that have this code.
+
+    Args:
+        codebook: The winning codebook (Codebook).
+        codes: The area's code grid (uint16 array, 2 × rows × columns).
+
+    Returns:
+        stage1_table: Table with one row per stage-1 code and the columns pixel_count
+            (int64), homogeneity (float32) and A00 to A63 (float32 values of the code's
+            mean). The homogeneity is the length of the code's mean. It is 1 when all
+            training pixels of the code are alike and lower when they differ.
+        stage2_table: Table with one row per stage-2 code and the columns pixel_count
+            (int64) and A00 to A63 (float32 values of the code).
     """
     # Count the pixels of each code in the area's code raster
     inside: np.ndarray = codes[0] != CODES_NODATA
@@ -271,7 +375,15 @@ def build_code_tables(
 
 # CODE RASTER
 def write_codes(codes: np.ndarray, transform: Any, crs: Any, path: Path) -> None:
-    """Write the code raster as a uint16 GeoTIFF with the band names as descriptions."""
+    """Write the area's code grid as a GeoTIFF.
+
+    Args:
+        codes: The area's code grid (uint16 array, 2 × rows × columns).
+        transform: Transform from pixel column and row to UTM metres (rasterio Affine).
+        crs: The area's UTM zone as an EPSG code (str).
+        path: GeoTIFF to write with the band names CODES_BANDS and the no-data value
+            CODES_NODATA.
+    """
     with rasterio.open(
         fp=path,
         mode="w",
@@ -290,7 +402,15 @@ def write_codes(codes: np.ndarray, transform: Any, crs: Any, path: Path) -> None
 
 
 def main() -> None:
-    """Choose the winning codebook of the area named on the command line and give every pixel its codes."""
+    """Choose the winner of the area named on the command line and assign its pixels.
+
+    The stage checks how often the HNSW graph finds the same stage-1 code as exact
+    search on the evaluation pixels. It measures the winner's approximation errors and
+    overlap shares. It then gives every pixel of the area its codes, tile by tile. It
+    writes four kinds of files to the area's codebook folder. These are the metrics
+    (JSON), the overlap shares of every query (Parquet), the code raster (GeoTIFF) and
+    the two code tables (Parquet).
+    """
     # Read the area config from the command line
     config, _ = load_area_from_command_line(
         parser=argparse.ArgumentParser(
@@ -348,8 +468,8 @@ def main() -> None:
         stage2_ids=exact_stage2_ids,
         codebook=codebook,
     )
-    # Average the scan codebook's error per rarity band (a pixel's rarity is its error to
-    # the nearest scan code), the yardstick of the relative approximation error
+    # Average the scan codebook's error per rarity band (a pixel's rarity is its error
+    # to the nearest scan code), the yardstick of the relative approximation error
     scan_errors: pd.Series = (
         evaluation["rarity"]
         .groupby(
@@ -372,7 +492,7 @@ def main() -> None:
         for class_name, labelled in class_labels.groupby(by="class_name")
     }
     # Compare the evaluation pixels each class query retrieves with the winner and with
-    # the raw embeddings (on Upper Bavaria about 5 minutes for 3,000 queries)
+    # the raw embeddings (about 5 minutes on Upper Bavaria)
     approximations: np.ndarray = (
         codebook.stage1_means[exact_ids] + codebook.stage2_codes[exact_stage2_ids]
     )
@@ -398,7 +518,8 @@ def main() -> None:
     west, south, east, north = define_tile_extent(
         boundary=boundary, crs=crs, tile_size_m=params.export.tile_size_m
     )
-    # Create the area's code raster over that extent, with no-data where no tile has pixels
+    # Create the area's code raster over that extent, with no-data where no tile has
+    # pixels
     transform: Any = from_origin(
         west=west,
         north=north,
@@ -444,7 +565,8 @@ def main() -> None:
             pd.Series(
                 data={
                     "stage1_agreement": stage1_agreement,
-                    # Average error on the evaluation pixels and on all pixels of the area
+                    # Average error on the evaluation pixels and on all pixels of the
+                    # area
                     "approximation_error": float(evaluation_errors.mean()),
                     "approximation_error_all_pixels": error_sum
                     / int(np.sum(a=codes[0] != CODES_NODATA)),
@@ -487,7 +609,8 @@ def main() -> None:
     write_codes(codes=codes, transform=transform, crs=crs, path=path)
     print(f"Wrote {width} × {height} pixels to {path}", flush=True)
 
-    # Write the codebook as two tables, without pandas' index because the row number is the ID
+    # Write the codebook as two tables, without pandas' index because the row number is
+    # the ID
     stage1_table, stage2_table = build_code_tables(codebook=codebook, codes=codes)
     stage1_table.to_parquet(path=out_dir / STAGE1_CODES_FILE, index=False)
     stage2_table.to_parquet(path=out_dir / STAGE2_CODES_FILE, index=False)

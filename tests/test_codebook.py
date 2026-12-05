@@ -1,4 +1,4 @@
-"""Tests for the two-stage codebook and the joint encoding of pixels."""
+"""Tests of the two-stage codebook (pipeline.codebook)."""
 
 import numpy as np
 
@@ -15,7 +15,7 @@ from earth_similarity_explorer.pipeline.codebook import (
 def test_codebook_records_the_mean_error_of_every_iteration(
     three_clusters: np.ndarray,
 ) -> None:
-    """Training records each stage's error at every iteration as a mean per sample pixel."""
+    """Training records each stage's mean error per sample pixel at every iteration."""
     sample: np.ndarray = three_clusters.astype(dtype=np.float32)
 
     _, errors = train_codebook(
@@ -37,7 +37,7 @@ def test_codebook_records_the_mean_error_of_every_iteration(
 
 
 def test_code_without_vectors_keeps_its_own_vector() -> None:
-    """Each code's mean averages its vectors, and a code no vector chose keeps itself."""
+    """A code's mean averages its vectors, and a code without vectors keeps itself."""
     vectors: np.ndarray = np.array(object=[[1, 0], [3, 0]], dtype=np.float32)
     codes: np.ndarray = np.array(object=[[9, 9], [5, 5]], dtype=np.float32)
 
@@ -49,7 +49,7 @@ def test_code_without_vectors_keeps_its_own_vector() -> None:
 
 
 def test_residuals_average_to_zero_for_every_stage1_code() -> None:
-    """The stage-1 means are the plain means of their training pixels, so what they leave unexplained averages to zero."""
+    """The stage-1 means are the plain means of their pixels, so residuals average 0."""
     # 300 unit vectors in three tight clusters around the axes of 3D space
     rng: np.random.Generator = np.random.default_rng(seed=0)
     centres: np.ndarray = np.repeat(a=np.eye(N=3), repeats=100, axis=0)
@@ -73,12 +73,13 @@ def test_residuals_average_to_zero_for_every_stage1_code() -> None:
         np.testing.assert_allclose(
             actual=residuals[stage1_ids == code].mean(axis=0), desired=0, atol=1e-6
         )
-    # Means of spread-out unit vectors are shorter than 1, since they aren't renormalized
+    # Means of spread-out unit vectors are shorter than 1, since they aren't
+    # renormalized
     assert (np.linalg.norm(x=codebook.stage1_means, axis=1) < 1).all()
 
 
 def test_pixel_codes_are_the_pair_whose_approximation_is_most_similar() -> None:
-    """A pixel gets the pair of codes whose scaled approximation is most similar to it, which needn't start with its most similar stage-1 code."""
+    """The most similar pair wins even without the pixel's most similar stage-1 code."""
     codebook: Codebook = Codebook(
         stage1_codes=np.array(object=[[1, 0], [0, 1]], dtype=np.float32),
         stage1_means=np.array(object=[[1, 0], [0, 1]], dtype=np.float32),
@@ -101,7 +102,7 @@ def test_pixel_codes_are_the_pair_whose_approximation_is_most_similar() -> None:
 
 
 def test_approximation_is_mean_plus_stage2_code_at_unit_length() -> None:
-    """A pixel is approximated by its stage-1 mean plus its stage-2 code, scaled to length 1."""
+    """An approximation is a stage-1 mean plus a stage-2 code scaled to unit length."""
     codebook: Codebook = Codebook(
         stage1_codes=np.array(object=[[1, 0]], dtype=np.float32),
         stage1_means=np.array(object=[[0.3, 0]], dtype=np.float32),

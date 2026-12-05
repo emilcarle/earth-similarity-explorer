@@ -1,4 +1,4 @@
-"""Tests for the scoring of codebooks by approximation error and class retrieval."""
+"""Tests of the scoring of codebooks (pipeline.evaluation)."""
 
 import numpy as np
 import pandas as pd
@@ -24,7 +24,7 @@ RECALL: list[float] = [1 / 2, 1 / 2, 1]
 
 # TESTS
 def test_precision_recall_at_every_threshold() -> None:
-    """Equally similar pixels are retrieved together, and thresholds that retrieve no class pixel are left out."""
+    """Tied pixels count together, and thresholds without class pixels are dropped."""
     # Four bins from -1 to 1. The top bin holds one negative, the next a tie of a
     # positive and a negative, the next nothing and the lowest one positive
     similarities: np.ndarray = np.array(object=[0.9, 0.3, 0.3, -0.6])
@@ -34,14 +34,15 @@ def test_precision_recall_at_every_threshold() -> None:
         similarities=similarities, is_positive=is_positive, score_bins=4
     )
 
-    # The top threshold retrieves no positive. The next retrieves the tie (1 of 3 retrieved
-    # pixels, 1 of 2 positives), the empty bin changes nothing, and the lowest retrieves all
+    # The top threshold retrieves no positive. The next retrieves the tie (1 of 3
+    # retrieved pixels, 1 of 2 positives), the empty bin changes nothing, and the lowest
+    # retrieves all
     np.testing.assert_allclose(actual=precision, desired=PRECISION)
     np.testing.assert_allclose(actual=recall, desired=RECALL)
 
 
 def test_similarity_above_one_counts_in_the_top_bin() -> None:
-    """A pixel whose similarity is rounded just above 1 is still counted, in the top bin."""
+    """A similarity rounded just above 1 still counts in the top bin."""
     similarities: np.ndarray = np.array(object=[1.0000001, -1.0])
     is_positive: np.ndarray = np.array(object=[True, False])
 
@@ -54,8 +55,9 @@ def test_similarity_above_one_counts_in_the_top_bin() -> None:
 
 
 def test_best_f1_is_the_highest_over_thresholds() -> None:
-    """Best F1 comes from the threshold where precision and recall balance best, and returns both there."""
-    # F1 is 0.4 at the first two thresholds and 2 × 1/2 × 1 ÷ (1/2 + 1) = 2/3 at the last
+    """The best F1 and its precision and recall come from the best threshold."""
+    # F1 is 0.4 at the first two thresholds and 2 × 1/2 × 1 ÷ (1/2 + 1) = 2/3 at the
+    # last
     best_f1, precision_at_best_f1, recall_at_best_f1 = get_best_f1(
         precision=np.array(object=PRECISION), recall=np.array(object=RECALL)
     )
@@ -77,7 +79,7 @@ def test_average_precision_weights_precision_by_added_recall() -> None:
 
 
 def test_rarity_bands_split_at_percentiles() -> None:
-    """Bands at the 50th and 90th percentile hold half, two fifths and a tenth of the pixels."""
+    """Bands at the 50th and 90th percentile hold a half, two fifths and a tenth."""
     rarity: np.ndarray = np.arange(100) / 100
 
     bands: np.ndarray = get_rarity_bands(
@@ -90,7 +92,7 @@ def test_rarity_bands_split_at_percentiles() -> None:
 
 
 def test_approximation_error_is_the_mean_of_one_minus_cosine_per_band() -> None:
-    """Each band's error averages 1 minus the cosine of its pixels and their approximations."""
+    """A band's error averages 1 minus each pixel's cosine to its approximation."""
     vectors: np.ndarray = np.array(object=[[1, 0], [1, 0], [0, 1]])
     # Exact, at a right angle (cosine 0) and at 60° (cosine 0.5)
     approximations: np.ndarray = np.array(
@@ -109,7 +111,7 @@ def test_approximation_error_is_the_mean_of_one_minus_cosine_per_band() -> None:
 
 
 def test_relative_error_weighs_each_band_by_the_scan_error() -> None:
-    """A band counts by its error relative to the scan codebook's, so a rare band's large errors don't dominate."""
+    """Each band's error is divided by the scan codebook's error in the same band."""
     bands: list[str] = ["0-50", "99.9-100"]
     scan_errors: pd.Series = pd.Series(data=[0.01, 0.10], index=bands)
     # Both codebooks have the same mean error per band (0.03), but the first one
@@ -129,8 +131,9 @@ def test_relative_error_weighs_each_band_by_the_scan_error() -> None:
 
 
 def test_class_retrieval_caps_each_class_at_one() -> None:
-    """A class where the model beats the raw search counts as 1, not more."""
-    # Bogs: raw mean 0.3, model mean 0.4, a ratio of 1.33. Ponds: 0.5 and 0.25, a ratio of 0.5
+    """A class where the model beats the raw search counts as 1 and no more."""
+    # Bogs: raw mean 0.3, model mean 0.4, a ratio of 1.33. Ponds: 0.5 and 0.25, a ratio
+    # of 0.5
     class_scores: pd.DataFrame = pd.DataFrame(
         data={
             "class_name": ["bogs", "bogs", "ponds"],
@@ -148,8 +151,9 @@ def test_class_retrieval_caps_each_class_at_one() -> None:
 
 
 def test_bootstrap_keeps_every_class_in_each_resample() -> None:
-    """Resampling within each class never drops one, so equal scores within each class give a zero-width interval."""
-    # Bogs have a ratio of 0.5 on both queries and ponds 1 on their only query, so C = 0.75
+    """Resampling within classes keeps every class, so equal scores give no spread."""
+    # Bogs have a ratio of 0.5 on both queries and ponds 1 on their only query, so
+    # C = 0.75
     class_scores: pd.DataFrame = pd.DataFrame(
         data={
             "class_name": ["bogs", "bogs", "ponds"],
@@ -170,7 +174,7 @@ def test_bootstrap_keeps_every_class_in_each_resample() -> None:
 
 
 def test_class_answers_score_each_query_against_its_own_class() -> None:
-    """A bog query is scored against the bog pixels and a pond query against the pond pixels."""
+    """Each query is scored against the pixels of its own class."""
     # Pixels 0 and 2 are bogs, pixel 1 a pond
     evaluation_vectors: np.ndarray = np.array(object=[[1, 0], [0, 1], [0.8, 0.6]])
     is_class: dict[str, np.ndarray] = {

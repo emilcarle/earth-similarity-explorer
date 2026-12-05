@@ -1,4 +1,4 @@
-"""Tests for the similarity search."""
+"""Tests of the similarity search over the codebook (api.search)."""
 
 import numpy as np
 
@@ -14,7 +14,7 @@ from earth_similarity_explorer.settings import SCORE_DTYPE, SCORE_LEVEL_MAX
 
 # TESTS
 def test_code_scores_combine_into_the_cosine_of_two_approximations() -> None:
-    """A pixel's stage-1 plus stage-2 score, times its inverse length, is the cosine between its approximation and the clicked one."""
+    """A pixel's score sum times its inverse length is its cosine to the query."""
     # Four stage-1 means and three shorter stage-2 codes of 64 values
     rng: np.random.Generator = np.random.default_rng(seed=0)
     stage1_means: np.ndarray = rng.normal(size=(4, 64))
@@ -40,7 +40,7 @@ def test_code_scores_combine_into_the_cosine_of_two_approximations() -> None:
 
 
 def test_selection_query_is_the_mean_of_the_unit_approximations() -> None:
-    """The query summed from the weight of every code points the same way as the mean of the selected pixels' approximations, each scaled to unit length."""
+    """The query built from the code weights points along the mean approximation."""
     # Four stage-1 means and three shorter stage-2 codes of 64 values, and five selected
     # pixels whose code pairs repeat both codes
     rng: np.random.Generator = np.random.default_rng(seed=0)
@@ -74,7 +74,7 @@ def test_selection_query_is_the_mean_of_the_unit_approximations() -> None:
 
 
 def test_encode_scores_maps_the_score_range_onto_16_bit_integers() -> None:
-    """Scores from minus to plus the bound become 0 to 65535, and a score past the bound stays at the end."""
+    """Scores span the score levels from minus to plus the bound and clip beyond it."""
     # The ends, the middle and a score that float rounding pushed past the bound
     scores: np.ndarray = np.array(object=[-0.5, 0.0, 0.5, 0.5000001])
 
@@ -86,7 +86,7 @@ def test_encode_scores_maps_the_score_range_onto_16_bit_integers() -> None:
 
 
 def test_decoded_scores_lie_within_half_a_step_of_the_encoded_ones() -> None:
-    """Scores encoded as 16-bit integers decode to within half a step of themselves, the ends of the range included."""
+    """Decoded scores lie within half a step of the encoded scores across the range."""
     # Scores across the whole range of a stage-2 bound
     scores: np.ndarray = np.linspace(start=-0.15, stop=0.15, num=1001)
 
@@ -94,9 +94,9 @@ def test_decoded_scores_lie_within_half_a_step_of_the_encoded_ones() -> None:
         encoded_scores=encode_scores(scores=scores, score_bound=0.15), score_bound=0.15
     )
 
-    # One step is 2 × 0.15 / 65535, so half a step is 0.15 / 65535. A score exactly
-    # halfway between two integers (such as 0) lies half a step from both, plus float
-    # rounding.
+    # One step is 2 × 0.15 / SCORE_LEVEL_MAX, so half a step is 0.15 / SCORE_LEVEL_MAX.
+    # A score exactly halfway between two integers (such as 0) lies half a step from
+    # both, plus float rounding.
     np.testing.assert_allclose(
         actual=decoded, desired=scores, rtol=0, atol=0.15 / SCORE_LEVEL_MAX + 1e-12
     )

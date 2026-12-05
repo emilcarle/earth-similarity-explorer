@@ -1,4 +1,4 @@
-"""Tests for selections, which read the codes of the pixels inside polygons from an area's code tiles."""
+"""Tests of selecting pixels by polygons from the code tiles (api.selection)."""
 
 import math
 from pathlib import Path
@@ -32,7 +32,19 @@ from earth_similarity_explorer.shared import ReleaseMetadata
 def build_polygons(
     polygon_count: int, vertices_per_polygon: int, x: float = 0.0
 ) -> list[list[list[list[float]]]]:
-    """Return the coordinates of a MultiPolygon with this many closed rings of this many vertices each, the second vertex at x."""
+    """Return the coordinates of a MultiPolygon of equal rings.
+
+    Each ring starts and ends at (0, 0) and has its other vertices along y = 10. The
+    first of these vertices lies at x.
+
+    Args:
+        polygon_count: Number of polygons with one ring each.
+        vertices_per_polygon: Number of vertices in each ring including the closing one.
+        x: x coordinate of each ring's second vertex.
+
+    Returns:
+        MultiPolygon coordinates (nested lists, polygons × rings × vertices × 2).
+    """
     # A ring that starts and ends at 0, 0, with its other vertices along y = 10
     ring: list[list[float]] = [
         [0.0, 0.0],
@@ -44,10 +56,21 @@ def build_polygons(
 
 
 def build_metadata() -> ReleaseMetadata:
-    """Return the metadata of a 40 km raster of 10 m pixels in 8 × 8 tiles of 5 km, whose bottom row of tiles holds no pixel of the area.
+    """Return the metadata of a 40 km raster in 8 × 8 tiles whose bottom row is empty.
 
-    The raster's top-left corner lies at 0, 40,000 m, so tile row r spans y from
-    40,000 − 5,000 (r + 1) to 40,000 − 5,000 r.
+    The raster has 4,000 × 4,000 pixels of 10 m in tiles of 500 pixels (5 km). Its
+    top-left corner lies at (0, 40,000 m). Tile row r spans y from
+    40,000 − 5,000 (r + 1) to 40,000 − 5,000 r. The tiles that hold pixels of the area
+    are
+
+        level 0 (10 m)   columns 0 to 7, rows 0 to 6
+        level 1 (20 m)   columns 0 to 3, rows 0 to 3
+        level 2 (40 m)   columns 0 and 1, rows 0 and 1
+        level 3 (80 m)   the single tile (0, 0)
+
+    Returns:
+        The raster's release metadata with 3 stage-1 and 2 stage-2 codes
+        (ReleaseMetadata).
     """
     # Tiles at full resolution in rows 0 to 6, and at each coarser level the tiles that
     # hold them (4 × 4, then 2 × 2, then one)
@@ -116,7 +139,7 @@ def build_metadata() -> ReleaseMetadata:
 def test_selection_accepts_only_polygons_within_the_caps_and_with_finite_coordinates(
     coordinates: list[list[list[list[float]]]], expected_error: str | None
 ) -> None:
-    """A selection with at most the capped number of polygons and vertices is accepted, one beyond either cap or with a NaN or infinite coordinate is rejected."""
+    """Only selections within the caps and with finite coordinates are accepted."""
     selection: dict[str, object] = {"type": "MultiPolygon", "coordinates": coordinates}
 
     if expected_error is None:
@@ -150,8 +173,8 @@ def test_selection_accepts_only_polygons_within_the_caps_and_with_finite_coordin
             ),
             1,
         ),
-        # 470,400 pixels in two tiles of row 6 and 1.9 M pixels in the empty row 7, which
-        # count nothing, at full resolution
+        # 470,400 pixels in two tiles of row 6 and 1.9 M pixels in the empty row 7,
+        # which count nothing, at full resolution
         (
             shapely.MultiPolygon(
                 polygons=[
@@ -161,14 +184,15 @@ def test_selection_accepts_only_polygons_within_the_caps_and_with_finite_coordin
             ),
             0,
         ),
-        # The whole raster (14 M pixels in the 56 tiles with area) at 40 m (875,000 pixels)
+        # The whole raster (14 M pixels in the 56 tiles with area) at 40 m (875,000
+        # pixels)
         (shapely.box(xmin=0, ymin=0, xmax=40_000, ymax=40_000), 2),
     ],
 )
 def test_selection_level_is_the_finest_within_the_pixel_and_tile_budgets(
     geometry: BaseGeometry, expected_level: int
 ) -> None:
-    """A selection is read at the finest level where it holds at most 1 M pixels, counted only in tiles with pixels of the area, and reaches into at most 30 tiles."""
+    """Selections are read at the finest level within the pixel and tile budgets."""
     level: int = choose_selection_level(metadata=build_metadata(), geometry=geometry)
 
     assert level == expected_level
@@ -177,10 +201,10 @@ def test_selection_level_is_the_finest_within_the_pixel_and_tile_budgets(
 def test_golden_polygon_weighs_each_code_by_the_inverse_lengths_of_its_pixels(
     tmp_path: Path,
 ) -> None:
-    """The pixels of the area whose centres lie inside the polygons, across tiles, add their inverse lengths to the weights of their stage-1 and stage-2 codes."""
-    # A raster of 4 × 2 pixels of 10 m in two tiles of 2 × 2, with its top-left corner at
-    # 0, 20 m, 10 stage-1 and 8 stage-2 codes (3 bits), and inverse lengths whose bytes
-    # are steps of 0.001 from 0.9
+    """Selected pixels in any tile add their inverse lengths to their codes' weights."""
+    # A raster of 4 × 2 pixels of 10 m in two tiles of 2 × 2, with its top-left corner
+    # at 0, 20 m, 10 stage-1 and 8 stage-2 codes (3 bits), and inverse lengths whose
+    # bytes are steps of 0.001 from 0.9
     metadata: ReleaseMetadata = ReleaseMetadata(
         epsg=32632,
         west=0.0,
@@ -200,7 +224,8 @@ def test_golden_polygon_weighs_each_code_by_the_inverse_lengths_of_its_pixels(
     )
     # Codes (2 bands × 2 × 2) and inverse length bytes of each tile. The selected pixels
     # are (c1, c2, inverse length) = (5, 2, 1.01), (5, 7, 0.99) and an outside pixel in
-    # the left tile and (9, 2, 1.02) in the right one, and the others are (1, 1) and (3, 3).
+    # the left tile and (9, 2, 1.02) in the right one, and the others are (1, 1) and
+    # (3, 3).
     tiles: dict[int, tuple[list[list[list[int]]], list[list[int]]]] = {
         0: (
             [[[5, 5], [CODES_NODATA, 1]], [[2, 7], [CODES_NODATA, 1]]],

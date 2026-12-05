@@ -1,4 +1,4 @@
-"""Tests for the area config."""
+"""Tests of the area config (pipeline.config)."""
 
 from pathlib import Path
 
@@ -22,7 +22,15 @@ VALID_CONFIG: dict[str, object] = {
 
 # HELPER FUNCTIONS
 def write_config(directory: Path, **changes: object) -> Path:
-    """Write the valid config, with optional changes, as test-area.yaml."""
+    """Write the valid test config with some keys changed as test-area.yaml.
+
+    Args:
+        directory: Folder that gets the file test-area.yaml.
+        **changes: New values of the config keys to replace or add.
+
+    Returns:
+        Path of the written YAML file.
+    """
     path: Path = directory / "test-area.yaml"
     path.write_text(data=yaml.safe_dump(data=VALID_CONFIG | changes), encoding="utf-8")
     return path
@@ -63,7 +71,7 @@ def test_valid_config_loads(tmp_path: Path) -> None:
     ],
 )
 def test_invalid_config_fails(tmp_path: Path, field: str, value: object) -> None:
-    """An invalid config fails to load and produces a ValidationError."""
+    """An invalid value fails with one ValidationError that names the invalid field."""
     with pytest.raises(expected_exception=ValidationError) as exc_info:
         load_area_config(
             config_yaml_path=write_config(directory=tmp_path, **{field: value})

@@ -1,4 +1,4 @@
-"""Tests for the similarity slider's thresholds and the shares of the area they highlight."""
+"""Tests of the slider thresholds and natural breaks (api.slider_thresholds)."""
 
 from collections.abc import Callable
 from pathlib import Path
@@ -28,7 +28,19 @@ from earth_similarity_explorer.shared import ReleaseMetadata
 
 # HELPER FUNCTIONS
 def build_metadata(tiles: list[list[tuple[int, int]]]) -> ReleaseMetadata:
-    """Return the metadata of a raster of 10 m pixels in tiles of 2 × 2 pixels, with 3 stage-1 and 2 stage-2 codes and inverse lengths whose bytes are steps of 0.001 from 0.9."""
+    """Return the metadata of a raster of 4 × 4 pixels of 10 m in tiles of 2 × 2 pixels.
+
+    The raster has its top-left corner at (0, 20 m) and 3 stage-1 and 2 stage-2 codes.
+    Its inverse lengths run from 0.9 to 1.155 so that each inverse length byte adds
+    0.001.
+
+    Args:
+        tiles: Column and row of each tile that holds pixels of the area for each
+            pyramid level from full resolution up (lists of (column, row) tuples).
+
+    Returns:
+        The raster's release metadata (ReleaseMetadata).
+    """
     return ReleaseMetadata(
         epsg=32632,
         west=0.0,
@@ -64,7 +76,7 @@ def build_metadata(tiles: list[list[tuple[int, int]]]) -> ReleaseMetadata:
 def test_slider_level_is_the_finest_whose_tiles_fit_the_budget(
     max_tile_pixels: int, expected_level: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The pixels are counted at the finest level whose tiles hold at most the budget's pixels, or at the coarsest level if none does."""
+    """The finest level whose tiles fit the budget is read or else the coarsest."""
     # 4, 2 and 1 tiles of 2 × 2 pixels hold 16, 8 and 4 pixels
     metadata: ReleaseMetadata = build_metadata(
         tiles=[[(0, 0), (1, 0), (0, 1), (1, 1)], [(0, 0), (1, 0)], [(0, 0)]]
@@ -81,7 +93,7 @@ def test_slider_level_is_the_finest_whose_tiles_fit_the_budget(
 def test_combinations_count_the_area_pixels_with_each_codes_and_inverse_length(
     tmp_path: Path,
 ) -> None:
-    """The area's pixels are counted across tiles per combination of stage-1 code, stage-2 code and inverse length, and pixels outside the area are left out."""
+    """Area pixels are counted per stage-1 code, stage-2 code and inverse length."""
     # Codes (2 bands × 2 × 2) and inverse length bytes of two tiles side by side, each
     # with one pixel outside the area. The pair (0, 1) occurs with the bytes 10 and 255,
     # the pair (2, 0) with the byte 10.
@@ -121,9 +133,9 @@ def test_combinations_count_the_area_pixels_with_each_codes_and_inverse_length(
 def test_slider_thresholds_highlight_the_smallest_share_at_least_each_positions() -> (
     None
 ):
-    """Each slider position's threshold highlights the smallest share of the area that is at least the position's share, and reports the share it actually highlights."""
-    # Four similarities on 5, 195, 1,800 and 8,000 of 10,000 pixels, so 0.05 %, 2 %, 20 %
-    # and 100 % of the area lie at or above them
+    """Each threshold highlights the smallest share at or above the position's share."""
+    # Four similarities on 5, 195, 1,800 and 8,000 of 10,000 pixels, so 0.05 %, 2 %,
+    # 20 % and 100 % of the area lie at or above them
     similarities: np.ndarray = np.array(object=[0.9, 0.5, 0.1, -0.3])
     pixel_counts: np.ndarray = np.array(object=[5, 195, 1_800, 8_000])
 
@@ -156,8 +168,8 @@ def test_slider_thresholds_highlight_the_smallest_share_at_least_each_positions(
     argvalues=[
         # An empty gap below the top 10 % of the area is a break at position 100
         (12, 0, 4, [100]),
-        # A gap with a quarter fewer pixels than the top lies 0.12 factors of ten below it,
-        # too shallow for a break
+        # A gap with a quarter fewer pixels than the top lies 0.12 factors of ten below
+        # it, too shallow for a break
         (12, 3, 4, []),
         # A top below the slider's smallest share (0.001 %) gives no position, and one
         # above the largest share of a break (57 %) is left out
@@ -168,7 +180,7 @@ def test_slider_thresholds_highlight_the_smallest_share_at_least_each_positions(
 def test_valley_breaks_are_deep_valleys_within_the_shares_a_break_may_have(
     bulk_pixels: int, gap_pixels: int, top_pixels: int, expected_positions: list[int]
 ) -> None:
-    """A valley in the area's similarities deep enough to count is a break at the slider position of the share above it, and a shallow valley or one outside the shares a break may have isn't."""
+    """A deep valley in the allowed shares is a break at the share above the valley."""
     # 100,000 similarities from 0 to 1 in even steps, the bulk below 0.6, a gap up to
     # 0.8 and the top above, each with its own pixels per similarity
     similarities: np.ndarray = np.linspace(start=0, stop=1, num=100_000, endpoint=False)
@@ -190,8 +202,8 @@ def test_valley_breaks_are_deep_valleys_within_the_shares_a_break_may_have(
 @pytest.mark.parametrize(
     argnames=("pixel_counts_by_similarity", "expected_positions"),
     argvalues=[
-        # 660 pixels per similarity below 0.6 and a plateau of 10 above, 1 % of the area.
-        # The bend lies a few bins into the plateau, 2 positions past 1 %.
+        # 660 pixels per similarity below 0.6 and a plateau of 10 above, 1 % of the
+        # area. The bend lies a few bins into the plateau, 2 positions past 1 %.
         (lambda similarities: np.where(similarities < 0.6, 660, 10), [202]),
         # A straight fall by 4 factors of ten never stops falling
         (lambda similarities: np.round(10 ** (6 - 4 * similarities)), []),
@@ -201,7 +213,7 @@ def test_bend_breaks_are_where_the_pixels_stop_falling(
     pixel_counts_by_similarity: Callable[[np.ndarray], np.ndarray],
     expected_positions: list[int],
 ) -> None:
-    """Where the area's pixels counted by similarity stop falling, as a small group of similar pixels begins, is a break, and a steady fall has none."""
+    """A break lies where the pixel counts stop falling, and a steady fall has none."""
     # 100,000 similarities from 0 to 1 in even steps
     similarities: np.ndarray = np.linspace(start=0, stop=1, num=100_000, endpoint=False)
 
@@ -216,9 +228,9 @@ def test_bend_breaks_are_where_the_pixels_stop_falling(
 
 
 def test_breaks_too_close_to_a_stronger_one_are_left_out() -> None:
-    """A break closer than the minimum gap to a break before it in the list (a valley before a bend, a stronger break before a weaker one) is left out, and the rest come from the least similar up."""
-    # 105 lies 5 positions from 100 and 92 lies 8 from it, while 130 lies exactly the
-    # minimum gap of 10 from 120
+    """A break within the minimum gap of an earlier listed break is left out."""
+    # 105 lies 5 positions from 100 and 92 lies 8 from it, while 130 lies exactly
+    # SLIDER_BREAK_MIN_GAP positions from 120
     spaced_positions: np.ndarray = space_slider_breaks(
         break_positions=np.array(object=[100, 105, 120, 92, 130])
     )
@@ -227,7 +239,7 @@ def test_breaks_too_close_to_a_stronger_one_are_left_out() -> None:
 
 
 def test_combination_similarity_is_its_two_scores_times_its_inverse_length() -> None:
-    """The similarity of a combination's pixels is the score of its stage-1 code plus the score of its stage-2 code, times its inverse length."""
+    """A combination's similarity is its score sum times its inverse length."""
     # The combinations (1, 0, 1.1) and (0, 1, 0.9)
     combinations: PixelCounts = PixelCounts(
         stage1_codes=np.array(object=[1, 0]),
