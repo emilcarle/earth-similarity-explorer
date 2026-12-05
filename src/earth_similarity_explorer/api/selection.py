@@ -19,7 +19,7 @@ from earth_similarity_explorer.api.tiles import (
     split_code_ids,
 )
 from earth_similarity_explorer.settings import (
-    NO_SEGMENT_ID,
+    NO_CODE_ID,
     SELECTION_MAX_PIXELS,
     SELECTION_MAX_POLYGONS,
     SELECTION_MAX_TILES,
@@ -144,7 +144,7 @@ def find_selected_pixels(
             invert=True,
         )
         # Keep the marked pixels that belong to the area
-        is_selected: np.ndarray = is_inside & (packed_ids != NO_SEGMENT_ID)
+        is_selected: np.ndarray = is_inside & (packed_ids != NO_CODE_ID)
         selected_ids.append(packed_ids[is_selected])
         selected_bytes.append(inverse_length_bytes[is_selected])
     stage1_codes, stage2_codes = split_code_ids(

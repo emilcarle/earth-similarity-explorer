@@ -8,8 +8,8 @@ import {
   type Ring,
 } from "../src/selection";
 import {
-  MAX_SELECTION_POLYGONS,
-  MAX_SELECTION_VERTICES,
+  SELECTION_MAX_POLYGONS,
+  SELECTION_MAX_VERTICES,
 } from "../src/settings";
 
 // TESTS
@@ -98,7 +98,7 @@ test.each([
     problem: null,
   },
   {
-    rings: Array(MAX_SELECTION_POLYGONS - 1).fill([
+    rings: Array(SELECTION_MAX_POLYGONS - 1).fill([
       [0, 0],
       [1, 0],
       [0, 1],
@@ -111,7 +111,7 @@ test.each([
     problem: null,
   },
   {
-    rings: [Array(MAX_SELECTION_VERTICES - 5).fill([0, 0])],
+    rings: [Array(SELECTION_MAX_VERTICES - 5).fill([0, 0])],
     lasso: [
       [0, 0],
       [1, 0],
@@ -121,7 +121,7 @@ test.each([
   },
   // One polygon or one vertex beyond the caps
   {
-    rings: Array(MAX_SELECTION_POLYGONS).fill([
+    rings: Array(SELECTION_MAX_POLYGONS).fill([
       [0, 0],
       [1, 0],
       [0, 1],
@@ -131,16 +131,16 @@ test.each([
       [1, 0],
       [0, 1],
     ],
-    problem: `At most ${MAX_SELECTION_POLYGONS} polygons. Clear them to draw new ones`,
+    problem: `At most ${SELECTION_MAX_POLYGONS} polygons. Clear them to draw new ones`,
   },
   {
-    rings: [Array(MAX_SELECTION_VERTICES - 4).fill([0, 0])],
+    rings: [Array(SELECTION_MAX_VERTICES - 4).fill([0, 0])],
     lasso: [
       [0, 0],
       [1, 0],
       [0, 1],
     ],
-    problem: `At most ${MAX_SELECTION_VERTICES} vertices. Clear the polygons or draw a simpler one`,
+    problem: `At most ${SELECTION_MAX_VERTICES} vertices. Clear the polygons or draw a simpler one`,
   },
 ] as { rings: Ring[]; lasso: Ring; problem: string | null }[])(
   "a lasso joins the drawn polygons only with 3 vertices and within the API's caps ($problem)",

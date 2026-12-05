@@ -3,8 +3,8 @@
 # in the `areas` list of params.yaml.
 #
 # Each stage's deps list its module in pipeline/stages/ and every pipeline module it
-# imports (tests/test_structure.py checks this). settings.py is tracked by the single
-# constants each stage uses, under params.
+# imports (tests/test_structure.py checks this). settings.py and shared_settings.json are
+# tracked by the single constants each stage uses, under params.
 
 stages:
   export:
@@ -208,8 +208,9 @@ stages:
             - CODEBOOK_DTYPE
             - CODE_TILE_SIZE_PX
             - CODES_NODATA
-            # NO_SEGMENT_ID is calculated from it, and DVC reads only plain values
-            - CODE_ID_BITS
             - INVERSE_LENGTH_BYTE_MAX
+        # NO_CODE_ID is calculated from it, and DVC reads only plain values
+        - src/earth_similarity_explorer/shared_settings.json:
+            - CODE_ID_BITS
       outs:
         - data/release/${item}
