@@ -1,4 +1,4 @@
-"""Tests for loading boundaries and choosing their UTM zone."""
+"""Tests of the boundaries, their UTM zone and export tiles (pipeline.boundary)."""
 
 import json
 from pathlib import Path
@@ -26,7 +26,15 @@ TWO_CIRCLES: MultiPolygon = MultiPolygon(
 
 # HELPER FUNCTIONS
 def write_geojson(directory: Path, geometries: list[BaseGeometry]) -> Path:
-    """Write the geometries as a GeoJSON FeatureCollection, one feature each."""
+    """Write geometries as a GeoJSON FeatureCollection with one feature each.
+
+    Args:
+        directory: Folder that gets the file boundary.geojson.
+        geometries: Geometries to write (list of shapely geometries).
+
+    Returns:
+        Path of the written file.
+    """
     features: list[dict[str, object]] = [
         {"type": "Feature", "properties": {}, "geometry": mapping(ob=geometry)}
         for geometry in geometries
@@ -40,7 +48,14 @@ def write_geojson(directory: Path, geometries: list[BaseGeometry]) -> Path:
 
 
 def two_squares() -> Any:
-    """Return two 2 × 2 km squares in UTM zone 32N, each on a corner of four 20 km tiles, in longitude/latitude like a boundary file."""
+    """Return two 2 × 2 km squares in longitude/latitude as a boundary file holds them.
+
+    In UTM zone 32N each square is centred on a corner that four 20 km export tiles
+    share. The two corners lie 5 280 000 m north and 660 000 m and 720 000 m east.
+
+    Returns:
+        Both squares as one MultiPolygon in longitude/latitude (shapely geometry).
+    """
     squares: MultiPolygon = MultiPolygon(
         polygons=[
             box(xmin=659_000, ymin=5_279_000, xmax=661_000, ymax=5_281_000),
@@ -88,7 +103,7 @@ def test_valid_boundary_loads(tmp_path: Path, geometry: BaseGeometry) -> None:
 def test_invalid_boundary_fails(
     tmp_path: Path, geometries: list[BaseGeometry], message: str
 ) -> None:
-    """An unusable boundary file fails with a message naming the problem."""
+    """An unusable boundary file fails with a message that names the problem."""
     with pytest.raises(expected_exception=ValueError, match=message):
         load_boundary(path=write_geojson(directory=tmp_path, geometries=geometries))
 
@@ -110,12 +125,12 @@ def test_invalid_boundary_fails(
 def test_define_utm_epsg_contains_centroid(
     boundary: Polygon | MultiPolygon, epsg: str
 ) -> None:
-    """The EPSG code is the UTM zone and hemisphere containing the area's centroid."""
+    """The EPSG code is the UTM zone and hemisphere that contain the area's centroid."""
     assert define_utm_epsg(boundary=boundary) == epsg
 
 
 def test_tile_extent_snaps_the_bounding_box_outward_to_the_tiles() -> None:
-    """The extent runs from the west edge of the westernmost tile to the north edge of the northernmost."""
+    """The extent is the bounding box snapped outward to whole tiles of the grid."""
     extent: tuple[int, int, int, int] = define_tile_extent(
         boundary=two_squares(), crs="EPSG:32632", tile_size_m=20_000
     )
@@ -125,7 +140,7 @@ def test_tile_extent_snaps_the_bounding_box_outward_to_the_tiles() -> None:
 
 
 def test_tiles_overlap_the_boundary_and_run_north_to_south() -> None:
-    """Tiles on a grid anchored at (0, 0) are listed if they overlap the boundary."""
+    """Tiles that overlap the boundary are listed row by row from the north-west."""
     boundary: Any = two_squares()
 
     tiles: list[tuple[int, int]] = define_tiles(

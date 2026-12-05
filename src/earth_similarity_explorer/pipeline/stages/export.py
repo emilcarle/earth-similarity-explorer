@@ -1,7 +1,14 @@
-"""The export stage, which exports the embeddings as int8 from Earth Engine via Google Drive.
+"""The export stage that exports an area's embeddings from Earth Engine as int8.
+
+The stage covers the area's boundary with square export tiles in its UTM zone. For each
+tile it starts an Earth Engine export to Google Drive and waits for the export to
+finish. It then downloads the tile's GeoTIFFs, deletes them from Drive and rewrites them
+with lossless compression.
+
+Terms of the embeddings are defined in pipeline.embeddings.
 
 Run from the project root with
-uv run python -m earth_similarity_explorer.pipeline.stages.export <area id>
+    uv run python -m earth_similarity_explorer.pipeline.stages.export <area id>
 """
 
 import argparse
@@ -40,17 +47,25 @@ from earth_similarity_explorer.settings import (
 
 # EARTH ENGINE
 def initialize_earth_engine() -> None:
-    """Connect to Earth Engine with the Cloud project."""
+    """Connect to Earth Engine with the Cloud project named in .env."""
     ee.Initialize(project=Settings().ee_project)
 
 
 def encode_int8(embeddings: ee.Image) -> ee.Image:
-    """Return AlphaEarth's integer q of every embedding value as int8.
+    """Encode every embedding value as the int8 integer q that AlphaEarth decodes.
 
-    AlphaEarth decodes q as v = sign(q)·(q / 127.5)², so q = round(sign(v)·√|v|·127.5).
-    Masked pixels, including those outside a clip geometry, become EXPORT_INT8_NODATA.
+    AlphaEarth decodes q as v = sign(q)·(q / EXPORT_INT8_SCALE)², so the function
+    computes q = round(sign(v)·√|v|·EXPORT_INT8_SCALE). Masked pixels become
+    EXPORT_INT8_NODATA. Pixels outside a clip geometry count as masked.
+
+    Args:
+        embeddings: Earth Engine image of the embeddings (64 float bands).
+
+    Returns:
+        Earth Engine image of the same bands as int8.
     """
-    # Invert the decoding by the square root of |v|, with the sign of v (scaled by 127.5)
+    # Invert the decoding by taking the signed square root of v and scaling it by
+    # EXPORT_INT8_SCALE
     integers: ee.Image = (
         embeddings.abs()
         .sqrt()
@@ -58,13 +73,22 @@ def encode_int8(embeddings: ee.Image) -> ee.Image:
         .multiply(image2=EXPORT_INT8_SCALE)
         .round()
     )
-    # Fill the masked pixels with the no-data value (outside q's range of ±127)
+    # Fill the masked pixels with the no-data value that lies outside q's range
     # Without sameFootprint=False the pixels outside a clip geometry would stay masked
     return integers.unmask(value=EXPORT_INT8_NODATA, sameFootprint=False).toInt8()
 
 
 def build_embedding_image(region: ee.Geometry, year: int) -> ee.Image:
-    """Return the embeddings of one year inside the region as int8 (see encode_int8)."""
+    """Build the int8 embedding image of one year, masked outside the region.
+
+    Args:
+        region: The area's boundary as an Earth Engine geometry in longitude and
+            latitude.
+        year: Year of the embeddings.
+
+    Returns:
+        Earth Engine image of the 64 bands as int8 from encode_int8.
+    """
     embeddings: ee.Image = (
         ee.ImageCollection(args=EMBEDDING_COLLECTION_ID)
         .filterBounds(geometry=region)
@@ -78,13 +102,20 @@ def build_embedding_image(region: ee.Geometry, year: int) -> ee.Image:
 
 
 def wait_for_task(task: Any, label: str) -> dict[str, Any]:
-    """Wait for a started Earth Engine task, print its progress and return its metadata.
+    """Wait for a started Earth Engine task to finish and print its progress.
 
-    A line is printed when the state, the current stage or the whole percentage
-    changes, and at least every 30 seconds while the task runs.
+    A line is printed when the task's state, stage or whole percentage changes. While
+    the task runs, a line is also printed at least every 30 seconds.
+
+    Args:
+        task: The started Earth Engine export task.
+        label: Name of the task in the printed lines.
+
+    Returns:
+        Metadata of the finished task (dict as Earth Engine gives it).
 
     Raises:
-        RuntimeError: the task failed or was cancelled.
+        RuntimeError: The task failed or was cancelled.
     """
     # The task ID finds the task in the Earth Engine Code Editor's task list.
     print(f"Earth Engine task {label}: {task.id} started", flush=True)
@@ -106,7 +137,8 @@ def wait_for_task(task: Any, label: str) -> dict[str, Any]:
             "",
         )
         state: str = f"{metadata['state']} {metadata.get('progress', 0):.0%} {stage}"
-        # Print on every change or after 30 s without a line to show a long task is alive
+        # Print on every change or after 30 s without a line to show a long task is
+        # alive
         if state != last_state or time.monotonic() - last_print >= 30:
             minutes, seconds = divmod(int(time.monotonic() - started), 60)
             eecu_hours: float = metadata.get("batchEecuUsageSeconds", 0) / 3600
@@ -133,15 +165,23 @@ def wait_for_task(task: Any, label: str) -> dict[str, Any]:
 def download_from_drive(
     folder_id: str, file_prefix: str, destination_dir: Path
 ) -> list[Path]:
-    """Download files in a Drive folder whose names start with a prefix.
+    """Download the files of a Drive folder whose names start with a prefix.
 
-    Each file is deleted from Drive (permanently) once it is downloaded.
-    Earth Engine splits large exports into several files with the same prefix, so a
-    list is returned.
+    Each file is deleted from Drive permanently once it is downloaded. Earth Engine may
+    split a large export into several files with the same prefix.
+
+    Args:
+        folder_id: ID of the Google Drive folder.
+        file_prefix: Start of the file names.
+        destination_dir: Folder that the files are downloaded into. It is created if it
+            is missing.
+
+    Returns:
+        Paths of the downloaded files (list of Paths).
 
     Raises:
-        FileNotFoundError: no file in the folder matches the prefix.
-        requests.HTTPError: a Drive request fails.
+        FileNotFoundError: No file in the folder matches the prefix.
+        requests.HTTPError: A Drive request fails.
     """
     session: AuthorizedSession = AuthorizedSession(
         credentials=ee.data.get_persistent_credentials()
@@ -193,14 +233,25 @@ def export_embeddings(
     file_prefix: str,
     destination_dir: Path,
 ) -> list[Path]:
-    """Export a square of int8 embeddings as GeoTIFF via Google Drive and download it.
+    """Export a square of the embedding image to Google Drive and download it.
 
-    The square has its north-west corner at (west, north) in the crs (a UTM zone, on
-    the 10 m pixel grid) and sides of size_m. Blocks until the files are downloaded
-    and deleted from Drive.
+    The function returns once the export has finished and its files are downloaded and
+    deleted from Drive.
+
+    Args:
+        image: The int8 embedding image from build_embedding_image.
+        crs: The area's UTM zone as an EPSG code (str).
+        west: West edge of the square in metres of the crs.
+        north: North edge of the square in metres of the crs.
+        size_m: Side of the square in metres.
+        file_prefix: Name of the Earth Engine task and start of its file names.
+        destination_dir: Folder that the GeoTIFFs are downloaded into.
+
+    Returns:
+        Paths of the downloaded GeoTIFFs (list of Paths).
 
     Raises:
-        RuntimeError: the Earth Engine task failed or was cancelled.
+        RuntimeError: The Earth Engine task failed or was cancelled.
     """
     task: Any = ee.batch.Export.image.toDrive(
         image=image,
@@ -234,7 +285,11 @@ def export_embeddings(
 
 
 def compress_geotiff(path: Path) -> None:
-    """Rewrite a downloaded GeoTIFF in place with the project's lossless compression."""
+    """Rewrite a downloaded GeoTIFF in place with lossless compression.
+
+    Args:
+        path: GeoTIFF of an export tile (64 int8 bands).
+    """
     # Read pixels, profile and band names before the file is overwritten
     with rasterio.open(fp=path) as source:
         stored: np.ndarray = source.read()
@@ -251,8 +306,11 @@ def compress_geotiff(path: Path) -> None:
 def main() -> None:
     """Export the embeddings of the area named on the command line, tile by tile.
 
-    Tiles finished in an earlier run are skipped, so a failed run resumes and a rerun
-    exports nothing. Delete the area's folder to export it again.
+    Each tile gets its own folder of GeoTIFFs in the area's embeddings folder. A tile is
+    downloaded into a folder ending in .partial. This folder gets the tile's name once
+    all its files are compressed. A tile finished in an earlier run is skipped, so a
+    failed run resumes where it stopped. The option --max-tiles stops the run after that
+    many new tiles.
     """
     # Read the area config and the tile limit from the command line
     parser: argparse.ArgumentParser = argparse.ArgumentParser(

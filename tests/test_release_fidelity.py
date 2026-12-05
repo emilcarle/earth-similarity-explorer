@@ -1,7 +1,8 @@
-"""Tests that the fixture area's release reproduces the embeddings of its pixels.
+"""Tests of the fixture area's release against its export (pipeline.stages.release).
 
-They run on the release the pipeline built from the fixture's export, and are skipped
-where it hasn't been built.
+They run on the release that the pipeline builds from the fixture's export and query
+the release through the search API (api.app). They are skipped where the release
+hasn't been built.
 """
 
 import json
@@ -57,12 +58,15 @@ pytestmark = pytest.mark.skipif(
 
 @dataclass(frozen=True)
 class AreaPixels:
-    """Every pixel of the area in pixel ID order, as the release and the export hold it."""
+    """Every pixel of the area in pixel ID order as the release and the export hold it.
 
-    # Each pixel's two codes and inverse length from the code tiles, as combinations of
-    # one pixel each
+    Attributes:
+        codes: Each pixel's codes and inverse length from the release's code tiles as
+            one combination per pixel (PixelCounts).
+        vectors: Unit vector of each pixel from the export (float32 array, pixels × 64).
+    """
+
     codes: PixelCounts
-    # Each pixel's unit vector from the export (pixels × 64)
     vectors: np.ndarray
 
 
@@ -70,7 +74,20 @@ class AreaPixels:
 def get_pixel_scores(
     response: Response, metadata: ReleaseMetadata, pixels: AreaPixels
 ) -> np.ndarray:
-    """Return how similar every pixel is to the query of a search response, as the web page calculates it."""
+    """Return each pixel's similarity to a search's query as the web page computes it.
+
+    A pixel's similarity is the sum of its two codes' decoded scores times its inverse
+    length.
+
+    Args:
+        response: Search response of the API whose body starts with one uint16 score per
+            stage-1 code and then one per stage-2 code (Response).
+        metadata: Metadata of the release (ReleaseMetadata).
+        pixels: Every pixel of the area (AreaPixels).
+
+    Returns:
+        Similarity of each pixel to the query (float64 array, pixels).
+    """
     # The response starts with one score per stage-1 code, then one per stage-2 code
     stage2_start: int = metadata.stage1_codes * np.dtype(SCORE_DTYPE).itemsize
     stage2_end: int = (
@@ -90,27 +107,52 @@ def get_pixel_scores(
 
 
 def get_raw_scores(pixels: AreaPixels, query_vector: np.ndarray) -> np.ndarray:
-    """Return the cosine similarity of every pixel's own vector to a query, the search without the codebook."""
+    """Return each pixel's cosine similarity to a query without the codebook.
+
+    Args:
+        pixels: Every pixel of the area (AreaPixels).
+        query_vector: Vector of any length that the pixels are compared with (float
+            array, 64).
+
+    Returns:
+        Cosine similarity of each pixel to the query (float array, pixels).
+    """
     return pixels.vectors @ (query_vector / np.linalg.norm(x=query_vector))
 
 
 # FIXTURES
 @pytest.fixture(scope="module")
 def client() -> Iterator[TestClient]:
-    """Start the API on the releases in the release folder."""
+    """Start the API on every release in the release folder and yield a test client.
+
+    Yields:
+        Test client of the running API (TestClient).
+    """
     with TestClient(app=app) as test_client:
         yield test_client
 
 
 @pytest.fixture(scope="module")
 def loaded() -> LoadedArea:
-    """Load the fixture's release as the API does."""
+    """Load the fixture's release as the API does.
+
+    Returns:
+        The fixture's release with its codebook and metadata (LoadedArea).
+    """
     return load_area(release_dir=RELEASE_DIR / AREA_ID)
 
 
 @pytest.fixture(scope="module")
 def pixels(loaded: LoadedArea) -> AreaPixels:
-    """Read every pixel of the area, its codes from the release's code tiles and its vector from the export."""
+    """Read each pixel's codes from the release and its vector from the export.
+
+    The full-resolution code tiles are joined into the code raster. Each export tile's
+    window is cut out of the code raster, so codes and vectors line up in pixel ID
+    order. The code tiles must mark exactly the export's pixels as inside the area.
+
+    Returns:
+        Every pixel of the area in pixel ID order (AreaPixels).
+    """
     metadata: ReleaseMetadata = loaded.metadata
     # Assemble the full-resolution code tiles into the code raster, outside the area
     # where no tile was written
@@ -170,7 +212,14 @@ def pixels(loaded: LoadedArea) -> AreaPixels:
 
 @pytest.fixture(scope="module")
 def approximation_errors(loaded: LoadedArea, pixels: AreaPixels) -> np.ndarray:
-    """Calculate how far each pixel's approximation in the release lies from the pixel, as the assignment stage does."""
+    """Return how far each pixel's approximation in the release lies from the pixel.
+
+    A pixel's error is 1 minus the cosine similarity of the pixel and its approximation.
+    The assignment stage measures the error the same way.
+
+    Returns:
+        Error of each pixel (float array, pixels).
+    """
     return get_pixel_errors(
         vectors=pixels.vectors,
         stage1_ids=pixels.codes.stage1_codes,
@@ -186,12 +235,12 @@ def approximation_errors(loaded: LoadedArea, pixels: AreaPixels) -> np.ndarray:
 
 # TESTS
 def test_release_approximates_the_pixels(approximation_errors: np.ndarray) -> None:
-    """The approximations in the release lie on average less than 0.02 from their pixels (1 minus the cosine similarity)."""
+    """The release's approximations lie on average within 0.02 of their pixels."""
     assert approximation_errors.mean() <= 0.02
 
 
 def test_release_holds_the_measured_codebook(approximation_errors: np.ndarray) -> None:
-    """The release's approximations have the error that the assignment stage measured on all pixels."""
+    """The release's approximation error is the one the assignment stage measured."""
     metrics: dict[str, float] = json.loads(
         s=(CODEBOOK_DIR / AREA_ID / METRICS_FILE).read_text(encoding="utf-8")
     )
@@ -204,7 +253,7 @@ def test_release_holds_the_measured_codebook(approximation_errors: np.ndarray) -
 def test_inverse_length_byte_matches_the_approximation(
     loaded: LoadedArea, pixels: AreaPixels
 ) -> None:
-    """Each pixel's inverse length lies within half a byte step of 1 over the length of its approximation."""
+    """Each decoded inverse length is within half a byte step of the exact one."""
     inverse_lengths: np.ndarray = get_inverse_lengths(
         stage1_means=loaded.stage1_means, stage2_codes=loaded.stage2_codes
     )[pixels.codes.stage1_codes, pixels.codes.stage2_codes]
@@ -220,7 +269,7 @@ def test_inverse_length_byte_matches_the_approximation(
 def test_click_scores_follow_the_raw_similarity(
     client: TestClient, loaded: LoadedArea, pixels: AreaPixels
 ) -> None:
-    """Over clicks on ten random pixels, every pixel's score lies on average within 0.06 of its raw cosine similarity."""
+    """Over ten clicks, scores lie on average within 0.06 of the raw similarity."""
     clicked: np.ndarray = np.random.default_rng(seed=0).choice(
         a=len(pixels.vectors), size=10, replace=False
     )
@@ -250,7 +299,7 @@ def test_click_scores_follow_the_raw_similarity(
 def test_selection_scores_follow_the_raw_similarity(
     client: TestClient, loaded: LoadedArea, pixels: AreaPixels
 ) -> None:
-    """For a selected square kilometre, every pixel's score lies on average within 0.06 of its raw cosine similarity to the mean of the selected pixels."""
+    """Selection scores of a km² lie on average within 0.06 of the raw similarity."""
     # A square on the shore of Kochelsee in UTM metres, whose edges fall between pixel
     # centres
     square: shapely.Polygon = shapely.box(

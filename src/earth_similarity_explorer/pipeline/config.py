@@ -1,4 +1,4 @@
-"""Study area configuration and validation."""
+"""Study area configs, read from YAML files and validated."""
 
 import argparse
 from pathlib import Path
@@ -16,10 +16,20 @@ from earth_similarity_explorer.settings import (
 
 
 class ParamOverrides(BaseModel):
-    """Values of params.yaml that differ for one area, by section and key.
+    """Values of params.yaml that one area overrides in each section.
 
-    Only the codebook sections can differ, so every area shares one export tile grid.
-    The values are validated after merging, by load_params.
+    The export section cannot differ between areas. load_params validates the values
+    after merging them into params.yaml.
+
+    Attributes:
+        scan: Keys and values of the scan section for this area (dict from key to
+            value).
+        sample: Keys and values of the sample section for this area (dict from key to
+            value).
+        sweep: Keys and values of the sweep section for this area (dict from key to
+            value).
+        evaluation: Keys and values of the evaluation section for this area (dict from
+            key to value).
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -31,22 +41,27 @@ class ParamOverrides(BaseModel):
 
 
 class AreaConfig(BaseModel):
-    """The definition of a study area with id, name, year, boundary and evaluation classes.
+    """The definition of a study area read from its YAML config.
 
-    The paths of the boundary and the class polygons are relative to the repository
-    root and not checked here.
+    The paths of the boundary and the class files are relative to the project root. This
+    class does not check whether the files exist.
+
+    Attributes:
+        id: The area's id in lowercase letters and digits joined by single hyphens.
+        name: The area's name of 1 to AREA_NAME_MAX_LENGTH characters.
+        year: Year of the embeddings from FIRST_EMBEDDING_YEAR to LAST_EMBEDDING_YEAR.
+        boundary: GeoJSON file of the area's boundary.
+        evaluation_classes: GeoJSON file of the OSM polygons of each evaluation class
+            (dict from class name in lowercase words to Path, at least one class).
+        overrides: Values of params.yaml that differ for this area (ParamOverrides).
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
 
-    # Lowercase letters and digits joined by single hyphens, since the id becomes
-    # part of folder and storage paths
     id: str = Field(pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$")
     name: str = Field(min_length=1, max_length=AREA_NAME_MAX_LENGTH)
     year: int = Field(strict=True, ge=FIRST_EMBEDDING_YEAR, le=LAST_EMBEDDING_YEAR)
     boundary: Path
-    # The GeoJSON file of each class's polygons. Class names are lowercase words, since
-    # they become labels in reports and metrics files
     evaluation_classes: dict[
         Annotated[str, Field(pattern=r"^[a-z]+( [a-z]+)*$")], Path
     ] = Field(min_length=1)
@@ -56,13 +71,16 @@ class AreaConfig(BaseModel):
 def load_area_config(config_yaml_path: Path) -> AreaConfig:
     """Read an area config from a YAML file and validate it.
 
-    The file must be named after the area's id, e.g. ``inputs/areas/schlehdorf.yaml`` for
-    the id ``schlehdorf``.
+    Args:
+        config_yaml_path: YAML file of the config whose name is the area's id.
+
+    Returns:
+        The validated config (AreaConfig).
 
     Raises:
-        FileNotFoundError: the file does not exist.
-        pydantic.ValidationError: a field is missing, unknown or invalid.
-        ValueError: the file name does not match the id.
+        FileNotFoundError: The file does not exist.
+        pydantic.ValidationError: A field is missing, unknown or invalid.
+        ValueError: The file name does not match the id.
     """
     text: str = config_yaml_path.read_text(encoding="utf-8")
     data: Any = yaml.safe_load(stream=text)
@@ -81,9 +99,17 @@ def load_area_config(config_yaml_path: Path) -> AreaConfig:
 def load_area_from_command_line(
     parser: argparse.ArgumentParser,
 ) -> tuple[AreaConfig, argparse.Namespace]:
-    """Return the config of the area named on the command line, and all parsed arguments.
+    """Return the config of the area named on the command line and all parsed arguments.
 
-    The parser comes from the stage, with its description and any options of its own.
+    The function adds the area id as the first positional argument to the parser. It
+    reads the config from the area's YAML file in AREAS_DIR.
+
+    Args:
+        parser: The stage's command line parser (argparse.ArgumentParser).
+
+    Returns:
+        config: The validated config of the named area (AreaConfig).
+        args: All parsed arguments (argparse.Namespace).
     """
     parser.add_argument("area_id", help="id of an area config in inputs/areas/")
     args: argparse.Namespace = parser.parse_args()

@@ -1,4 +1,4 @@
-"""Shared test fixtures."""
+"""Fixtures shared by the tests."""
 
 from pathlib import Path
 
@@ -16,7 +16,17 @@ NODATA: int = EXPORT_INT8_NODATA
 def write_tile(
     tile_dir: Path, first_two_bands: list[list[list[int]]], west: int
 ) -> None:
-    """Write an int8 tile whose first two bands hold the given values and the rest 0."""
+    """Write an int8 export tile whose first two bands hold the given values.
+
+    The tile has 10 m pixels in EPSG:32632 and its north edge at y 100 m. Its other
+    bands hold 0. A pixel whose first band is no-data is no-data in every band.
+
+    Args:
+        tile_dir: Folder that is created for the tile and holds the file tile.tif.
+        first_two_bands: Stored values of the first two bands (nested lists of int8
+            values, 2 × rows × columns).
+        west: West edge of the tile in metres.
+    """
     first: np.ndarray = np.array(object=first_two_bands, dtype=np.int8)
     stored: np.ndarray = np.zeros(
         shape=(len(EMBEDDING_BANDS), *first.shape[1:]), dtype=np.int8
@@ -43,9 +53,17 @@ def write_tile(
 # FIXTURES
 @pytest.fixture
 def two_tiles(tmp_path: Path) -> list[Path]:
-    """Two tiles of 10 m pixels, the first with 3 pixels inside the area and the second with 2.
+    """Write two small export tiles and return their folders.
 
-    Pixel IDs 0 to 4 have their centres at (5, 95), (5, 85), (15, 85), (25, 95) and (35, 95).
+    Both tiles have 10 m pixels. The pixel IDs, with · for no-data, are
+
+                 x 0–10   10–20   20–30   30–40
+        y 90–100    0       ·       3       4
+        y 80–90     1       2
+                 └─── tile a ───┘ └─── tile b ───┘
+
+    Returns:
+        Folders of tile a and tile b in pixel ID order (list of 2 Paths).
     """
     # Tile a is 2 × 2 pixels with no-data in its north-east corner
     write_tile(
@@ -64,7 +82,12 @@ def two_tiles(tmp_path: Path) -> list[Path]:
 
 @pytest.fixture
 def three_clusters() -> np.ndarray:
-    """300 unit vectors in three tight clusters around the axes of 3D space."""
+    """Return 300 unit vectors in three tight clusters around the axes of 3D space.
+
+    Returns:
+        Unit vectors with 100 around each of the x, y and z axes in that order (float64
+        array, 300 × 3).
+    """
     rng: np.random.Generator = np.random.default_rng(seed=0)
     centres: np.ndarray = np.repeat(a=np.eye(N=3), repeats=100, axis=0)
     vectors: np.ndarray = centres + rng.normal(scale=0.01, size=centres.shape)

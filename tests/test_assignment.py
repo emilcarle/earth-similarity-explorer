@@ -1,4 +1,4 @@
-"""Tests for the assignment stage, which chooses the winning codebook and assigns the pixels."""
+"""Tests of the assignment stage (pipeline.stages.assignment)."""
 
 import numpy as np
 import pandas as pd
@@ -20,7 +20,7 @@ from earth_similarity_explorer.settings import CODES_NODATA, EXPORT_INT8_NODATA
 
 # TESTS
 def test_winner_is_the_first_run_with_the_lowest_relative_error() -> None:
-    """The run with the lowest relative approximation error wins, and of two tied runs the first listed."""
+    """The first run with the lowest relative error wins."""
     runs: pd.DataFrame = pd.DataFrame(
         data={
             "run": ["bits8_alpha0", "bits9_alpha0", "bits9_alpha1"],
@@ -34,7 +34,7 @@ def test_winner_is_the_first_run_with_the_lowest_relative_error() -> None:
 
 
 def test_graph_search_finds_the_same_codes_as_exact_search() -> None:
-    """The HNSW graph gives every pixel the same stage-1 and stage-2 codes as exact search."""
+    """The HNSW graph gives every pixel the same pair of codes as exact search."""
     # 1,000 unit stage-1 codes in 64 dimensions, and 5,000 pixels scattered around them
     rng: np.random.Generator = np.random.default_rng(seed=0)
     stage1_codes: np.ndarray = rng.normal(size=(1000, 64))
@@ -62,9 +62,9 @@ def test_graph_search_finds_the_same_codes_as_exact_search() -> None:
 
 
 def test_tile_codes_follow_the_pixels_and_mark_pixels_outside() -> None:
-    """Each pixel inside the area gets its codes at its own place, and pixels outside get no-data."""
-    # A 2 × 2 tile. The pixels point along A00, along A01, nowhere (outside the area) and
-    # against A00. The int8 value 127 decodes to about 1
+    """Pixels inside the area get their codes, and pixels outside get no-data."""
+    # A 2 × 2 tile. The pixels point along A00, along A01, nowhere (outside the area)
+    # and against A00. The int8 value 127 decodes to about 1
     stored: np.ndarray = np.zeros(shape=(64, 2, 2), dtype=np.int8)
     stored[0, 0, 0] = 127
     stored[1, 0, 1] = 127
@@ -91,8 +91,9 @@ def test_tile_codes_follow_the_pixels_and_mark_pixels_outside() -> None:
 
 
 def test_pixels_at_the_best_f1_threshold_reach_the_scored_best_f1() -> None:
-    """Retrieving the pixels at or above the threshold gives the same best F1 as the class scoring."""
-    # 2,000 pixels with random similarities, the 100 most similar of them mostly positive
+    """Retrieving the pixels at or above the threshold reaches the scored best F1."""
+    # 2,000 pixels with random similarities, the 100 most similar of them mostly
+    # positive
     rng: np.random.Generator = np.random.default_rng(seed=0)
     similarities: np.ndarray = rng.uniform(low=-1, high=1, size=2000)
     is_positive: np.ndarray = (similarities > 0.9) & (rng.uniform(size=2000) < 0.8)
@@ -113,7 +114,7 @@ def test_pixels_at_the_best_f1_threshold_reach_the_scored_best_f1() -> None:
 
 
 def test_overlap_shares_split_the_pixels_retrieved_by_either_search() -> None:
-    """Of the pixels either search retrieves, the shares retrieved by both, by raw search only and by the model only."""
+    """The shares count pixels found by both, by raw search only and by model only."""
     # Five pixels. Raw search retrieves the first three, the model the second to fifth
     raw_retrieved: np.ndarray = np.array(object=[True, True, True, False, False])
     model_retrieved: np.ndarray = np.array(object=[False, True, True, True, True])
@@ -126,8 +127,9 @@ def test_overlap_shares_split_the_pixels_retrieved_by_either_search() -> None:
 
 
 def test_code_tables_count_the_pixels_of_every_code() -> None:
-    """Each code's row counts its pixels in the raster, codes without pixels count 0, and pixels outside are not counted."""
-    # Three stage-1 codes whose means have the lengths 1, 0.5 and 1, and two stage-2 codes
+    """Each code counts the pixels inside the area that use this code."""
+    # Three stage-1 codes whose means have the lengths 1, 0.5 and 1, and two stage-2
+    # codes
     stage1_means: np.ndarray = np.zeros(shape=(3, 64), dtype=np.float32)
     stage1_means[[0, 1, 2], [0, 1, 2]] = [1, 0.5, 1]
     codebook: Codebook = Codebook(
@@ -150,7 +152,7 @@ def test_code_tables_count_the_pixels_of_every_code() -> None:
 
 
 def test_pixel_error_is_one_minus_the_cosine_of_pixel_and_approximation() -> None:
-    """A pixel's error is 1 minus the cosine similarity of the pixel and its approximation, whatever the approximation's length."""
+    """Any approximation length gives an error of 1 minus the cosine to the pixel."""
     # One stage-1 mean of length 2 and two stage-2 codes, in two dimensions
     codebook: Codebook = Codebook(
         stage1_codes=np.array(object=[[1.0, 0.0]]),

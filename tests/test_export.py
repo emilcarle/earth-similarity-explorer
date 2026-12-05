@@ -1,4 +1,7 @@
-"""Live checks against Earth Engine, skipped without credentials."""
+"""Tests of the int8 export from Earth Engine (pipeline.stages.export).
+
+They call Earth Engine and are skipped where .env doesn't set EE_PROJECT (as in CI).
+"""
 
 from pathlib import Path
 from typing import Any
@@ -36,7 +39,7 @@ except ValidationError:
 
 # TESTS
 def test_embeddings_cover_fixture_area_in_its_utm_zone() -> None:
-    """AlphaEarth has 64-band images over the fixture area."""
+    """AlphaEarth has 64-band images over the fixture area in the area's UTM zone."""
     initialize_earth_engine()
     config: AreaConfig = load_area_config(
         config_yaml_path=REPOSITORY_ROOT / "inputs" / "areas" / "schlehdorf.yaml"
@@ -66,7 +69,7 @@ def test_embeddings_cover_fixture_area_in_its_utm_zone() -> None:
 
 
 def test_int8_encoding_round_trips_every_value_and_marks_masked_pixels() -> None:
-    """Every AlphaEarth value survives the int8 export exactly, and masked pixels become no-data."""
+    """The int8 export keeps every value exactly and marks masked pixels as no-data."""
     initialize_earth_engine()
     # AlphaEarth's values, written out independently of the module's constants
     integers: np.ndarray = np.arange(-127, stop=128, dtype=np.int8)

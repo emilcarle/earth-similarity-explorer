@@ -1,9 +1,19 @@
-"""The benchmark that the sweep and the evaluation score every codebook on.
+"""The benchmark stage that draws the class queries that codebooks are scored on.
 
-A query is a simulated click on a pixel inside the area's OSM polygons of an evaluation
-class. The class labels say which evaluation pixels lie inside a polygon of each class.
+For every evaluation class, the stage finds the pixels inside the class's OSM polygons
+and draws the class queries from them. It answers each query with the raw search over
+the evaluation pixels. It also labels the evaluation pixels inside a polygon of each
+class.
 
-Run from the project root with uv run python -m earth_similarity_explorer.pipeline.stages.benchmark <area id>
+Terms:
+    polygon ID: Position of a polygon in its class file, counted from 0.
+    class labels: The evaluation pixels inside a polygon of each class.
+
+Terms of the evaluation are defined in pipeline.evaluation and those of the sampling in
+pipeline.stages.sampling.
+
+Run from the project root with
+    uv run python -m earth_similarity_explorer.pipeline.stages.benchmark <area id>
 """
 
 import argparse
@@ -42,7 +52,16 @@ from earth_similarity_explorer.settings import (
 
 
 def load_class_polygons(path: Path, crs: str) -> list[BaseGeometry]:
-    """Return a class file's polygons in the crs, in file order."""
+    """Read a class file's polygons and project them into the area's UTM zone.
+
+    Args:
+        path: GeoJSON FeatureCollection of the class's OSM polygons in longitude and
+            latitude.
+        crs: The area's UTM zone as an EPSG code (str).
+
+    Returns:
+        The polygons in file order (list of shapely geometries).
+    """
     # Each feature is one OSM object, with its position in the file as its polygon ID
     features: list[dict[str, Any]] = json.loads(s=path.read_text(encoding="utf-8"))[
         "features"
@@ -59,10 +78,19 @@ def load_class_polygons(path: Path, crs: str) -> list[BaseGeometry]:
 
 
 def find_polygon_ids(polygons: list[BaseGeometry], tile_dirs: list[Path]) -> np.ndarray:
-    """Return for every pixel inside the area the ID of the polygon covering its centre, or -1.
+    """Find the polygon that covers the centre of each pixel inside the area.
 
-    The values are in pixel ID order, so the value at position i belongs to pixel i. Where
-    polygons overlap, the later one wins.
+    A pixel outside every polygon gets -1. Where polygons overlap, the later polygon
+    wins.
+
+    Args:
+        polygons: Polygons of one class from load_class_polygons (list of shapely
+            geometries).
+        tile_dirs: Folders of the area's export tiles from list_tile_dirs (list of
+            Paths).
+
+    Returns:
+        Polygon ID of every pixel inside the area (int32 array, pixels).
     """
     # Pair each polygon with its ID
     shapes: list[tuple[BaseGeometry, int]] = [
@@ -91,10 +119,20 @@ def draw_class_queries(
     max_queries_per_class: int,
     rng: np.random.Generator,
 ) -> pd.DataFrame:
-    """Return the query pixels of one class, drawn at random from its pixels.
+    """Draw the query pixels of one class at random.
 
-    class_pixels has one row per pixel with its polygon_id. Taking at most
-    max_queries_per_polygon from each polygon spreads the queries over many objects.
+    Each polygon gives at most max_queries_per_polygon random candidates. The class's
+    queries are drawn at random from the candidates of all its polygons.
+
+    Args:
+        class_pixels: Pixels inside the class's polygons (table with one row per pixel
+            and the columns pixel_id (int64) and polygon_id (int32)).
+        max_queries_per_polygon: Most candidates from one polygon.
+        max_queries_per_class: Most queries of the class.
+        rng: Random number generator that draws the pixels.
+
+    Returns:
+        The query pixels in random order (table with the columns of class_pixels).
     """
     # Shuffle the pixels and keep the first ones of each polygon as candidates
     candidates: pd.DataFrame = (
@@ -110,7 +148,15 @@ def draw_class_queries(
 
 # BENCHMARK STAGE
 def main() -> None:
-    """Write one area's class queries with the raw search's answers and the class labels."""
+    """Build the benchmark of the area named on the command line.
+
+    For every evaluation class, the stage draws the class queries and labels the
+    evaluation pixels inside the class's polygons. It answers every query with the raw
+    search over the evaluation pixels. It writes two Parquet tables to the area's
+    benchmark folder. The class queries table holds each query's stored values and raw
+    search scores. The class labels table has one row per labelled pixel and the columns
+    pixel_id and class_name.
+    """
     # Read the area config from the command line, and the area's parameters
     config, _ = load_area_from_command_line(
         parser=argparse.ArgumentParser(
@@ -155,7 +201,8 @@ def main() -> None:
             .drop(columns="polygon_id")
             .assign(class_name=name)
         )
-        # Mark the evaluation pixels inside a polygon of the class, which are its positives
+        # Mark the evaluation pixels inside a polygon of the class, which are its
+        # positives
         is_class[name] = polygon_ids[evaluation_ids] >= 0
         labels.append(
             pd.DataFrame(
@@ -175,7 +222,8 @@ def main() -> None:
         offsets=get_pixel_offsets(tile_dirs=tile_dirs),
     )[0]
 
-    # Run the raw search once for every query, since its answer is the same for every model
+    # Run the raw search once for every query, since its answer is the same for every
+    # model
     class_table = class_table.join(
         other=get_class_answers(
             class_names=class_table["class_name"],

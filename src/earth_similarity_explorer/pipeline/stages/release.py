@@ -1,10 +1,14 @@
-"""Produce the release-ready files of an area for the API and the web page.
+"""The release stage that writes the files that the search API and web page serve.
 
-The release stage turns the winning codebook and the code raster of the assignment stage
-into the files that the search API and the web page serve. It writes the release's
-metadata, the codebook and the code tiles.
+The stage turns the winning codebook and the code raster of the assignment stage into a
+release. It writes the codebook as one binary file, the code tiles of every pyramid
+level as PNGs and the release metadata as JSON.
 
-Run from the project root with uv run python -m earth_similarity_explorer.pipeline.stages.release <area id>
+Terms of the release are defined in shared, those of the codebook in pipeline.codebook
+and those of the code grid in pipeline.stages.assignment.
+
+Run from the project root with
+    uv run python -m earth_similarity_explorer.pipeline.stages.release <area id>
 """
 
 import argparse
@@ -54,7 +58,24 @@ def build_metadata(
     stage1_score_bound: float,
     stage2_score_bound: float,
 ) -> ReleaseMetadata:
-    """Return the release's metadata."""
+    """Build the release metadata from the code raster and the codebook's values.
+
+    Args:
+        codes_path: GeoTIFF of the area's code raster. The metadata takes the raster's
+            UTM zone, top-left corner, pixel size and size from it.
+        stage1_codes: Number of stage-1 codes.
+        stage2_codes: Number of stage-2 codes.
+        stage2_bits: Number of lowest bits of a packed ID that hold the stage-2 code.
+        tiles: Column and row of every code tile of each pyramid level from full
+            resolution up (list per level of (column, row) tuples).
+        inverse_length_min: Inverse length that the byte 0 stands for.
+        inverse_length_max: Inverse length that the largest byte stands for.
+        stage1_score_bound: Score bound of the stage-1 means.
+        stage2_score_bound: Score bound of the stage-2 codes.
+
+    Returns:
+        The release metadata (ReleaseMetadata).
+    """
     with rasterio.open(fp=codes_path) as source:
         return ReleaseMetadata(
             epsg=source.crs.to_epsg(),
@@ -79,15 +100,30 @@ def build_metadata(
 def write_codebook(
     stage1_means: np.ndarray, stage2_codes: np.ndarray, path: Path
 ) -> None:
-    """Write a codebook as one binary file, the stage-1 means and then the stage-2 codes, each in ID order."""
-    # Stack the stage-2 codes below the stage-1 means ((K1 + K2) × 64) and write their bytes
+    """Write the stage-1 means and then the stage-2 codes to one binary file.
+
+    Args:
+        stage1_means: Stage-1 means (float32 array, K1 × 64).
+        stage2_codes: Stage-2 codes (float32 array, K2 × 64).
+        path: Binary file to write. It holds (K1 + K2) × 64 values of CODEBOOK_DTYPE row
+            by row.
+    """
+    # Stack the stage-2 codes below the stage-1 means ((K1 + K2) × 64) and write their
+    # bytes
     codebook: np.ndarray = np.concatenate([stage1_means, stage2_codes])
     path.write_bytes(data=codebook.astype(dtype=CODEBOOK_DTYPE).tobytes())
 
 
 # SCORES
 def get_score_bound(codes: np.ndarray) -> float:
-    """Return the largest score that a search can give these codes, either positive or negative."""
+    """Find the score bound of the codes of one stage.
+
+    Args:
+        codes: The stage-1 means or the stage-2 codes (float32 array, codes × 64).
+
+    Returns:
+        The score bound.
+    """
     # A query scaled to length 1 scores a code at most the code's own length (when both
     # point the same way), so the longest code bounds every score
     return float(np.linalg.norm(x=codes, axis=1).max())
@@ -97,9 +133,17 @@ def get_score_bound(codes: np.ndarray) -> float:
 def get_inverse_lengths(
     stage1_means: np.ndarray, stage2_codes: np.ndarray
 ) -> np.ndarray:
-    """Return the inverse length of every code pair's approximation (stage-1 mean plus stage-2 code), one row per stage-1 code."""
-    # Calculate the squared length of every pair (K1 × K2) as |m|² + 2 m·o + |o|² in float64,
-    # without building the sums of all pairs (K1 × K2 × 64)
+    """Calculate the inverse length of every code pair.
+
+    Args:
+        stage1_means: Stage-1 means (float32 array, K1 × 64).
+        stage2_codes: Stage-2 codes (float32 array, K2 × 64).
+
+    Returns:
+        Inverse length of every code pair (float64 array, K1 × K2).
+    """
+    # Calculate the squared length of every pair (K1 × K2) as |m|² + 2 m·o + |o|² in
+    # float64, without building the sums of all pairs (K1 × K2 × 64)
     means: np.ndarray = stage1_means.astype(dtype=np.float64)
     offsets: np.ndarray = stage2_codes.astype(dtype=np.float64)
     squared_lengths: np.ndarray = (
@@ -111,9 +155,14 @@ def get_inverse_lengths(
 
 
 def pack_code_ids(codes: np.ndarray, stage2_bits: int) -> np.ndarray:
-    """Return each pixel's packed ID, its stage-1 code in the upper bits and its stage-2 code in the lowest stage2_bits bits.
+    """Pack the two codes of each pixel of a tile into one packed ID.
 
-    Pixels outside the area get NO_CODE_ID.
+    Args:
+        codes: The tile's code grid (uint16 array, 2 × rows × columns).
+        stage2_bits: Number of lowest bits that hold the stage-2 code.
+
+    Returns:
+        Packed ID of every pixel (uint32 array, rows × columns).
     """
     # Shift the stage-1 code above the stage-2 bits and add the stage-2 code
     packed: np.ndarray = (codes[0].astype(dtype=np.uint32) << stage2_bits) + codes[1]
@@ -128,13 +177,26 @@ def get_inverse_length_bytes(
     inverse_length_min: float,
     inverse_length_max: float,
 ) -> np.ndarray:
-    """Return the inverse length of each pixel's approximation as one byte on the release's range, 0 for pixels outside the area."""
+    """Encode the inverse length of each pixel's approximation as one byte.
+
+    Pixels outside the area get the byte 0.
+
+    Args:
+        codes: The tile's code grid (uint16 array, 2 × rows × columns).
+        inverse_lengths: Inverse length of every code pair (float64 array, K1 × K2).
+        inverse_length_min: Inverse length that becomes the byte 0.
+        inverse_length_max: Inverse length that becomes the largest byte.
+
+    Returns:
+        Inverse length byte of every pixel (uint8 array, rows × columns).
+    """
     inside: np.ndarray = codes[0] != CODES_NODATA
     # Look up the inverse length of each inside pixel's code pair
     pixel_inverse_lengths: np.ndarray = inverse_lengths[
         codes[0][inside], codes[1][inside]
     ]
-    # Map the release's range linearly onto the bytes 0 to 255, rounded to the nearest byte
+    # Map the release's range linearly onto the bytes from 0 to INVERSE_LENGTH_BYTE_MAX
+    # and round to the nearest byte
     inverse_length_bytes: np.ndarray = np.zeros(shape=codes.shape[1:], dtype=np.uint8)
     inverse_length_bytes[inside] = np.round(
         (pixel_inverse_lengths - inverse_length_min)
@@ -145,9 +207,18 @@ def get_inverse_length_bytes(
 
 
 def encode_code_tile(packed_ids: np.ndarray, inverse_length_bytes: np.ndarray) -> bytes:
-    """Encode a code tile as an RGBA PNG, the packed ID in R, G and B (high byte first) and the inverse length byte in A."""
-    # Split each packed ID into its high, middle and low byte, and add the inverse length
-    # byte as the fourth (height × width × 4)
+    """Encode a code tile as a losslessly compressed RGBA PNG.
+
+    Args:
+        packed_ids: Packed ID of every pixel of the tile (uint32 array, rows × columns).
+        inverse_length_bytes: Inverse length byte of every pixel of the tile (uint8
+            array, rows × columns).
+
+    Returns:
+        The bytes of the PNG file.
+    """
+    # Split each packed ID into its high, middle and low byte, and add the inverse
+    # length byte as the fourth (height × width × 4)
     rgba: np.ndarray = np.stack(
         arrays=[
             (packed_ids >> 16) & 255,
@@ -166,22 +237,40 @@ def encode_code_tile(packed_ids: np.ndarray, inverse_length_bytes: np.ndarray) -
 
 # TILE PYRAMID
 def get_level_count(width: int, height: int) -> int:
-    """Return how many pyramid levels the code raster needs,
-    halving the resolution from level to level until one tile holds the whole raster."""
+    """Count the pyramid levels that the code raster needs.
+
+    The coarsest level holds the whole raster in one code tile.
+
+    Args:
+        width: Width of the code raster in pixels.
+        height: Height of the code raster in pixels.
+
+    Returns:
+        Number of pyramid levels.
+    """
     # The raster is at least one tile wide, since export tiles are whole code tiles
     return math.ceil(math.log2(max(width, height) / CODE_TILE_SIZE_PX)) + 1
 
 
 def read_tile_codes(source: Any, level: int, col: int, row: int) -> np.ndarray:
-    """Return both codes of every pixel of one tile (2 × 500 × 500).
+    """Read the code grid of one code tile of a pyramid level.
 
-    At level L a tile pixel stands for a block of 2^L × 2^L raster pixels and keeps the
-    codes of one real pixel in it (the one just below and right of the block's centre).
-    Pixels beyond the raster's edge are outside the area.
+    Each tile pixel keeps the codes of one raster pixel in its block. That raster pixel
+    lies just below and to the right of the block's centre. Tile pixels beyond the
+    raster's edge count as outside the area.
+
+    Args:
+        source: The code raster opened with rasterio.
+        level: Pyramid level of the tile.
+        col: Column of the tile counted from 0 at the raster's west edge.
+        row: Row of the tile counted from 0 at the raster's north edge.
+
+    Returns:
+        The tile's code grid (uint16 array, 2 × tile size × tile size).
     """
-    # Read the raster window the tile covers (500 · 2^L pixels wide) into 500 × 500 pixels,
-    # where nearest-neighbour resampling keeps one pixel per block and the boundless read
-    # fills the part beyond the edge with the no-data value
+    # Read the raster window that the tile covers (CODE_TILE_SIZE_PX · 2^L pixels wide)
+    # into the tile's size. Nearest-neighbour resampling keeps one pixel per block. The
+    # boundless read fills the part beyond the raster's edge with the no-data value
     span: int = CODE_TILE_SIZE_PX * 2**level
     return source.read(
         window=Window.from_slices(
@@ -203,13 +292,27 @@ def write_code_tiles(
     inverse_length_max: float,
     out_dir: Path,
 ) -> list[tuple[int, int]]:
-    """Write every tile of one pyramid level that holds pixels of the area as a PNG, and return the column and row of each, row by row."""
+    """Write the code tiles of one pyramid level that hold pixels of the area.
+
+    Args:
+        codes_path: GeoTIFF of the area's code raster.
+        level: Pyramid level of the tiles.
+        stage2_bits: Number of lowest bits of a packed ID that hold the stage-2 code.
+        inverse_lengths: Inverse length of every code pair (float64 array, K1 × K2).
+        inverse_length_min: Inverse length that becomes the byte 0.
+        inverse_length_max: Inverse length that becomes the largest byte.
+        out_dir: Folder that receives the code tiles in one subfolder per level.
+
+    Returns:
+        Column and row of every written tile in row order (list of (column, row)
+        tuples).
+    """
     level_dir: Path = out_dir / str(level)
     level_dir.mkdir(parents=True, exist_ok=True)
     tiles: list[tuple[int, int]] = []
     with rasterio.open(fp=codes_path) as source:
-        # Cover the raster with tiles of 500 · 2^L raster pixels, the last ones reaching
-        # beyond its edge
+        # Cover the raster with tiles of CODE_TILE_SIZE_PX · 2^L raster pixels. The last
+        # tiles reach beyond the raster's edge
         span: int = CODE_TILE_SIZE_PX * 2**level
         for row in range(math.ceil(source.height / span)):
             for col in range(math.ceil(source.width / span)):
@@ -234,7 +337,12 @@ def write_code_tiles(
 
 
 def main() -> None:
-    """Write the release files of the area named on the command line."""
+    """Write the release of the area named on the command line.
+
+    The stage reads the winner's code tables, split and code raster from the area's
+    codebook folder. It writes the codebook, the code tiles of every pyramid level and
+    the release metadata to the area's release folder.
+    """
     # Read the area config from the command line
     config, _ = load_area_from_command_line(
         parser=argparse.ArgumentParser(description="Write one area's release files.")
@@ -243,7 +351,8 @@ def main() -> None:
     out_dir: Path = RELEASE_DIR / config.id
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # Read the winning codebook, the stage-1 means and the stage-2 codes in ID order (K × 64)
+    # Read the winning codebook, the stage-1 means and the stage-2 codes in ID order
+    # (K × 64)
     stage1_means: np.ndarray = pd.read_parquet(
         path=codebook_dir / STAGE1_CODES_FILE, columns=EMBEDDING_BANDS
     ).to_numpy()

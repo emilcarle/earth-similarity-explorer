@@ -1,4 +1,4 @@
-"""Tests for the pipeline parameters."""
+"""Tests of the pipeline parameters (pipeline.params)."""
 
 from pathlib import Path
 from typing import Any
@@ -40,7 +40,15 @@ VALID_PARAMS: dict[str, Any] = {
 
 # HELPER FUNCTIONS
 def changed(section: str, **values: object) -> dict[str, Any]:
-    """Return one section of the valid parameters with some values changed."""
+    """Return one section of the valid parameters with some of its values changed.
+
+    Args:
+        section: Name of the section in params.yaml.
+        **values: New values of the section's keys to replace or add.
+
+    Returns:
+        The changed section under its name (dict with one key).
+    """
     return {section: VALID_PARAMS[section] | values}
 
 
@@ -57,14 +65,15 @@ def changed(section: str, **values: object) -> dict[str, Any]:
         changed(section="sweep", stage1_bits=[12, 24]),
         # 16 stage-1 bits fill a 14-bit ID
         changed(section="sweep", id_bits=14),
-        # The ID tiles hold 24 bits
+        # The ID tiles hold CODE_ID_BITS bits
         changed(section="sweep", id_bits=25),
         changed(section="sweep", stage1_bits=[16, 12]),
         # 17 stage-1 bits give IDs beyond the uint16 code raster
         changed(section="sweep", stage1_bits=[12, 17]),
         # 8 stage-1 bits leave 16 for stage 2, whose last ID is the no-data value
         changed(section="sweep", stage1_bits=[8, 16]),
-        # A tolerance of 1 would stop k-means after its second iteration, whatever it gained
+        # A tolerance of 1 would stop k-means after its second iteration, whatever it
+        # gained
         changed(section="sweep", tolerance=1),
         changed(section="sample", alphas=[0, 0.5, 0.5]),
         changed(section="sample", alphas=[]),

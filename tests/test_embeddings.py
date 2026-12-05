@@ -1,4 +1,4 @@
-"""Tests for reading, decoding and extracting the pixels of the embedding tiles."""
+"""Tests of reading and decoding the pixels of export tiles (pipeline.embeddings)."""
 
 from pathlib import Path
 
@@ -16,7 +16,7 @@ from earth_similarity_explorer.settings import EMBEDDING_BANDS
 
 # TESTS
 def test_pixels_inside_are_numbered_across_tiles(two_tiles: list[Path]) -> None:
-    """Pixels inside the area get consecutive IDs across tiles, no-data gets none."""
+    """Only pixels inside the area get IDs, and the IDs run on across tiles."""
     offsets: np.ndarray = get_pixel_offsets(tile_dirs=two_tiles)
 
     np.testing.assert_array_equal(actual=offsets, desired=[0, 3, 5])
@@ -25,7 +25,7 @@ def test_pixels_inside_are_numbered_across_tiles(two_tiles: list[Path]) -> None:
 def test_extract_returns_stored_values_in_the_order_asked(
     two_tiles: list[Path],
 ) -> None:
-    """Extracted pixels are their stored int8 values, in the order of the IDs."""
+    """Extracted pixels hold their stored int8 values in the order of the IDs."""
     # Pixel 4 is the second of tile b, pixel 0 the first of tile a, pixel 2 the
     # south-east one of tile a (its north-east neighbour is no-data)
     stored_values: np.ndarray = extract_pixels(
@@ -42,7 +42,7 @@ def test_extract_returns_stored_values_in_the_order_asked(
 
 
 def test_stored_values_decode_to_unit_vectors() -> None:
-    """Stored int8 values decode to unit vectors pointing the same way, one per pixel, whatever their order in memory."""
+    """Stored int8 values decode to the same unit vectors in any memory order."""
     stored: np.ndarray = np.array(
         object=[[127, -127], [127, 0], [-64, 0]], dtype=np.int8
     )
@@ -53,7 +53,8 @@ def test_stored_values_decode_to_unit_vectors() -> None:
     np.testing.assert_allclose(
         actual=vectors, desired=[[half, -half], [1, 0], [-1, 0]], atol=1e-6
     )
-    # Values stored column by column, as a table returns them, decode bit for bit the same
+    # Values stored column by column, as a table returns them, decode bit for bit the
+    # same
     random_values: np.ndarray = np.random.default_rng(seed=0).integers(
         low=-127, high=128, size=(1000, 64), dtype=np.int8
     )
@@ -66,7 +67,7 @@ def test_stored_values_decode_to_unit_vectors() -> None:
 def test_each_table_gets_the_stored_values_of_its_own_pixels(
     two_tiles: list[Path],
 ) -> None:
-    """Each table gets the stored values of its own pixels next to its columns, whatever its index."""
+    """Each table gets its own pixels' stored values whatever the table's index is."""
     # The first table has an index that is not 0, 1, … as after filtering a larger table
     tables: list[pd.DataFrame] = [
         pd.DataFrame(data={"pixel_id": [4, 0], "rarity": [0.2, 0.1]}, index=[7, 3]),

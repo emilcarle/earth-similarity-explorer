@@ -1,4 +1,17 @@
-"""k-means and the search for each vector's nearest code, on FAISS."""
+"""Training of codes by k-means and the search for each vector's nearest code.
+
+Both run on FAISS. train_codes trains the codes. find_nearest_codes finds each vector's
+nearest code by comparing the vector with every code.
+
+Terms:
+    code: A vector that represents all vectors nearest to the code. k-means finds the
+        codes.
+    spherical k-means: k-means that scales its codes to unit length after each
+        iteration. Codes and vectors are then compared by direction.
+    k-means error: Mean distance of the vectors to their nearest code. The cosine metric
+        measures the distance as 1 minus the cosine similarity and the euclidean metric
+        as the squared distance.
+"""
 
 from typing import Any, Literal
 
@@ -15,14 +28,26 @@ def train_codes(
     seed: int,
     metric: Literal["cosine", "euclidean"],
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Return the codes (code_count × dimensions, float32) of a seeded k-means on the vectors, and its error at every iteration.
+    """Train codes on the vectors by seeded k-means.
 
-    With the cosine metric, every code is scaled to unit length after each iteration
-    (spherical k-means), so that codes and vectors can be compared by direction.
-    The error is the mean distance of the vectors to their nearest code at the start of
-    each iteration, as 1 minus the cosine similarity (cosine) or as the squared distance
-    (euclidean). Training stops once an iteration lowers the error by less than the
-    tolerance (a share of the error before it), or after max_iterations.
+    The first codes are random vectors. With the cosine metric the training is spherical
+    k-means. The error is measured at the start of each iteration. The training stops
+    once an iteration lowers the error by less than the tolerance or after
+    max_iterations.
+
+    Args:
+        vectors: Vectors to train on (float array, vectors × dimensions).
+        code_count: Number of codes to train.
+        tolerance: Smallest share of the error that one iteration must remove for the
+            training to go on (0 to 1).
+        max_iterations: Most iterations.
+        seed: Seed of the random first codes.
+        metric: "cosine" for spherical k-means on unit vectors or "euclidean".
+
+    Returns:
+        codes: The trained codes (float32 array, code_count × dimensions).
+        errors: k-means error at the start of each iteration that ran (float64 array,
+            iterations).
     """
     training_vectors: np.ndarray = np.ascontiguousarray(a=vectors, dtype=np.float32)
     # Set up k-means to run one iteration per training call
@@ -54,10 +79,18 @@ def train_codes(
 def find_nearest_codes(
     vectors: np.ndarray, codes: np.ndarray, metric: Literal["cosine", "euclidean"]
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Return each vector's nearest code and how near it is, by exact search.
+    """Find the nearest code of each vector by exact search.
 
-    With the cosine metric, nearness is the cosine similarity (the inner product of unit
-    vectors). With the euclidean metric, it is the squared distance.
+    Args:
+        vectors: Vectors to find the codes of (float array, vectors × dimensions).
+        codes: Codes to search (float array, codes × dimensions).
+        metric: "cosine" to compare unit vectors by their inner product or "euclidean"
+            to compare by squared distance.
+
+    Returns:
+        code_ids: Nearest code of each vector (int64 array, vectors).
+        nearness: Cosine similarity or squared distance of each vector to its nearest
+            code (float32 array, vectors).
     """
     # Compare every vector with every code
     index: Any = (

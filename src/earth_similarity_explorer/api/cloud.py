@@ -1,4 +1,23 @@
-"""Creation of the 3D PCA point cloud of a selection."""
+"""The 3D point cloud of a selection from a PCA of its pixels.
+
+The cloud axes are fitted to the selection's code pairs, and each pair counts by its
+pixels. Every code then gets a cloud position. The web page places each pixel at the sum
+of its two codes' positions.
+
+Terms:
+    cloud axes: The three principal axes of the selected pixels. Each pixel enters as
+        its stage-1 mean plus its stage-2 code without scaling to unit length. The axes
+        are unit vectors in the 64 embedding dimensions. The first axis explains the
+        most variance.
+    cloud position: A code's coordinates along the three cloud axes divided by the
+        cloud's radius. The radius is chosen so that nearly all selected pixels lie
+        within ±1. A stage-1 code's position is the offset of its mean from the cloud's
+        centre. A stage-2 code's position is the code itself measured along the axes. A
+        pixel's position is the sum of its two codes' positions.
+
+Terms of the codebook are defined in pipeline.codebook, those of the release in shared
+and those of the selection in api.selection.
+"""
 
 from dataclasses import dataclass
 
@@ -14,7 +33,16 @@ from earth_similarity_explorer.settings import (
 
 @dataclass(frozen=True)
 class CodePairs:
-    """Every pair of stage-1 and stage-2 code among a selection's pixels and their pixel counts."""
+    """The different code pairs among a selection's pixels and their pixel counts.
+
+    The pairs are sorted by stage-1 code and then by stage-2 code.
+
+    Attributes:
+        stage1_codes: Stage-1 code of each pair (int64 array, pairs).
+        stage2_codes: Stage-2 code of each pair (int64 array, pairs).
+        pixel_counts: Number of selected pixels that have each pair (int64 array,
+            pairs).
+    """
 
     stage1_codes: np.ndarray
     stage2_codes: np.ndarray
@@ -23,13 +51,18 @@ class CodePairs:
 
 @dataclass(frozen=True)
 class PCA:
-    """Three principal axes of a selection's pixels."""
+    """The cloud axes of a selection's pixels and the cloud's centre.
 
-    # Weighted mean vector (the centre of the cloud)
+    Attributes:
+        mean: Centre of the cloud as the mean of the selected pixels (float64 array,
+            64).
+        axes: The cloud axes as unit vectors in rows (float64 array, 3 × 64).
+        explained_variance: Share of the total variance along each axis (float64 array,
+            3).
+    """
+
     mean: np.ndarray
-    # The axes as unit vectors, one per row (3 × 64)
     axes: np.ndarray
-    # Share of the total variance along each axis (3)
     explained_variance: np.ndarray
 
 
@@ -37,7 +70,16 @@ class PCA:
 def count_code_pairs(
     stage1_codes: np.ndarray, stage2_codes: np.ndarray, stage2_count: int
 ) -> CodePairs:
-    """Count the selected pixels per unique pair of stage-1 and stage-2 code."""
+    """Count the selected pixels of each different pair of stage-1 and stage-2 code.
+
+    Args:
+        stage1_codes: Stage-1 code of each selected pixel (uint32 array, pixels).
+        stage2_codes: Stage-2 code of each selected pixel (uint32 array, pixels).
+        stage2_count: Number of stage-2 codes (K2).
+
+    Returns:
+        The different code pairs and their pixel counts (CodePairs).
+    """
     # Number each pair as one integer (stage-1 code × K2 + stage-2 code), since counting
     # single numbers is much faster than counting rows of two
     pair_ids, pixel_counts = np.unique(
@@ -59,11 +101,25 @@ def fit_pca(
     pairs: CodePairs,
     reference_axes: np.ndarray | None = None,
 ) -> PCA:
-    """Fit the three principal axes of a selection's pixels from its code pairs, each pair weighted by its pixels, or from a random sample of the pixels of a large selection.
+    """Fit the cloud axes and the cloud's centre to a selection's code pairs.
 
-    If reference_axes (3 × 64, the global axes) is supplied each axis is flipped
-    to point the same way as the reference axis of the same rank.
-    Without them each axis is flipped so that its largest component is positive.
+    Each code pair counts by its number of pixels. For a selection of more than
+    CLOUD_FIT_SAMPLE_SIZE pixels, the fit uses a random sample of that many pixels drawn
+    with a fixed seed. Each drawn pair then counts by its number of draws.
+
+    The sign of each axis is set in one of two ways. With reference axes, each axis
+    points the same way as the reference axis of the same rank. Without them, the
+    largest component of each axis is positive.
+
+    Args:
+        stage1_means: Stage-1 means (float32 array, K1 × 64).
+        stage2_codes: Stage-2 codes (float32 array, K2 × 64).
+        pairs: The selection's code pairs and their pixel counts (CodePairs).
+        reference_axes: Axes for the fitted axes to point along (float64 array, 3 × 64).
+            None leaves the sign of each axis to its largest component.
+
+    Returns:
+        The cloud axes, the cloud's centre and the explained variance (PCA).
     """
     # Fit on every pair, weighted by its pixels, when the selection has at most
     # CLOUD_FIT_SAMPLE_SIZE pixels
@@ -120,18 +176,29 @@ def fit_pca(
 def get_cloud_positions(
     pca: PCA, stage1_means: np.ndarray, stage2_codes: np.ndarray, pairs: CodePairs
 ) -> np.ndarray:
-    """Return the cloud position of every stage-1 code and then every stage-2 code, scaled so that nearly all selected pixels lie within ±1 on each axis.
+    """Return the cloud position of every stage-1 code and then of every stage-2 code.
 
-    A pixel's position is the sum of its stage-1 code's and its stage-2 code's position.
+    The cloud's radius is the CLOUD_RADIUS_PERCENTILE percentile of the selected pixels'
+    coordinates on all three axes.
+
+    Args:
+        pca: The selection's cloud axes and the cloud's centre (PCA).
+        stage1_means: Stage-1 means (float32 array, K1 × 64).
+        stage2_codes: Stage-2 codes (float32 array, K2 × 64).
+        pairs: The selection's code pairs and their pixel counts (CodePairs).
+
+    Returns:
+        Cloud position of each code (float16 array, (K1 + K2) × 3).
     """
     # Place the stage-1 means by their offset from the cloud's centre along each axis
     # (K1 × 3)
     stage1_positions: np.ndarray = (stage1_means - pca.mean) @ pca.axes.T
     # Place the stage-2 codes along each axis without the centre (K2 × 3), since a
-    # pixel's approximation is the sum of its two codes and the centre is subtracted once
+    # pixel's approximation is the sum of its two codes and the centre is subtracted
+    # once
     stage2_positions: np.ndarray = stage2_codes @ pca.axes.T
     # Calculate the position of every selected pixel, each pair's position repeated once
-    # per pixel (pixels × 3, at most 24 MB within the selection budget)
+    # per pixel (pixels × 3)
     # A plain percentile over the pixels takes 8 ms for the whole area, a percentile
     # over the pairs weighted by their pixels 150 ms
     pixel_positions: np.ndarray = np.repeat(

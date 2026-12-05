@@ -1,4 +1,4 @@
-"""Tests for the benchmark that codebooks are scored on."""
+"""Tests of the benchmark stage (pipeline.stages.benchmark)."""
 
 import json
 from pathlib import Path
@@ -22,7 +22,7 @@ CRS: str = "EPSG:32632"
 
 # TESTS
 def test_class_polygons_are_projected(tmp_path: Path) -> None:
-    """Polygons saved in longitude/latitude come back in UTM metres, in file order."""
+    """Polygons saved in longitude/latitude come back in UTM metres in file order."""
     # A 100 m square and a 20 m wide strip in UTM, saved in longitude/latitude
     square: BaseGeometry = shapely.box(
         xmin=650_000, ymin=5_280_000, xmax=650_100, ymax=5_280_100
@@ -50,7 +50,8 @@ def test_class_polygons_are_projected(tmp_path: Path) -> None:
 
     polygons: list[BaseGeometry] = load_class_polygons(path=path, crs=CRS)
 
-    # The round trip through longitude/latitude keeps the shapes to well under a millimetre
+    # The round trip through longitude/latitude keeps the shapes to well under a
+    # millimetre
     assert polygons[0].area == pytest.approx(expected=100 * 100, rel=1e-6)
     assert polygons[1].area == pytest.approx(expected=20 * 100, rel=1e-6)
 
@@ -58,7 +59,7 @@ def test_class_polygons_are_projected(tmp_path: Path) -> None:
 def test_polygon_ids_follow_pixel_centres_and_skip_no_data(
     two_tiles: list[Path],
 ) -> None:
-    """Every pixel gets the ID of the polygon covering its centre or -1, and no-data pixels get no value."""
+    """Pixels inside the area get the ID of the polygon over their centre or -1."""
     # Polygon 0 covers pixel 0 and the no-data pixel, polygon 1 pixel 4 and polygon 2
     # pixel 3
     polygons: list[BaseGeometry] = [
@@ -74,7 +75,7 @@ def test_polygon_ids_follow_pixel_centres_and_skip_no_data(
 
 
 def test_class_queries_keep_both_limits() -> None:
-    """At most 3 queries come from one polygon and at most the class limit from all of them."""
+    """At most 3 queries come from each polygon and at most the class limit in all."""
     # Polygons 0 and 1 have 10 pixels each, polygon 2 only 2
     class_pixels: pd.DataFrame = pd.DataFrame(
         data={"pixel_id": range(22), "polygon_id": [0] * 10 + [1] * 10 + [2] * 2}

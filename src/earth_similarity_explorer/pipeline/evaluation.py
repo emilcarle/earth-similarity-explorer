@@ -1,8 +1,31 @@
-"""Scoring of codebooks by how faithfully they stand in for the raw embeddings.
+"""Scores of how faithfully a codebook stands in for the raw embeddings.
 
-The approximation error measures how far the codebook's approximations of the evaluation
-pixels lie from the pixels, per band of rarity. Class queries measure how well a search
-over the approximations finds the pixels of a class, compared with the raw search.
+get_approximation_errors and get_relative_error measure how far the approximations of
+the evaluation pixels lie from the pixels in each rarity band. get_class_answers
+measures how well a search from each class query retrieves the pixels of the query's
+class. get_class_retrieval_score compares the answers of the model with the answers of
+the raw search.
+
+Terms:
+    raw search: A search that compares the query with each pixel's own unit vector.
+    model: A codebook that stands in for the raw embeddings. Its search compares the
+        query's approximation with the approximations of the pixels.
+    class query: A pixel inside the polygons of an evaluation class. A search from the
+        class query should retrieve the other pixels of that class.
+    rarity band: The pixels whose rarity lies between two percentiles of the rarity. The
+        band's name joins the two percentiles with a hyphen.
+    approximation error: 1 minus the cosine similarity of a pixel and its approximation.
+        It runs from 0 for the same direction to 2 for opposite directions.
+    relative error: The mean over the rarity bands of a codebook's approximation error
+        divided by the scan codebook's approximation error in the same band. A relative
+        error below 1 means that the codebook approximates better than the scan
+        codebook.
+    class retrieval score C: The mean over the classes of the model's best F1 divided by
+        the raw search's best F1. Each class's ratio is capped at 1. A score of 1 means
+        that the model finds every class as well as the raw search.
+
+Terms of the codebook are defined in pipeline.codebook and those of the sampling in
+pipeline.stages.sampling.
 """
 
 from itertools import pairwise
@@ -15,13 +38,35 @@ import pandas as pd
 def get_precision_recall(
     similarities: np.ndarray, is_positive: np.ndarray, score_bins: int
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Return the precision and recall of one query at every score bin."""
-    # Clip the similarities to -1…1, since rounding can put the similarity of identical vectors just above 1
+    """Return the precision and recall of one query's search at every threshold.
+
+    The similarities are counted in score_bins equal bins from -1 to 1. Each bin edge is
+    a threshold. A search retrieves the pixels in the bins above the threshold, so
+    pixels in the same bin are retrieved together. A similarity just above 1 from
+    rounding counts in the top bin. Thresholds that retrieve no pixel of the class are
+    left out.
+
+    Args:
+        similarities: Similarity of each evaluation pixel to the query (float array,
+            pixels).
+        is_positive: Whether each pixel belongs to the query's class (bool array,
+            pixels).
+        score_bins: Number of bins from -1 to 1.
+
+    Returns:
+        precision: Share of the retrieved pixels that belong to the class (float64
+            array, thresholds from the highest down).
+        recall: Share of the class's pixels that the search retrieves (float64 array,
+            the same thresholds).
+    """
+    # Clip the similarities to -1…1, since rounding can put the similarity of identical
+    # vectors just above 1
     clipped: np.ndarray = np.clip(a=similarities, a_min=-1, a_max=1)
     # Count the positive pixels and all pixels in each bin (score_bins)
     positives, _ = np.histogram(a=clipped[is_positive], bins=score_bins, range=(-1, 1))
     all_pixels, _ = np.histogram(a=clipped, bins=score_bins, range=(-1, 1))
-    # Add up the counts from the top bin down, which gives the pixels retrieved at each threshold
+    # Add up the counts from the top bin down, which gives the pixels retrieved at each
+    # threshold
     true_positives: np.ndarray = np.cumsum(a=positives[::-1])
     retrieved: np.ndarray = np.cumsum(a=all_pixels[::-1])
     # Keep the thresholds that retrieve at least one positive, where both are above 0
@@ -36,7 +81,20 @@ def get_precision_recall(
 def get_best_f1(
     precision: np.ndarray, recall: np.ndarray
 ) -> tuple[float, float, float]:
-    """Return the highest F1 (and its precision and recall) over all thresholds of one query."""
+    """Return the highest F1 over the thresholds of one query's search.
+
+    Of several thresholds with the same F1, the highest threshold counts.
+
+    Args:
+        precision: Precision at each threshold from get_precision_recall (float64 array,
+            thresholds).
+        recall: Recall at the same thresholds (float64 array, thresholds).
+
+    Returns:
+        best_f1: The highest F1.
+        precision_at_best_f1: Precision at the threshold of the best F1.
+        recall_at_best_f1: Recall at the threshold of the best F1.
+    """
     # Calculate F1 (the harmonic mean of precision and recall) at every threshold
     f1: np.ndarray = 2 * precision * recall / (precision + recall)
     # Find the first threshold from the top with the highest F1
@@ -49,7 +107,19 @@ def get_best_f1(
 
 
 def get_average_precision(precision: np.ndarray, recall: np.ndarray) -> float:
-    """Return the average precision of one query (aka. the area under its precision-recall curve)."""
+    """Return the average precision of one query's search.
+
+    Each threshold's precision is weighted by the recall that the threshold adds to the
+    threshold above it. The result is the area under the precision-recall curve.
+
+    Args:
+        precision: Precision at each threshold from get_precision_recall (float64 array,
+            thresholds).
+        recall: Recall at the same thresholds (float64 array, thresholds).
+
+    Returns:
+        The average precision (0 to 1).
+    """
     # Calculate the recall each threshold adds to the one above it (from 0 at the top)
     added_recall: np.ndarray = np.diff(a=recall, prepend=0)
     # Sum the precision weighted by the added recall
@@ -61,8 +131,16 @@ def get_class_retrieval(
 ) -> dict[str, float]:
     """Return how well a search from one query retrieves the pixels of its class.
 
-    Gives the best F1 with the precision and recall at its threshold, and the average
-    precision over all thresholds.
+    Args:
+        similarities: Similarity of each evaluation pixel to the query (float array,
+            pixels).
+        is_positive: Whether each pixel belongs to the query's class (bool array,
+            pixels).
+        score_bins: Number of bins from -1 to 1 that the similarities are counted in.
+
+    Returns:
+        The scores best_f1, precision_at_best_f1, recall_at_best_f1 and
+        average_precision (dict from score name to float).
     """
     # Calculate precision and recall at every threshold
     precision, recall = get_precision_recall(
@@ -87,14 +165,28 @@ def get_class_answers(
     is_class: dict[str, np.ndarray],
     score_bins: int,
 ) -> pd.DataFrame:
-    """Return how well a search retrieves each class query's class.
+    """Return how well a search from each class query retrieves the query's class.
 
-    With raw vectors it scores the raw search, with a model's approximations the model.
-    is_class marks for each class the evaluation pixels inside its polygons.
+    The raw unit vectors give the scores of the raw search. A model's approximations of
+    the queries and the evaluation pixels give the scores of the model.
+
+    Args:
+        class_names: Class of each query (str Series, queries).
+        query_vectors: Vector of each query (float32 array, queries × 64).
+        evaluation_vectors: Vector of each evaluation pixel (float32 array, pixels ×
+            64).
+        is_class: Whether each evaluation pixel lies inside the polygons of a class
+            (dict from class name to bool array, pixels).
+        score_bins: Number of bins from -1 to 1 that the similarities are counted in.
+
+    Returns:
+        Table with one row per query and the columns best_f1, precision_at_best_f1,
+        recall_at_best_f1 and average_precision (float64).
     """
     answers: list[dict[str, float]] = [
         get_class_retrieval(
-            # Similarity of every evaluation pixel to the query (cosine, as both are unit vectors)
+            # Similarity of every evaluation pixel to the query (cosine, as both are
+            # unit vectors)
             similarities=evaluation_vectors @ query_vector,
             is_positive=is_class[class_name],
             score_bins=score_bins,
@@ -106,11 +198,24 @@ def get_class_answers(
 
 # APPROXIMATION ERROR
 def get_rarity_bands(rarity: np.ndarray, band_percentiles: list[float]) -> np.ndarray:
-    """Return the band of each rarity, named by its percentiles of the same rarities (e.g. "90-99")."""
+    """Return the rarity band of each pixel.
+
+    A pixel whose rarity lies exactly on an inner edge belongs to the band above the
+    edge.
+
+    Args:
+        rarity: Rarity of each pixel (float array, pixels).
+        band_percentiles: Edges of the bands as percentiles of these rarities from 0 to
+            100 (list of floats).
+
+    Returns:
+        Band name of each pixel (str array, pixels).
+    """
     names: np.ndarray = np.array(
         object=[f"{low:g}-{high:g}" for low, high in pairwise(band_percentiles)]
     )
-    # Calculate the inner band edges (the first and last percentiles are the minimum and maximum)
+    # Calculate the inner band edges (the first and last percentiles are the minimum
+    # and maximum)
     edges: np.ndarray = np.percentile(a=rarity, q=band_percentiles[1:-1])
     # Count the edges at or below each rarity, which gives the index of its band
     return names[np.searchsorted(a=edges, v=rarity, side="right")]
@@ -119,10 +224,15 @@ def get_rarity_bands(rarity: np.ndarray, band_percentiles: list[float]) -> np.nd
 def get_approximation_errors(
     vectors: np.ndarray, approximations: np.ndarray, bands: np.ndarray
 ) -> pd.Series:
-    """Return for each rarity band how far the pixels' approximations lie from the pixels, on average (0 = identical).
+    """Return the mean approximation error of the pixels in each rarity band.
 
-    The error of a pixel is 1 minus the cosine similarity of its unit vector and its
-    unit-length approximation.
+    Args:
+        vectors: Unit vectors of the pixels (float32 array, pixels × 64).
+        approximations: Approximation of each pixel (float32 array, pixels × 64).
+        bands: Rarity band of each pixel from get_rarity_bands (str array, pixels).
+
+    Returns:
+        Mean approximation error of each band (float Series indexed by band name).
     """
     # Calculate each pixel's error from the cosine similarity (row-wise inner product)
     pixel_errors: np.ndarray = 1 - np.sum(a=vectors * approximations, axis=1)
@@ -133,20 +243,35 @@ def get_approximation_errors(
 def get_relative_error(
     approximation_errors: pd.Series, scan_errors: pd.Series
 ) -> float:
-    """Return a codebook's approximation error relative to the scan codebook's, averaged over the rarity bands (lower is better).
+    """Return a codebook's relative error.
 
-    Each band's error is divided by the scan codebook's error in the same band, so a band
-    counts by how much the codebook improves on the scan and not by the size of its
-    errors, which grow with rarity.
+    Every rarity band counts with the same weight.
+
+    Args:
+        approximation_errors: The codebook's mean approximation error in each rarity
+            band (float Series indexed by band name).
+        scan_errors: The scan codebook's mean approximation error in each rarity band
+            (float Series indexed by band name).
+
+    Returns:
+        The relative error (lower is better).
     """
     return float((approximation_errors / scan_errors).mean())
 
 
 # CLASS RETRIEVAL SCORE
 def get_class_ratios(class_scores: pd.DataFrame) -> pd.Series:
-    """Return for each class how well the model finds it compared with the raw search (1 = as well).
+    """Return how well the model finds each class compared with the raw search.
 
-    A class where the model beats the raw search is capped at 1.
+    A class's ratio is the model's mean best F1 over the class's queries divided by the
+    raw search's mean best F1. A ratio above 1 is capped at 1.
+
+    Args:
+        class_scores: Table with one row per class query and at least the columns
+            class_name (str), raw_best_f1 and model_best_f1 (float64).
+
+    Returns:
+        Ratio of each class from 0 to 1 (float Series indexed by class name).
     """
     # Average the best F1 of the raw search and of the model over each class's queries
     class_means: pd.DataFrame = class_scores.groupby(by="class_name")[
@@ -157,7 +282,15 @@ def get_class_ratios(class_scores: pd.DataFrame) -> pd.Series:
 
 
 def get_class_retrieval_score(class_scores: pd.DataFrame) -> float:
-    """Return C, the mean over the classes of how well the model finds them (1 = as well as the raw search)."""
+    """Return the class retrieval score C of a model.
+
+    Args:
+        class_scores: Table with one row per class query and at least the columns
+            class_name (str), raw_best_f1 and model_best_f1 (float64).
+
+    Returns:
+        C from 0 to 1.
+    """
     return float(get_class_ratios(class_scores=class_scores).mean())
 
 
@@ -167,7 +300,23 @@ def get_class_retrieval_interval(
     confidence: float,
     rng: np.random.Generator,
 ) -> tuple[float, float]:
-    """Return the range C would likely fall in if other queries had been drawn (a bootstrap interval)."""
+    """Return the range that C would likely fall in if other queries had been drawn.
+
+    Each resample draws the queries of every class again with replacement and keeps each
+    class's number of queries. The interval holds the middle share of the resampled
+    scores that the confidence asks for (a bootstrap confidence interval).
+
+    Args:
+        class_scores: Table with one row per class query and at least the columns
+            class_name (str), raw_best_f1 and model_best_f1 (float64).
+        resamples: Number of resamples.
+        confidence: Share of the resampled scores inside the interval (0 to 1).
+        rng: Random generator that draws the resamples (numpy Generator).
+
+    Returns:
+        class_retrieval_low: Lower end of the interval.
+        class_retrieval_high: Upper end of the interval.
+    """
     # Calculate C on resamples that draw each class's queries again with replacement
     resampled_scores: list[float] = [
         get_class_retrieval_score(
@@ -177,7 +326,7 @@ def get_class_retrieval_interval(
         )
         for _ in range(resamples)
     ]
-    # Keep the middle share of the resampled scores (95 % at a confidence of 0.95)
+    # Keep the middle share of the resampled scores that the confidence level sets
     tail_percent: float = (1 - confidence) / 2 * 100
     low, high = np.percentile(a=resampled_scores, q=[tail_percent, 100 - tail_percent])
     return float(low), float(high)

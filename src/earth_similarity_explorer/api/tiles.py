@@ -1,4 +1,11 @@
-"""Functions for reading code tiles, the PNGs that hold each pixel's two codes and its inverse length."""
+"""Reading and decoding of the code tiles of a release.
+
+A code tile is read as one PNG and decoded into each pixel's packed ID and inverse
+length byte. The packed ID gives the pixel's two codes and the byte gives its inverse
+length.
+
+Terms of the release are defined in shared.
+"""
 
 from io import BytesIO
 from pathlib import Path
@@ -13,7 +20,19 @@ from earth_similarity_explorer.shared import ReleaseMetadata
 def read_code_tile(
     release_dir: Path, level: int, col: int, row: int
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Return the packed ID and the inverse length byte of every pixel of one code tile of a release."""
+    """Read each pixel's packed ID and inverse length byte from one code tile.
+
+    Args:
+        release_dir: Release folder of the area.
+        level: Pyramid level of the tile.
+        col: Column of the tile counted from the code raster's west edge.
+        row: Row of the tile counted from the code raster's north edge.
+
+    Returns:
+        packed_ids: Packed ID of each tile pixel as decode_code_tile returns it.
+        inverse_length_bytes: Inverse length byte of each tile pixel as decode_code_tile
+            returns it.
+    """
     return decode_code_tile(
         png=(
             release_dir / CODE_TILES_DIR / str(level) / f"{col}_{row}.png"
@@ -22,11 +41,20 @@ def read_code_tile(
 
 
 def decode_code_tile(png: bytes) -> tuple[np.ndarray, np.ndarray]:
-    """Return the packed ID and the inverse length byte of every pixel of a code tile's PNG."""
+    """Decode a code tile's PNG into each pixel's packed ID and inverse length byte.
+
+    Args:
+        png: The code tile as the bytes of an RGBA PNG.
+
+    Returns:
+        packed_ids: Packed ID of each tile pixel (uint32 array, rows × columns).
+        inverse_length_bytes: Inverse length byte of each tile pixel (uint8 array, rows
+            × columns).
+    """
     # Read the RGBA pixels (height × width × 4). Pillow keeps the alpha byte apart from
     # the colour, so R, G and B come back exactly as written.
     rgba: np.ndarray = np.asarray(a=Image.open(fp=BytesIO(initial_bytes=png)))
-    # Join R, G and B (high byte first) to the packed 24-bit ID
+    # Join R, G and B (high byte first) to the packed ID
     packed_ids: np.ndarray = (
         rgba[..., 0].astype(dtype=np.uint32) << 16
         | rgba[..., 1].astype(dtype=np.uint32) << 8
@@ -38,8 +66,20 @@ def decode_code_tile(png: bytes) -> tuple[np.ndarray, np.ndarray]:
 def decode_inverse_lengths(
     inverse_length_bytes: np.ndarray, metadata: ReleaseMetadata
 ) -> np.ndarray:
-    """Return the inverse length that each pixel's inverse length byte stands for."""
-    # Map the bytes 0 to 255 linearly back onto the release's range of inverse lengths
+    """Return the inverse length that each inverse length byte stands for.
+
+    Args:
+        inverse_length_bytes: Inverse length byte of each pixel (integer array of any
+            shape).
+        metadata: Metadata of the release with its range of inverse lengths
+            (ReleaseMetadata).
+
+    Returns:
+        Inverse length of each pixel (float64 array, same shape as
+        inverse_length_bytes).
+    """
+    # Map the bytes from 0 to INVERSE_LENGTH_BYTE_MAX linearly back onto the release's
+    # range of inverse lengths
     byte_shares: np.ndarray = inverse_length_bytes / INVERSE_LENGTH_BYTE_MAX
     return metadata.inverse_length_min + byte_shares * (
         metadata.inverse_length_max - metadata.inverse_length_min
@@ -49,5 +89,16 @@ def decode_inverse_lengths(
 def split_code_ids(
     packed_ids: np.ndarray, stage2_bits: int
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Return the stage-1 code (the upper bits) and the stage-2 code (the lowest stage2_bits bits) of each packed ID."""
+    """Split each packed ID into its stage-1 code and its stage-2 code.
+
+    Args:
+        packed_ids: Packed ID of each pixel (uint32 array of any shape).
+        stage2_bits: Number of lowest bits that hold the stage-2 code.
+
+    Returns:
+        stage1_codes: Stage-1 code of each pixel (uint32 array, same shape as
+            packed_ids).
+        stage2_codes: Stage-2 code of each pixel (uint32 array, same shape as
+            packed_ids).
+    """
     return packed_ids >> stage2_bits, packed_ids & (2**stage2_bits - 1)

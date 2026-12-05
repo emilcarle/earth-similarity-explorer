@@ -1,9 +1,23 @@
-"""Two-stage codebooks that approximate every pixel by a stage-1 mean plus a stage-2 code.
+"""Two-stage codebooks that approximate each pixel by a pair of codes.
 
-Stage 1 groups the pixels into codes by their embeddings. Stage 2 groups what each
-pixel's stage-1 mean leaves unexplained (the residual) into codes of its own. A pixel is
-then approximated by the mean of its stage-1 code plus its stage-2 code, scaled to unit
-length, and gets the pair of codes whose approximation is most similar to it.
+train_codebook trains a codebook on sample pixels. find_pixel_codes gives each pixel the
+pair of codes whose approximation is most similar to the pixel. approximate_pixels
+returns these approximations.
+
+Terms:
+    stage-1 code: One of K1 unit vectors that spherical k-means finds among the pixels.
+    stage-1 mean: Unscaled mean of the training pixels of a stage-1 code.
+    residual: The part of a pixel that its stage-1 mean leaves unexplained (the pixel
+        minus the mean).
+    stage-2 code: One of K2 vectors that k-means finds among the residuals.
+    code pair: A pixel's stage-1 code and stage-2 code.
+    approximation: The sum of a pixel's stage-1 mean and its stage-2 code. The sum is
+        scaled to unit length.
+    K1, K2: Number of stage-1 codes and number of stage-2 codes.
+    code ID: A code's position among the codes of its stage, counted from 0. Arrays with
+        one row per code hold the codes in code ID order.
+
+Terms of k-means are defined in pipeline.kmeans.
 """
 
 from dataclasses import dataclass
@@ -20,16 +34,16 @@ from earth_similarity_explorer.settings import STAGE1_CANDIDATES
 # TWO-STAGE CODEBOOK
 @dataclass(frozen=True)
 class Codebook:
-    """A two-stage codebook trained by k-means.
+    """A two-stage codebook that approximates each pixel by a pair of codes.
 
-    Stage-1 codes are unit vectors, stage-2 codes are mean residuals.
+    Attributes:
+        stage1_codes: Stage-1 codes (float32 array, K1 × 64).
+        stage1_means: Stage-1 means (float32 array, K1 × 64).
+        stage2_codes: Stage-2 codes (float32 array, K2 × 64).
     """
 
-    # Stage-1 codes as unit vectors (K1 × 64)
     stage1_codes: np.ndarray
-    # The mean of each stage-1 code's training pixels, not renormalized (K1 × 64)
     stage1_means: np.ndarray
-    # Stage-2 codes (K2 × 64), the offsets, each the mean of the residuals assigned to it
     stage2_codes: np.ndarray
 
 
@@ -38,7 +52,15 @@ def get_code_means(
 ) -> np.ndarray:
     """Return the mean of the vectors assigned to each code.
 
-    A code that no vector is assigned to keeps its own vector as its mean.
+    A code without assigned vectors keeps its own vector as its mean.
+
+    Args:
+        vectors: Vectors assigned to the codes (float32 array, vectors × 64).
+        code_ids: Code that each vector is assigned to (int64 array, vectors).
+        codes: The codes (float32 array, codes × 64).
+
+    Returns:
+        Mean of the vectors of each code (float32 array, codes × 64).
     """
     # Average the vectors of each code (codes without a vector come out as NaN rows)
     means: np.ndarray = (
@@ -62,8 +84,24 @@ def train_codebook(
 ) -> tuple[Codebook, pd.DataFrame]:
     """Train a two-stage codebook on the sample pixels.
 
-    Also returns the k-means error of both stages at every iteration, one row per stage
-    and iteration.
+    Spherical k-means trains the stage-1 codes on the pixels. Each pixel is then
+    assigned to its most similar stage-1 code. Then k-means trains the stage-2 codes on
+    the residuals.
+
+    Args:
+        sample: Unit vectors of the sample pixels (float32 array, pixels × 64).
+        stage1_code_count: Number of stage-1 codes K1.
+        stage2_code_count: Number of stage-2 codes K2.
+        tolerance: Smallest share of the error that one k-means iteration must remove
+            for the training to go on (0 to 1).
+        max_iterations: Most k-means iterations of each stage.
+        seed: Seed of the random first codes of both stages.
+
+    Returns:
+        codebook: The trained codebook (Codebook).
+        run_errors: k-means error of each stage at every iteration (table with one row
+            per stage and iteration and the columns stage (int64), iteration (int64,
+            counted from 1) and error (float64)).
     """
     # Train the stage-1 codes, which compare pixels by direction
     stage1_codes, stage1_errors = train_codes(
@@ -118,17 +156,26 @@ def find_stage1_candidates(
     stage1_graph: Any | None,
     candidate_count: int,
 ) -> np.ndarray:
-    """Return each pixel's most similar stage-1 codes (pixels × candidate_count).
+    """Return each pixel's most similar stage-1 codes in order of similarity.
 
-    The codes are searched exactly, or through an HNSW graph of the stage-1 codes if one
-    is given.
+    Args:
+        vectors: Unit vectors of the pixels (float32 array, pixels × 64).
+        codebook: The codebook whose stage-1 codes are searched (Codebook).
+        stage1_graph: FAISS HNSW index over the stage-1 codes or None for an exact
+            search.
+        candidate_count: Number of stage-1 codes to find per pixel.
+
+    Returns:
+        IDs of the most similar stage-1 codes of each pixel (int64 array, pixels ×
+        candidate_count or pixels × K1 when K1 is smaller).
     """
     # Compare every pixel with every stage-1 code, unless a graph is given
     index: Any = stage1_graph
     if index is None:
         index = faiss.IndexFlatIP(codebook.stage1_codes.shape[1])
         index.add(x=np.ascontiguousarray(a=codebook.stage1_codes, dtype=np.float32))
-    # Ask for at most as many candidates as there are codes (FAISS fills the rest with -1)
+    # Ask for at most as many candidates as there are codes (FAISS fills the rest with
+    # -1)
     _, candidates = index.search(
         x=np.ascontiguousarray(a=vectors, dtype=np.float32),
         k=min(candidate_count, len(codebook.stage1_codes)),
@@ -142,12 +189,23 @@ def find_pixel_codes(
     stage1_graph: Any | None = None,
     candidate_count: int = STAGE1_CANDIDATES,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Return each pixel's stage-1 code and stage-2 code (two IDs per pixel), the pair whose approximation is most similar to the pixel.
+    """Find the pair of codes whose approximation is most similar to each pixel.
 
-    Each of the pixel's candidate_count most similar stage-1 codes is paired with the
-    stage-2 code nearest to what its mean leaves unexplained, and the pair whose scaled
-    approximation has the highest cosine similarity to the pixel wins. With one candidate
-    the pixel simply gets its most similar stage-1 code. Stage 2 is always searched exactly.
+    The pixel's candidate_count most similar stage-1 codes are the candidates. Each
+    candidate is paired with the stage-2 code nearest to the pixel minus the candidate's
+    mean. The pair whose approximation has the highest cosine similarity to the pixel
+    wins. The stage-2 codes are always searched exactly.
+
+    Args:
+        vectors: Unit vectors of the pixels (float32 array, pixels × 64).
+        codebook: The codebook whose codes the pixels get (Codebook).
+        stage1_graph: FAISS HNSW index over the stage-1 codes or None for an exact
+            search.
+        candidate_count: Number of stage-1 codes to try per pixel.
+
+    Returns:
+        stage1_ids: Stage-1 code of each pixel (int64 array, pixels).
+        stage2_ids: Stage-2 code of each pixel (int64 array, pixels).
     """
     candidates: np.ndarray = find_stage1_candidates(
         vectors=vectors,
@@ -164,7 +222,8 @@ def find_pixel_codes(
         stage2_candidates, _ = find_nearest_codes(
             vectors=vectors - means, codes=codebook.stage2_codes, metric="euclidean"
         )
-        # Score the pair by the cosine similarity of the pixel and its scaled approximation
+        # Score the pair by the cosine similarity of the pixel and its scaled
+        # approximation
         approximations: np.ndarray = means + codebook.stage2_codes[stage2_candidates]
         similarities: np.ndarray = np.sum(
             a=vectors * approximations, axis=1
@@ -180,7 +239,16 @@ def find_pixel_codes(
 def approximate_pixels(
     vectors: np.ndarray, codebook: Codebook, candidate_count: int = STAGE1_CANDIDATES
 ) -> np.ndarray:
-    """Return each pixel's approximation (its stage-1 mean plus its stage-2 code) as a unit vector."""
+    """Return each pixel's approximation by its pair of codes.
+
+    Args:
+        vectors: Unit vectors of the pixels (float32 array, pixels × 64).
+        codebook: The codebook whose codes approximate the pixels (Codebook).
+        candidate_count: Number of stage-1 codes to try per pixel.
+
+    Returns:
+        Approximation of each pixel (float32 array, pixels × 64).
+    """
     # Find each pixel's two codes
     stage1_ids, stage2_ids = find_pixel_codes(
         vectors=vectors, codebook=codebook, candidate_count=candidate_count

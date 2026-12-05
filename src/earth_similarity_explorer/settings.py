@@ -1,4 +1,8 @@
-"""Fixed values of the project, and the secrets and machine-specific values read from .env."""
+"""Fixed values of the project and the values read from .env.
+
+The fixed values are module-level constants grouped by the code that uses them. The
+secrets and machine-specific values are the fields of Settings and come from .env.
+"""
 
 import json
 from pathlib import Path
@@ -8,8 +12,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Fixed values are plain constants instead of Settings fields, so they are readable
 # without .env (e.g. in CI) and no environment variable can override them. A stage lists
-# the constants its outputs depend on as DVC parameters, and DVC reads only values written
-# out as plain numbers, strings, lists or dicts.
+# the constants its outputs depend on as DVC parameters, and DVC reads only values
+# written out as plain numbers, strings, lists or dicts.
 
 
 # PROJECT LAYOUT
@@ -20,8 +24,8 @@ AREAS_DIR: Path = Path("inputs/areas")
 DATA_DIR: Path = Path("data")
 # The export stage writes the int8 embeddings in tiles
 EMBEDDINGS_DIR: Path = DATA_DIR / "embeddings"
-# The sampling stage writes the evaluation pixels and one sample pool per alpha (e.g.
-# alpha_0.5.parquet)
+# The sampling stage writes the evaluation pixels and one sample pool per alpha
+# (alpha_<alpha>.parquet)
 SAMPLES_DIR: Path = DATA_DIR / "samples"
 EVALUATION_PIXELS_FILE: str = "evaluation.parquet"
 POOL_FILE_PREFIX: str = "alpha_"
@@ -30,26 +34,26 @@ POOL_FILE_PREFIX: str = "alpha_"
 BENCHMARK_DIR: Path = DATA_DIR / "benchmark"
 CLASS_QUERIES_FILE: str = "class_queries.parquet"
 CLASS_LABELS_FILE: str = "class_labels.parquet"
-# The training stage writes the table of all runs (a DVC plots file), every run's k-means
-# error at every iteration of both stages, every run's codebook named after the run, and
-# every run's answer to every class query
+# The training stage writes the table of all runs (a DVC plots file), every run's
+# k-means error at every iteration of both stages, every run's codebook named after the
+# run, and every run's answer to every class query
 TRAINING_DIR: Path = DATA_DIR / "training"
 RUNS_FILE: str = "runs.csv"
 KMEANS_ERRORS_FILE: str = "kmeans_errors.csv"
 RUN_CODEBOOKS_DIR: str = "codebooks"
 CLASS_SCORES_FILE: str = "class_scores.parquet"
-# The assignment stage writes the winner's settings and scores (a DVC metrics file), both
-# searches' best-F1 thresholds per class query with the overlap of their retrieved pixels,
-# every pixel's two codes as a raster, and the winning codebook as one table per stage
-# whose row number is the code's ID
+# The assignment stage writes the winner's settings and scores (a DVC metrics file),
+# both searches' best-F1 thresholds per class query with the overlap of their retrieved
+# pixels, every pixel's two codes as a raster, and the winning codebook as one table per
+# stage whose row number is the code's ID
 CODEBOOK_DIR: Path = DATA_DIR / "codebook"
 METRICS_FILE: str = "metrics.json"
 QUERY_OVERLAPS_FILE: str = "query_overlaps.parquet"
 CODES_FILE: str = "codes.tif"
 STAGE1_CODES_FILE: str = "stage1_codes.parquet"
 STAGE2_CODES_FILE: str = "stage2_codes.parquet"
-# The release stage writes the files that the API and the web page serve, in the layout a
-# published release keeps, with the code tiles in a subfolder
+# The release stage writes the files that the API and the web page serve, in the layout
+# a published release keeps, with the code tiles in a subfolder
 RELEASE_DIR: Path = DATA_DIR / "release"
 RELEASE_METADATA_FILE: str = "metadata.json"
 CODEBOOK_BIN_FILE: str = "codebook.bin"
@@ -91,8 +95,7 @@ DRIVE_FILES_URL: str = "https://www.googleapis.com/drive/v3/files"
 
 # CODEBOOK AND RELEASE FORMATS
 # The code raster holds every pixel's two codes as two uint16 bands. Pixels outside the
-# area hold the largest uint16 (2^16 − 1, written out for DVC), which is also the stage-1
-# ID kept free at 16 bits
+# area hold the largest uint16 (2^16 − 1, written out for DVC)
 CODES_NODATA: int = 65535
 CODES_BANDS: tuple[str, str] = ("stage1_id", "stage2_id")
 CODES_GEOTIFF_OPTIONS: dict[str, str | int | bool] = {
@@ -102,14 +105,15 @@ CODES_GEOTIFF_OPTIONS: dict[str, str | int | bool] = {
     "blockxsize": 512,
     "blockysize": 512,
 }
-# The release's codebook file holds the stage-1 means and then the stage-2 codes, each 64
-# float32 values in little-endian byte order (the order a browser's Float32Array reads)
+# The release's codebook file holds the stage-1 means and then the stage-2 codes, each
+# 64 float32 values in little-endian byte order (the order a browser's Float32Array
+# reads)
 CODEBOOK_DTYPE: str = "<f4"
-# Code tiles are square RGBA PNGs of this many pixels (5 km at 10 m), named
-# <col>_<row>.png after their place in the code raster
+# Code tiles are square RGBA PNGs of this many pixels, named <col>_<row>.png after their
+# place in the code raster
 CODE_TILE_SIZE_PX: int = 500
-# A code tile stores the inverse length of each pixel's approximation as one byte, from 0
-# for the release's smallest inverse length to this value for its largest
+# A code tile stores the inverse length of each pixel's approximation as one byte, from
+# 0 for the release's smallest inverse length to this value for its largest
 INVERSE_LENGTH_BYTE_MAX: int = 255
 
 
@@ -123,8 +127,8 @@ AREA_NAME_MAX_LENGTH: int = 100
 SAMPLING_SEED: int = 0
 BENCHMARK_SEED: int = 0
 TRAINING_SEED: int = 0
-# Smallest rarity in the sample weight rarity^alpha, so a pixel identical to its scan code
-# (rarity 0) can still be drawn
+# Smallest rarity in the sample weight rarity^alpha, so a pixel identical to its scan
+# code (rarity 0) can still be drawn
 MIN_RARITY: float = 1e-4
 # The assignment stage finds every pixel's stage-1 code through an HNSW graph over the
 # codes, in which each code links to this many similar codes
@@ -139,22 +143,21 @@ STAGE1_CANDIDATES: int = 8
 
 
 # SEARCH API
-# The API sends binary responses in little-endian byte order (the order a browser's typed
-# arrays read), scores as 16-bit integers, cloud positions as 16-bit floats, and the
-# slider's thresholds and shares as 32-bit floats
+# The API sends binary responses in little-endian byte order (the order a browser's
+# typed arrays read), scores as 16-bit integers, cloud positions as 16-bit floats, and
+# the slider's thresholds and shares as 32-bit floats
 SCORE_DTYPE: str = "<u2"
 POSITION_DTYPE: str = "<f2"
 SLIDER_DTYPE: str = "<f4"
-# The API refuses a request body above this many bytes before reading it on (a selection
-# at both caps is about 0.4 MB of JSON)
+# The API refuses a request body above this many bytes before reading it on
 SELECTION_MAX_BODY_BYTES: int = 1_000_000
-# A selection is read at the finest pyramid level where it holds at most this many pixels
-# and reaches into at most this many tiles, so a large or scattered selection is read
-# more coarsely instead of refused
+# A selection is read at the finest pyramid level where it holds at most this many
+# pixels and reaches into at most this many tiles, so a large or scattered selection is
+# read more coarsely instead of refused
 SELECTION_MAX_PIXELS: int = 1_000_000
 SELECTION_MAX_TILES: int = 30
-# The PCA of a cloud is fitted to at most this many pixels of the selection, drawn with a
-# fixed seed so the same selection always gives the same cloud
+# The PCA of a cloud is fitted to at most this many pixels of the selection, drawn with
+# a fixed seed so the same selection always gives the same cloud
 CLOUD_FIT_SAMPLE_SIZE: int = 50_000
 CLOUD_FIT_SEED: int = 0
 # Fewest code pairs a selection needs for a cloud, since a PCA of few vectors is
@@ -163,23 +166,23 @@ CLOUD_MIN_PAIRS: int = 20
 # A cloud is scaled so that this percentile of the selected pixels' coordinates lies
 # within ±1, so a few outliers don't squeeze the rest of the cloud together
 CLOUD_RADIUS_PERCENTILE: float = 99.9
-# The slider counts the area's pixels at the finest pyramid level whose tiles hold at most
-# this many pixels, which keeps its accuracy, memory and startup time the same for areas
-# of every size
+# The slider counts the area's pixels at the finest pyramid level whose tiles hold at
+# most this many pixels, which keeps its accuracy, memory and startup time the same for
+# areas of every size
 SLIDER_MAX_TILE_PIXELS: int = 20_000_000
-# The slider's thresholds come from a histogram of the area's similarities with this many
-# bins (about 0.00002 of similarity wide)
+# The slider's thresholds come from a histogram of the area's similarities with this
+# many bins
 SLIDER_HISTOGRAM_BINS: int = 65_536
-# Natural breaks are found in the histogram merged into this many bins (about 0.005 of
-# similarity wide), which must divide SLIDER_HISTOGRAM_BINS
+# Natural breaks are found in the histogram merged into this many bins, which must
+# divide SLIDER_HISTOGRAM_BINS
 SLIDER_BREAK_BINS: int = 256
 # A valley is a break when it lies at least this many factors of ten below the lower of
 # the two peaks beside it, in counts smoothed with a Gaussian of this many bins
 SLIDER_VALLEY_MIN_DEPTH: float = 0.15
 SLIDER_VALLEY_SMOOTHING_BINS: float = 2.0
-# A bend is a break when the curvature of the counts reaches this many factors of ten per
-# bin squared, in counts smoothed wider than for valleys since the few most similar pixels
-# make them wobble
+# A bend is a break when the curvature of the counts reaches this many factors of ten
+# per bin squared, in counts smoothed wider than for valleys since the few most similar
+# pixels make them wobble
 SLIDER_BEND_MIN_CURVATURE: float = 0.002
 SLIDER_BEND_SMOOTHING_BINS: float = 5.0
 # Breaks with more than this share of the area above them are left out, since they only
@@ -190,28 +193,28 @@ SLIDER_BREAK_MIN_GAP: int = 10
 
 
 # VALUES SHARED WITH THE WEB PAGE
-# They live in shared_settings.json, which web/src/settings.ts imports too, so the API and
-# the page always hold the same values. A stage that depends on one lists it as a DVC
-# parameter of that file.
+# They live in shared_settings.json, which web/src/settings.ts imports too, so the API
+# and the page always hold the same values. A stage that depends on one lists it as a
+# DVC parameter of that file.
 SHARED_SETTINGS: dict[str, Any] = json.loads(
     s=(Path(__file__).parent / "shared_settings.json").read_text(encoding="utf-8")
 )
-# Code tiles pack a pixel's stage-1 and stage-2 code into one ID of this many bits (R, G,
-# B), split between the two stages by the codebook. The largest ID marks pixels outside
-# the area.
+# Code tiles pack a pixel's stage-1 and stage-2 code into one ID of this many bits (R,
+# G, B), split between the two stages by the codebook. The largest ID marks pixels
+# outside the area.
 CODE_ID_BITS: int = SHARED_SETTINGS["CODE_ID_BITS"]
 NO_CODE_ID: int = 2**CODE_ID_BITS - 1
 # The API sends each score as a level from 0 (minus the stage's score bound) to this
 # value (plus the bound)
 SCORE_LEVEL_MAX: int = SHARED_SETTINGS["SCORE_LEVEL_MAX"]
-# A selection holds at most this many polygons and vertices in all its rings, so a request
-# can't make the API mask with huge geometries. The page enforces them while drawing.
+# A selection holds at most this many polygons and vertices in all its rings, so a
+# request can't make the API mask with huge geometries. The page enforces them while
+# drawing.
 SELECTION_MAX_POLYGONS: int = SHARED_SETTINGS["SELECTION_MAX_POLYGONS"]
 SELECTION_MAX_VERTICES: int = SHARED_SETTINGS["SELECTION_MAX_VERTICES"]
-# The slider's positions stand for shares of the area on a log scale, from the whole area
-# down to SLIDER_MIN_SHARE in SLIDER_STEPS_PER_DECADE steps per factor of ten (401
-# positions). The API sends one threshold per position and the page picks them by
-# position.
+# The slider's positions stand for shares of the area on a log scale, from the whole
+# area down to SLIDER_MIN_SHARE in SLIDER_STEPS_PER_DECADE steps per factor of ten. The
+# API sends one threshold per position and the page picks them by position.
 SLIDER_MIN_SHARE: float = SHARED_SETTINGS["SLIDER_MIN_SHARE"]
 SLIDER_STEPS_PER_DECADE: int = SHARED_SETTINGS["SLIDER_STEPS_PER_DECADE"]
 # Response headers that name the pyramid level a selection was read at, the slider
@@ -226,12 +229,18 @@ CLOUD_EXPLAINED_VARIANCE_HEADER: str = SHARED_SETTINGS[
 
 # ENVIRONMENT VALUES (secrets and machine-specific values)
 class Settings(BaseSettings):
-    """The keys listed in .env.example. Field names match them case-insensitively."""
+    """Secrets and machine-specific values read from the keys that .env.example lists.
+
+    Field names match the keys of .env case-insensitively.
+
+    Attributes:
+        ee_project: ID of the Google Cloud project that is linked to Earth Engine.
+        training_workers: Number of training runs of the sweep that run side by side in
+            their own processes.
+    """
 
     # Ignoring extra keys during development
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", frozen=True)
 
     ee_project: str
-    # Training runs of the sweep that run side by side, each in its own process (3 suit
-    # the MacBook's 16 GB, since a 16 + 8 bit run holds about 1.5 GB)
     training_workers: int = 3

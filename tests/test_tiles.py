@@ -1,4 +1,4 @@
-"""Tests for reading code tiles, which the release stage writes and the API reads."""
+"""Tests of reading the code tiles that the release stage writes (api.tiles)."""
 
 import numpy as np
 
@@ -12,8 +12,9 @@ from earth_similarity_explorer.settings import CODES_NODATA, NO_CODE_ID
 
 # TESTS
 def test_code_tile_decodes_to_every_id_and_byte_the_release_stage_wrote() -> None:
-    """A code tile written by the release stage decodes in the API to exactly its packed IDs and inverse length bytes, also where the byte is 0."""
-    # A 2 × 3 tile with IDs across the 24 bits, the outside value and bytes from 0 to 255
+    """A code tile decodes to exactly the packed IDs and bytes it was written with."""
+    # A 2 × 3 tile with IDs across all CODE_ID_BITS bits, the outside value and bytes
+    # from 0 to 255
     packed_ids: np.ndarray = np.array(
         object=[[0, 1, 2**16 + 2**8 + 1], [2**24 - 2, 12_345_678, NO_CODE_ID]],
         dtype=np.uint32,
@@ -33,7 +34,7 @@ def test_code_tile_decodes_to_every_id_and_byte_the_release_stage_wrote() -> Non
 
 
 def test_split_gives_back_the_codes_the_release_stage_packed() -> None:
-    """Splitting a packed ID gives back the stage-1 and stage-2 code it was packed from, also the largest codes of each stage."""
+    """A packed ID splits into the codes it was packed from."""
     # Three pixels in one row (2 bands × 1 × 3) with 5 stage-2 bits, so stage-2 codes
     # reach 31, and the largest stage-1 code below the raster's no-data value
     codes: np.ndarray = np.array(
