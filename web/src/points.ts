@@ -2,7 +2,6 @@ import { randomLcg, randomNormal } from "d3-random";
 import { decode } from "fast-png";
 import {
   chooseImageryZoom,
-  findImageryTiles,
   getImageryKey,
   loadImageryPixels,
   type Projection,
@@ -20,6 +19,8 @@ import {
 import {
   CLOUD_MAX_POINTS,
   CLOUD_MAX_TILES,
+  CLOUD_SIMILAR_IMAGERY_PIXEL_FACTOR,
+  CLOUD_SIMILAR_MAX_TILES,
   CLOUD_STACK_SEED,
   CLOUD_STACK_SPREAD,
   CLOUD_STACK_SPREAD_MAX,
@@ -162,7 +163,7 @@ export function findSelectedPixels(
   };
 }
 
-/** Return the finest pyramid level at which a shape has at most CLOUD_MAX_POINTS pixels in at most CLOUD_MAX_TILES code tiles. */
+/** Return the finest pyramid level at which a shape has at most CLOUD_MAX_POINTS pixels in at most CLOUD_MAX_TILES code tiles, or CLOUD_SIMILAR_MAX_TILES for Select similar. */
 export function chooseCloudLevel(
   metadata: ReleaseMetadata,
   shape: SelectionShape,
@@ -177,7 +178,10 @@ export function chooseCloudLevel(
     for (let level = 0; level < coarsest; level++) {
       const pixelCount = area / (metadata.pixel_size_m * 2 ** level) ** 2;
       const tileCount = metadata.tiles[level].length;
-      if (pixelCount <= CLOUD_MAX_POINTS && tileCount <= CLOUD_MAX_TILES) {
+      if (
+        pixelCount <= CLOUD_MAX_POINTS &&
+        tileCount <= CLOUD_SIMILAR_MAX_TILES
+      ) {
         return level;
       }
     }
@@ -213,6 +217,40 @@ export function chooseCloudLevel(
   return coarsest;
 }
 
+/** Return where a point lies among the imagery tiles of zoom z, as a column and a row with their fractions, counted east from the world's west edge and south from its north edge. */
+function findImageryPlace(
+  positions: Float32Array,
+  point: number,
+  projection: Projection,
+  z: number,
+): [number, number] {
+  // A tile at zoom z spans the world's width divided by 2^z
+  const tileSpan = MERCATOR_WORLD_WIDTH_M / 2 ** z;
+  const [x, y] = projection.toMercator([
+    positions[3 * point],
+    positions[3 * point + 1],
+  ]);
+  return [
+    (x + MERCATOR_WORLD_WIDTH_M / 2) / tileSpan,
+    (MERCATOR_WORLD_WIDTH_M / 2 - y) / tileSpan,
+  ];
+}
+
+/** Return the imagery tiles of zoom z that hold at least one point, each once. */
+export function findPointImageryTiles(
+  positions: Float32Array,
+  projection: Projection,
+  z: number,
+): [number, number][] {
+  const tiles = new Map<string, [number, number]>();
+  for (let point = 0; point < positions.length / 3; point++) {
+    const [tileX, tileY] = findImageryPlace(positions, point, projection, z);
+    const tile: [number, number] = [Math.floor(tileX), Math.floor(tileY)];
+    tiles.set(getImageryKey(z, ...tile), tile);
+  }
+  return [...tiles.values()];
+}
+
 /** Return the colour of the imagery pixel under each point, from imagery tiles of zoom z, or NO_IMAGERY_COLOR where a tile is missing. */
 export function colorPoints(
   positions: Float32Array,
@@ -221,17 +259,8 @@ export function colorPoints(
   z: number,
 ): Uint8Array {
   const colors = new Uint8Array((positions.length / 3) * 4);
-  // A tile at zoom z spans the world's width divided by 2^z
-  const tileSpan = MERCATOR_WORLD_WIDTH_M / 2 ** z;
   for (let point = 0; point < positions.length / 3; point++) {
-    // The point's place in tiles, counted east from the world's west edge and south from
-    // its north edge
-    const [x, y] = projection.toMercator([
-      positions[3 * point],
-      positions[3 * point + 1],
-    ]);
-    const tileX = (x + MERCATOR_WORLD_WIDTH_M / 2) / tileSpan;
-    const tileY = (MERCATOR_WORLD_WIDTH_M / 2 - y) / tileSpan;
+    const [tileX, tileY] = findImageryPlace(positions, point, projection, z);
     const tile = imagery.get(
       getImageryKey(z, Math.floor(tileX), Math.floor(tileY)),
     );
@@ -305,29 +334,23 @@ export async function buildCloudPoints(
     throw new Error("The selection is empty");
   }
   // The imagery at the coarsest EOX zoom whose pixels are at most a code pixel wide (one
-  // screen pixel per code pixel), over the selection. It loads while the code tiles are
-  // read. A tile that fails leaves its points in NO_IMAGERY_COLOR instead of failing the
-  // cloud.
-  const z = chooseImageryZoom(
-    projection,
-    -Math.log2(metadata.pixel_size_m * 2 ** level),
-  );
-  const imageryTiles = findImageryTiles(
-    projection,
-    rasterBounds,
-    selectionBounds,
-    z,
-  );
-  const imageryLoads = Promise.allSettled(
-    imageryTiles.map(([x, y]) => loadImageryPixels(z, x, y)),
-  );
+  // screen pixel per code pixel), or for Select similar at most
+  // CLOUD_SIMILAR_IMAGERY_PIXEL_FACTOR code pixels wide
+  const imageryPixelSize =
+    metadata.pixel_size_m *
+    2 ** level *
+    (shape.similar ? CLOUD_SIMILAR_IMAGERY_PIXEL_FACTOR : 1);
+  const z = chooseImageryZoom(projection, -Math.log2(imageryPixelSize));
+  // Only the imagery tiles under the points load, each once. Their loads start as soon as
+  // a code tile's points are read, while the other code tiles are still read.
+  const imageryLoads = new Map<string, Promise<ImageData>>();
 
   // Each tile is read in a worker as soon as it arrives, several at once
   const tiles = findVisibleTiles(metadata, level, selectionBounds);
   const parts = await Promise.all(
     tiles.map(async ([col, row]) => {
       const png = await fetchCodeTile(area, level, col, row);
-      return runInWorker(
+      const part = await runInWorker(
         "selectPixels",
         {
           png,
@@ -338,6 +361,21 @@ export async function buildCloudPoints(
         },
         [png],
       );
+      for (const [x, y] of findPointImageryTiles(
+        part.positions,
+        projection,
+        z,
+      )) {
+        const key = getImageryKey(z, x, y);
+        if (!imageryLoads.has(key)) {
+          const load = loadImageryPixels(z, x, y);
+          // A tile that fails leaves its points in NO_IMAGERY_COLOR instead of failing
+          // the cloud, once all loads have settled below
+          load.catch(() => {});
+          imageryLoads.set(key, load);
+        }
+      }
+      return part;
     }),
   );
   // Join the tiles' pixels into one array per value
@@ -355,14 +393,12 @@ export async function buildCloudPoints(
     offset += part.count;
   }
 
-  const loaded = await imageryLoads;
+  const imageryKeys = [...imageryLoads.keys()];
+  const loaded = await Promise.allSettled(imageryLoads.values());
   const imagery = new Map<string, ImageData>();
   loaded.forEach((result, i) => {
     if (result.status === "fulfilled") {
-      imagery.set(
-        getImageryKey(z, imageryTiles[i][0], imageryTiles[i][1]),
-        result.value,
-      );
+      imagery.set(imageryKeys[i], result.value);
     }
   });
   return {
