@@ -1,5 +1,5 @@
 import { findSelectedPixels } from "./points";
-import { addSimilarPixels, drawSelectionMask } from "./selection";
+import { drawSelectionMask } from "./selection";
 import { decodeCodeTile, findHighlightedPixels } from "./tiles";
 import type { WorkerRequest, WorkerResponse } from "./workers";
 
@@ -19,26 +19,15 @@ function runTask(request: WorkerRequest): {
     };
   }
   if (request.task === "drawMask") {
-    // The drawn polygons and clicked cells, then the pixels of a similar selection, and
-    // of those only the pixels of the area
+    // A similar selection holds the pixels its search highlights, the others the pixels
+    // inside the drawn polygons and clicked cells
     const { png, area, polygons, cells, similar, bounds, metadata } =
       request.input;
     const size = metadata.tile_size_px;
-    const output = drawSelectionMask(
-      polygons,
-      cells,
-      metadata,
-      bounds,
-      size,
-      size,
-    );
-    if (similar) {
-      addSimilarPixels(
-        output,
-        findHighlightedPixels(png, similar.scores, similar.threshold, metadata),
-        similar.time,
-      );
-    }
+    const output = similar
+      ? findHighlightedPixels(png, similar.scores, similar.threshold, metadata)
+      : drawSelectionMask(polygons, cells, metadata, bounds, size, size);
+    // Keep only the pixels of the area
     for (let pixel = 0; pixel < output.length; pixel++) {
       if (area[pixel] === 0) {
         output[pixel] = 0;

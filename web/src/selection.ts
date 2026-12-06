@@ -1,23 +1,18 @@
 import type { Scores } from "./api";
 import type { ReleaseMetadata } from "./release";
 import type { Bounds } from "./scene";
-import {
-  SELECTION_MAX_POLYGONS,
-  SELECTION_MAX_VERTICES,
-  SIMILAR_RISE_SPREAD_S,
-} from "./settings";
+import { SELECTION_MAX_POLYGONS, SELECTION_MAX_VERTICES } from "./settings";
 
 // A selection is made of polygons drawn vertex by vertex and of cells selected by clicks.
 // A cell is one pixel of a pyramid level. A click on the map selects a full-resolution
 // pixel, and a click on a cloud point the pixel of the cloud's level. Every polygon and
 // cell keeps the time it was selected (seconds since the page loaded), which orders the
-// selections for their labels and lets each selected pixel rise from the map on its own.
+// selections for their labels.
 
-/** The pixels a search highlights at a threshold, which Select similar makes the selection, with the time it was made (seconds on the page's clock). */
+/** The pixels a search highlights at a threshold, which Select similar makes the selection. */
 export type SimilarSelection = {
   scores: Scores;
   threshold: number;
-  time: number;
 };
 
 /** An outline in scene coordinates, [x, y] per vertex, not closed. */
@@ -529,14 +524,13 @@ export function getSelectionBounds(
 
 // MASKS
 
-/** Fill the pixels of a tile whose centres lie inside a rectangle with a value. A rectangle smaller than one pixel still fills the pixel under its centre, so it stays visible on coarse tiles. */
+/** Select the pixels of a tile whose centres lie inside a rectangle, in a mask from drawSelectionMask. A rectangle smaller than one pixel still selects the pixel under its centre, so it stays visible on coarse tiles. */
 export function fillRectangle(
-  values: Float32Array,
+  selected: Uint8Array,
   width: number,
   height: number,
   bounds: Bounds,
   rectangle: Bounds,
-  value: number,
 ): void {
   const [left, , right, top] = bounds;
   const pixelSize = (right - left) / width;
@@ -554,15 +548,15 @@ export function fillRectangle(
     row1 = row0 + 1;
   }
   for (let row = Math.max(row0, 0); row < Math.min(row1, height); row++) {
-    values.fill(
-      value,
+    selected.fill(
+      1,
       row * width + Math.max(col0, 0),
       row * width + Math.min(col1, width),
     );
   }
 }
 
-/** Return for each pixel of a tile the time it was selected (0 for a pixel outside the selection), row by row from the top-left pixel. A pixel is selected when its centre lies inside a drawn polygon or a selected cell. */
+/** Return 1 for each pixel of a tile that is selected (0 for the others), row by row from the top-left pixel. A pixel is selected when its centre lies inside a drawn polygon or a selected cell. */
 export function drawSelectionMask(
   polygons: DrawnPolygon[],
   cells: Cells,
@@ -570,8 +564,8 @@ export function drawSelectionMask(
   bounds: Bounds,
   width: number,
   height: number,
-): Float32Array {
-  const values = new Float32Array(width * height);
+): Uint8Array {
+  const selected = new Uint8Array(width * height);
   const [left, bottom, right, top] = bounds;
   const pixelSize = (right - left) / width;
   if (polygons.length > 0) {
@@ -591,7 +585,7 @@ export function drawSelectionMask(
       -left / pixelSize,
       top / pixelSize,
     );
-    for (const { ring, time } of polygons) {
+    for (const { ring } of polygons) {
       context.clearRect(left, bottom, right - left, top - bottom);
       context.beginPath();
       for (const [x, y] of ring) {
@@ -602,14 +596,14 @@ export function drawSelectionMask(
       // least half of it is covered, about where its centre lies
       const coverage = context.getImageData(0, 0, width, height).data;
       for (let pixel = 0; pixel < width * height; pixel++) {
-        if (coverage[4 * pixel + 3] >= 128 && values[pixel] === 0) {
-          values[pixel] = time;
+        if (coverage[4 * pixel + 3] >= 128) {
+          selected[pixel] = 1;
         }
       }
     }
   }
   for (const [level, levelCells] of cells) {
-    for (const [index, time] of levelCells) {
+    for (const index of levelCells.keys()) {
       const cell = getCellBounds(metadata, level, index);
       // Skip cells beside the tile
       if (
@@ -618,25 +612,9 @@ export function drawSelectionMask(
         cell[1] < top &&
         cell[3] > bottom
       ) {
-        fillRectangle(values, width, height, bounds, cell, time);
+        fillRectangle(selected, width, height, bounds, cell);
       }
     }
   }
-  return values;
-}
-
-/** Select the highlighted pixels of a tile that aren't selected yet at the time of a similar selection, each a little later than the time so they rise one after the other. */
-export function addSimilarPixels(
-  selectedAt: Float32Array,
-  highlighted: Uint8Array,
-  time: number,
-): void {
-  for (let pixel = 0; pixel < selectedAt.length; pixel++) {
-    if (highlighted[pixel] === 1 && selectedAt[pixel] === 0) {
-      // A delay that looks random but is the same each time the tile's mask is drawn
-      // (Knuth's multiplicative hash of the pixel's place)
-      const delay = ((pixel * 2654435761) % 1000) / 1000;
-      selectedAt[pixel] = time + delay * SIMILAR_RISE_SPREAD_S;
-    }
-  }
+  return selected;
 }

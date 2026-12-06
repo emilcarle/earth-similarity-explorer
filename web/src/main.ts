@@ -130,9 +130,6 @@ import {
   POLYGON_CURSOR,
   SEARCH_HINT_S,
   SELECTION_LABEL_MAX,
-  SELECTION_LIFT_PX,
-  SELECTION_RISE_S,
-  SIMILAR_RISE_SPREAD_S,
   SLIDER_GLIDE_MS,
   SLIDER_SHARE_POSITIONS,
   TILE_FADE_S,
@@ -183,14 +180,14 @@ type PreviousSearch = {
   rampTop: number;
 };
 
-/** A code tile's selection mask, drawn in a worker and kept on the GPU, with its values kept so clicked cells can be written into it. */
+/** A code tile's selection mask, drawn in a worker and kept on the GPU, with its pixels kept so clicked cells can be written into it. */
 type SelectionMask = {
   tile: CodeTile;
   bounds: Bounds;
   // Null until the first drawing arrives, and the time it arrived (seconds on the page's
-  // clock), from which the tile's raised pixels fade in
+  // clock), from which the tile's selection fades in
   texture: Texture | null;
-  values: Float32Array | null;
+  selected: Uint8Array | null;
   readyAt: number;
   // The number of the latest drawing asked for, and of the latest that arrived
   requested: number;
@@ -323,8 +320,6 @@ async function main(): Promise<void> {
   let parts: SelectionPart[] = [];
   let draft: Ring | null = null;
   let selectionVersion = 0;
-  // The time until which selected pixels are still rising or sinking
-  let liftsUntil = 0;
   // Which pixels of each code tile are selected and when, by the tile's key, for the tiles
   // drawn since the selection first reached them. Every drawing asked of a worker gets the
   // next number, so an older one that arrives late is dropped.
@@ -573,10 +568,6 @@ async function main(): Promise<void> {
       retire(previous.stage2Texture);
       previous = null;
     }
-    // Free the masks once sunk pixels lie flat and nothing is selected any more
-    if (now > liftsUntil && !hasSelection() && selectionMasks.size > 0) {
-      clearMasks();
-    }
     // The textures retired before this redraw are free to go once it has set new layers
     const freed = retired;
     retired = [];
@@ -584,13 +575,7 @@ async function main(): Promise<void> {
     for (const texture of freed) {
       texture.destroy();
     }
-    if (
-      transition ||
-      previous ||
-      now < liftsUntil ||
-      now < fadesUntil ||
-      retired.length > 0
-    ) {
+    if (transition || previous || now < fadesUntil || retired.length > 0) {
       animate();
     }
   }
@@ -717,51 +702,27 @@ async function main(): Promise<void> {
           return;
         }
         mask.drawn = number;
-        mergeMask(device, mask, fresh);
+        showMask(device, mask, fresh);
         animate();
       })
       .catch(onError);
   }
 
-  /** Put a fresh drawing of a tile's selection into its mask. A pixel still selected keeps its time, a pixel no longer selected sinks from now on, and a newly selected pixel takes its time from the drawing. */
-  function mergeMask(
+  /** Show a fresh drawing of a tile's selection in its mask, in place of the drawing before it. The first drawing fades in. */
+  function showMask(
     readyDevice: Device,
     mask: SelectionMask,
-    fresh: Float32Array,
+    selected: Uint8Array,
   ): void {
-    const now = clock();
-    const values = mask.values;
-    if (!values) {
-      mask.values = fresh;
-      mask.readyAt = now;
-      fadesUntil = Math.max(fadesUntil, now + TILE_FADE_S);
-      uploadMask(readyDevice, mask, fresh);
-      return;
-    }
-    for (let pixel = 0; pixel < fresh.length; pixel++) {
-      // A negative time tells the GPU that a pixel sinks from then on
-      const old = values[pixel];
-      if (fresh[pixel] > 0 && old <= 0) {
-        values[pixel] = fresh[pixel];
-      } else if (fresh[pixel] === 0 && old > 0) {
-        values[pixel] = -now;
-      }
-    }
-    uploadMask(readyDevice, mask, values);
-  }
-
-  /** Hand a mask's values to the GPU. */
-  function uploadMask(
-    readyDevice: Device,
-    mask: SelectionMask,
-    values: Float32Array,
-  ): void {
+    mask.selected = selected;
     if (mask.texture) {
-      mask.texture.writeData(values);
+      mask.texture.writeData(selected);
       return;
     }
     const size = metadata.tile_size_px;
-    mask.texture = createSelectionMask(readyDevice, values, size, size);
+    mask.texture = createSelectionMask(readyDevice, selected, size, size);
+    mask.readyAt = clock();
+    fadesUntil = Math.max(fadesUntil, mask.readyAt + TILE_FADE_S);
   }
 
   /** Return a tile's selection mask, and start drawing it the first time the tile is drawn with a selection that reaches it. Null while nothing of the selection reaches the tile. */
@@ -779,7 +740,7 @@ async function main(): Promise<void> {
       tile,
       bounds,
       texture: null,
-      values: null,
+      selected: null,
       readyAt: Number.POSITIVE_INFINITY,
       requested: 0,
       drawn: 0,
@@ -798,16 +759,16 @@ async function main(): Promise<void> {
     }
   }
 
-  /** Write a newly selected cell into the masks it reaches, so it rises in this frame. A mask whose drawing is still on its way is drawn again, so the drawing includes the cell. */
-  function writeIntoMasks(cell: Bounds, time: number): void {
+  /** Write a newly selected cell into the masks it reaches, so it shows in this frame. A mask whose drawing is still on its way is drawn again, so the drawing includes the cell. */
+  function writeIntoMasks(cell: Bounds): void {
     const size = metadata.tile_size_px;
     for (const mask of selectionMasks.values()) {
       if (!overlaps(mask.bounds, cell)) {
         continue;
       }
-      if (mask.values && device) {
-        fillRectangle(mask.values, size, size, mask.bounds, cell, time);
-        uploadMask(device, mask, mask.values);
+      if (mask.selected && mask.texture) {
+        fillRectangle(mask.selected, size, size, mask.bounds, cell);
+        mask.texture.writeData(mask.selected);
       }
       if (mask.drawn !== mask.requested) {
         requestMask(mask);
@@ -815,12 +776,13 @@ async function main(): Promise<void> {
     }
   }
 
-  /** Note a change of the selection: count its parts again, keep animating while pixels rise or sink, and show it. */
+  /** Note a change of the selection: count its parts again, free the masks once nothing is selected, and show it. */
   function changeSelection(): void {
     selectionVersion++;
     parts = findSelectionParts(polygons, cells, metadata);
-    liftsUntil =
-      clock() + SELECTION_RISE_S + (similar ? SIMILAR_RISE_SPREAD_S : 0) + 0.4;
+    if (!hasSelection()) {
+      clearMasks();
+    }
     showControls();
     animate();
   }
@@ -926,7 +888,6 @@ async function main(): Promise<void> {
     const props = {
       ...getSearchProps(now),
       emptyMask,
-      now,
       accentColor: VIEW_ACCENTS[mapView],
       heatmap: mapView === "heatmap",
       // The heatmap's ramp ends at the similarity of the smallest share the slider offers
@@ -949,7 +910,7 @@ async function main(): Promise<void> {
           drawnMasks.add(mask);
         }
       }
-      // The raised pixels fade in when the tile's own mask arrives
+      // The selection fades in when the tile's own mask arrives
       const own = masks[4];
       return {
         ...props,
@@ -1150,12 +1111,12 @@ async function main(): Promise<void> {
       showMapLabels([]);
       return;
     }
-    // The label points at the raised top of the selection, a lift above the ground
+    // The label points at the top of the selection
     const candidates = parts.map((part, i) => {
       const [x, y] = currentViewport.project([part.top[0], part.top[1], 0]);
       return {
         x,
-        y: y - SELECTION_LIFT_PX,
+        y,
         text: `Selection ${i + 1}`,
         part,
         i,
@@ -1430,7 +1391,7 @@ async function main(): Promise<void> {
 
   /** Act on a click with the pixel tool, and return whether the selection changed. A click on a selected cell removes it, a click inside a drawn polygon removes the polygon, and a click elsewhere in the area selects the full-resolution pixel under it. A click replaces a similar selection. */
   function clickPixel(point: [number, number]): boolean {
-    // The similar selection's pixels sink, except the one the click selects
+    // A click replaces a similar selection
     const replaced = similar !== null;
     if (replaced) {
       similar = null;
@@ -1442,7 +1403,6 @@ async function main(): Promise<void> {
       point,
     );
     if (clicked) {
-      // The cell's pixels sink unless another part of the selection still covers them
       cells.get(clicked.level)?.delete(clicked.index);
       redrawMasks(getCellBounds(metadata, clicked.level, clicked.index));
     } else if (polygonIndex >= 0) {
@@ -1451,9 +1411,8 @@ async function main(): Promise<void> {
       redrawMasks(getRingBounds([removed.ring]));
     } else {
       const index = isInArea(point) ? findCell(metadata, 0, point) : null;
-      const now = clock();
-      if (index !== null && addCell(cells, metadata, 0, index, now)) {
-        writeIntoMasks(getCellBounds(metadata, 0, index), now);
+      if (index !== null && addCell(cells, metadata, 0, index, clock())) {
+        writeIntoMasks(getCellBounds(metadata, 0, index));
       } else if (!replaced) {
         return false;
       }
@@ -1503,14 +1462,12 @@ async function main(): Promise<void> {
     searchSelection();
   }
 
-  /** Remove the selection, which sinks back onto the map, and its highlight. */
+  /** Remove the selection and its highlight. */
   function clearSelection(): void {
     polygons = [];
     cells = new Map();
     similar = null;
     draft = null;
-    // Every selected pixel sinks from now on
-    redrawMasks(null);
     selectedPoint = -1;
     if (searchHint === "shown") {
       searchHint = "done";
@@ -1545,9 +1502,9 @@ async function main(): Promise<void> {
       if (searchNumber !== latestSearch) {
         return;
       }
-      // The highlight rises as it looked when the button was pressed, and replaces the
-      // polygons and cells, whose pixels sink unless the highlight holds them
-      similar = { scores: current.scores, threshold, time: clock() };
+      // The highlight as it looked when the button was pressed replaces the polygons and
+      // cells
+      similar = { scores: current.scores, threshold };
       similarShare = share;
       polygons = [];
       cells = new Map();
@@ -1958,7 +1915,7 @@ async function main(): Promise<void> {
         readyDevice,
         new Uint16Array(metadata.stage2_codes),
       );
-      emptyMask = createSelectionMask(readyDevice, new Float32Array(1), 1, 1);
+      emptyMask = createSelectionMask(readyDevice, new Uint8Array(1), 1, 1);
       emptyPositions = createPositionTexture(readyDevice, new Uint16Array(3));
     },
     {

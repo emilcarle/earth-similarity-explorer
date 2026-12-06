@@ -15,20 +15,13 @@ import {
   SELECTED_GLOW_OPACITY,
   SELECTED_GLOW_PX,
   SELECTED_OPACITY,
-  SELECTED_SHADOW_OPACITY,
-  SELECTED_SHADOW_PX,
-  SELECTION_LIFT_MAX_PX,
-  SELECTION_LIFT_PX,
-  SELECTION_RISE_S,
-  SELECTION_SIDE_BRIGHTNESS,
 } from "./settings";
 
 // A layer extension adds GPU code to an existing deck.gl layer. This one makes a BitmapLayer
 // of a code tile draw each pixel by its similarity to the query. A new search's highlight
-// fades in over the previous one. Selected pixels rise from the map as small raised blocks
-// in the accent, each from the time it was selected, with a glow around their tops and a
-// shadow below them. The GPU reads the selection masks of the tile and of the eight tiles
-// around it, so a raised pixel next to a tile's edge also shows on the tile beside it.
+// fades in over the previous one. Selected pixels show in the accent with a glow around
+// them. The GPU reads the selection masks of the tile and of the eight tiles around it, so
+// the glow of a selected pixel next to a tile's edge also shows on the tile beside it.
 
 /** The extra props a layer with this extension takes. */
 export type CodeExtensionProps = {
@@ -50,21 +43,18 @@ export type CodeExtensionProps = {
   previousSearched: boolean;
   // How far the latest highlight has faded in over the previous one (0 to 1)
   fade: number;
-  // The time each pixel was selected, from createSelectionMask, for the tile of this
-  // layer's texture and the eight tiles around it, row by row from the north-west one (so
-  // the tile's own is the fifth). Null for a tile without a mask. A negative time is when
-  // the pixel was deselected, and 0 marks a pixel that isn't selected.
+  // Which pixels are selected, from createSelectionMask, for the tile of this layer's
+  // texture and the eight tiles around it, row by row from the north-west one (so the
+  // tile's own is the fifth). Null for a tile without a mask.
   selectionMasks: (Texture | null)[];
   // Opacity of what the layer shows of the area (0 to 1), which fades the map in and out,
-  // and of the raised pixels on top of that, which fade in when the tile's mask arrives.
+  // and of the selection on top of that, which fades in when the tile's mask arrives.
   // The cover outside the area stays opaque, so the imagery there never shows.
   contentOpacity: number;
   selectionOpacity: number;
   // A texture of one empty pixel, bound in place of a missing selection mask, since the
   // GPU needs a texture in every slot
   emptyMask: Texture | null;
-  // The current time in seconds since the page loaded, on the same clock as the mask
-  now: number;
   // The view's accent colour (red, green, blue from 0 to 255)
   accentColor: [number, number, number];
   // Whether the heatmap colours the highlighted pixels by their similarity, from the
@@ -91,7 +81,6 @@ type CodeUniforms = {
   rampTop: number;
   previousRampTop: number;
   fade: number;
-  now: number;
   stage1ScoreBound: number;
   stage2ScoreBound: number;
   inverseLengthMin: number;
@@ -140,7 +129,6 @@ layout(std140) uniform codesUniforms {
   float rampTop;
   float previousRampTop;
   float fade;
-  float now;
   float stage1ScoreBound;
   float stage2ScoreBound;
   float inverseLengthMin;
@@ -155,18 +143,18 @@ layout(std140) uniform codesUniforms {
 } codes;
 
 uniform sampler2D codes_tileTexture;
+// Integer textures have no default precision in a fragment shader.
 // The selection masks of the tile and of the eight tiles around it, row by row from the
 // north-west one
-uniform sampler2D codes_mask0;
-uniform sampler2D codes_mask1;
-uniform sampler2D codes_mask2;
-uniform sampler2D codes_mask3;
-uniform sampler2D codes_mask4;
-uniform sampler2D codes_mask5;
-uniform sampler2D codes_mask6;
-uniform sampler2D codes_mask7;
-uniform sampler2D codes_mask8;
-// Integer textures have no default precision in a fragment shader
+uniform highp usampler2D codes_mask0;
+uniform highp usampler2D codes_mask1;
+uniform highp usampler2D codes_mask2;
+uniform highp usampler2D codes_mask3;
+uniform highp usampler2D codes_mask4;
+uniform highp usampler2D codes_mask5;
+uniform highp usampler2D codes_mask6;
+uniform highp usampler2D codes_mask7;
+uniform highp usampler2D codes_mask8;
 uniform highp usampler2D codes_stage1Scores;
 uniform highp usampler2D codes_stage2Scores;
 uniform highp usampler2D codes_previousStage1Scores;
@@ -206,19 +194,19 @@ float codes_similarity(ivec2 pixel, int id, highp usampler2D stage1Scores, highp
   ) * inverseLength;
 }
 
-// The time a pixel was selected, read from a mask. The empty mask of one pixel stands in
-// for a tile without a mask, whose pixels are not selected (0).
-float codes_readMask(sampler2D mask, ivec2 pixel) {
-  return textureSize(mask, 0).x == 1 ? 0.0 : texelFetch(mask, pixel, 0).r;
+// Whether a pixel is selected in a mask. The empty mask of one pixel stands in for a
+// tile without a mask, whose pixels are not selected.
+bool codes_readMask(highp usampler2D mask, ivec2 pixel) {
+  return textureSize(mask, 0).x > 1 && texelFetch(mask, pixel, 0).r == 1u;
 }
 
-// The time a tile pixel was selected. A pixel beyond the tile's edges lies on the tile
+// Whether a tile pixel is selected. A pixel beyond the tile's edges lies on the tile
 // beside it (one tile away at most), whose mask holds it at the same place less a tile's
 // width or height.
-float codes_selectedAt(ivec2 pixel, ivec2 size) {
+bool codes_isSelected(ivec2 pixel, ivec2 size) {
   ivec2 side = ivec2(floor(vec2(pixel) / vec2(size)));
   if (any(lessThan(side, ivec2(-1))) || any(greaterThan(side, ivec2(1)))) {
-    return 0.0;
+    return false;
   }
   ivec2 inside = pixel - side * size;
   switch ((side.y + 1) * 3 + side.x + 1) {
@@ -232,24 +220,6 @@ float codes_selectedAt(ivec2 pixel, ivec2 size) {
     case 7: return codes_readMask(codes_mask7, inside);
     default: return codes_readMask(codes_mask8, inside);
   }
-}
-
-// How many screen pixels a tile pixel stands above the map, or -1 for a pixel that is
-// neither selected nor still sinking
-float codes_lift(ivec2 pixel, ivec2 size) {
-  float selectedAt = codes_selectedAt(pixel, size);
-  if (selectedAt == 0.0) {
-    return -1.0;
-  }
-  float progress = clamp((codes.now - abs(selectedAt)) / ${SELECTION_RISE_S.toFixed(3)}, 0.0, 1.0);
-  // A selected pixel (positive time) rises and overshoots a little before it settles
-  // (ease out back)
-  if (selectedAt > 0.0) {
-    float t = progress - 1.0;
-    return (1.0 + 2.0 * t * t * t + 1.0 * t * t) * ${SELECTION_LIFT_PX.toFixed(1)};
-  }
-  // A deselected pixel (negative time) sinks faster and faster until it lies on the map
-  return progress < 1.0 ? (1.0 - progress * progress) * ${SELECTION_LIFT_PX.toFixed(1)} : -1.0;
 }
 
 // The heatmap's colour at t from 0 (the threshold) to 1 (the ramp's top), between the
@@ -339,7 +309,7 @@ const codesModule = {
           }
           shown = max(shown, codes_AREA);
           previousShown = max(previousShown, codes_AREA);
-          if (codes.masked == 1 && codes_selectedAt(pixel, size) > 0.0) {
+          if (codes.masked == 1 && codes_isSelected(pixel, size)) {
             selectedInside = true;
           }
           if (codes.searched == 1) {
@@ -369,72 +339,28 @@ const codesModule = {
         shownColor.a *= codes.contentOpacity;
       }
       vec4 selectionColor = vec4(0.0);
-      if (codes.masked == 1) {
-        // Look down the screen for a raised pixel whose block covers this screen pixel.
-        // The block of a pixel lifted by h stands from its own place up to h screen pixels
-        // above it. The block with the lowest base lies nearest the camera and hides the
-        // others, so the search starts there.
-        bool raised = false;
-        bool top = false;
-        for (int step = ${SELECTION_LIFT_MAX_PX}; step >= 0; step--) {
-          float lift = codes_lift(ivec2(floor(position - screenUp * float(step))), size);
-          if (lift >= 0.0 && lift >= float(step) - 0.5) {
-            raised = true;
-            // The block's top is its last screen pixel up, its side the rest
-            top = float(step) > lift - 1.0;
-            break;
-          }
-        }
-        // A selected pixel smaller than a screen pixel shows as a top
-        if (!raised && selectedInside) {
-          raised = true;
-          top = true;
-        }
-        if (raised) {
-          selectionColor = top
-            ? vec4(codes.accentColor.rgb, ${SELECTED_OPACITY.toFixed(3)})
-            : vec4(codes.accentColor.rgb * ${SELECTION_SIDE_BRIGHTNESS.toFixed(3)}, 0.95);
-        } else if (shown != codes_OUTSIDE) {
-          // Darken the map just below raised pixels as a shadow, longer and darker the
-          // higher they stand, fading with the distance in screen pixels. The nearest
-          // raised pixel above casts the shadow, so the search stops there.
-          float shadow = 0.0;
-          for (int step = 1; step <= ${SELECTED_SHADOW_PX}; step++) {
-            float lift = codes_lift(ivec2(floor(position + screenUp * float(step))), size);
-            if (lift > 0.0) {
-              shadow = lift / ${SELECTION_LIFT_PX.toFixed(1)} * (1.0 - float(step - 1) / ${SELECTED_SHADOW_PX}.0);
-              break;
+      if (selectedInside) {
+        selectionColor = vec4(codes.accentColor.rgb, ${SELECTED_OPACITY.toFixed(3)});
+      } else if (codes.masked == 1 && shown != codes_OUTSIDE) {
+        // Light the map around selected pixels in the accent as a glow, fading with the
+        // distance in screen pixels. The search runs outward in rings of eight directions,
+        // 45 degrees apart, and stops at the first ring that meets a selected pixel.
+        const vec2 directions[8] = vec2[8](
+          vec2(1.0, 0.0), vec2(0.7071, 0.7071), vec2(0.0, 1.0), vec2(-0.7071, 0.7071),
+          vec2(-1.0, 0.0), vec2(-0.7071, -0.7071), vec2(0.0, -1.0), vec2(0.7071, -0.7071)
+        );
+        float glow = 0.0;
+        for (int step = 1; step <= ${SELECTED_GLOW_PX} && glow == 0.0; step++) {
+          for (int direction = 0; direction < 8; direction++) {
+            vec2 offset = (screenRight * directions[direction].x + screenUp * directions[direction].y) * float(step);
+            if (codes_isSelected(ivec2(floor(position + offset)), size)) {
+              glow = 1.0 - float(step - 1) / ${SELECTED_GLOW_PX}.0;
             }
           }
-          // Light the map around the tops of raised pixels in the accent as a glow, fading
-          // with the distance in screen pixels. A top lies a full lift above its pixel. The
-          // search runs outward in rings of eight directions, 45 degrees apart, and stops
-          // after the first ring that meets a raised pixel, since farther ones glow less.
-          const vec2 directions[8] = vec2[8](
-            vec2(1.0, 0.0), vec2(0.7071, 0.7071), vec2(0.0, 1.0), vec2(-0.7071, 0.7071),
-            vec2(-1.0, 0.0), vec2(-0.7071, -0.7071), vec2(0.0, -1.0), vec2(0.7071, -0.7071)
-          );
-          vec2 topOffset = position - screenUp * ${SELECTION_LIFT_PX.toFixed(1)};
-          float glow = 0.0;
-          for (int step = 1; step <= ${SELECTED_GLOW_PX}; step++) {
-            for (int direction = 0; direction < 8; direction++) {
-              vec2 offset = (screenRight * directions[direction].x + screenUp * directions[direction].y) * float(step);
-              float lift = codes_lift(ivec2(floor(topOffset + offset)), size);
-              if (lift >= 0.0) {
-                glow = max(glow, max(lift / ${SELECTION_LIFT_PX.toFixed(1)}, 0.3) * (1.0 - float(step - 1) / ${SELECTED_GLOW_PX}.0));
-              }
-            }
-            if (glow > 0.0) {
-              break;
-            }
-          }
-          selectionColor = codes_over(
-            vec4(codes.accentColor.rgb, glow * ${SELECTED_GLOW_OPACITY.toFixed(3)}),
-            vec4(0.0, 0.0, 0.0, shadow * ${SELECTED_SHADOW_OPACITY.toFixed(3)})
-          );
         }
-        selectionColor.a *= codes.contentOpacity * codes.selectionOpacity;
+        selectionColor = vec4(codes.accentColor.rgb, glow * ${SELECTED_GLOW_OPACITY.toFixed(3)});
       }
+      selectionColor.a *= codes.contentOpacity * codes.selectionOpacity;
       // The selection lies over the highlight, and over the cover outside the area
       color = codes_over(selectionColor, shownColor);
     `,
@@ -449,7 +375,6 @@ const codesModule = {
     rampTop: "f32",
     previousRampTop: "f32",
     fade: "f32",
-    now: "f32",
     stage1ScoreBound: "f32",
     stage2ScoreBound: "f32",
     inverseLengthMin: "f32",
@@ -492,7 +417,6 @@ export class CodeExtension extends LayerExtension {
     contentOpacity: 1,
     selectionOpacity: 1,
     emptyMask: null,
-    now: 0,
     accentColor: [255, 255, 255],
     heatmap: false,
     rampTop: Number.POSITIVE_INFINITY,
@@ -524,7 +448,6 @@ export class CodeExtension extends LayerExtension {
       contentOpacity,
       selectionOpacity,
       emptyMask,
-      now,
       accentColor,
       heatmap,
       rampTop,
@@ -564,7 +487,6 @@ export class CodeExtension extends LayerExtension {
         rampTop,
         previousRampTop,
         fade,
-        now,
         stage1ScoreBound: release.stage1_score_bound,
         stage2ScoreBound: release.stage2_score_bound,
         inverseLengthMin: release.inverse_length_min,
@@ -585,23 +507,23 @@ export class CodeExtension extends LayerExtension {
   }
 }
 
-/** Put the time each pixel of a tile was selected (row by row from the top-left pixel) into a texture that the GPU reads pixel by pixel. */
+/** Put which pixels of a tile are selected (1 or 0, row by row from the top-left pixel) into a texture that the GPU reads pixel by pixel. */
 export function createSelectionMask(
   device: Device,
-  selectedAt: Float32Array,
+  selected: Uint8Array,
   width: number,
   height: number,
 ): Texture {
-  // One 32-bit float per texel (r32float), without mipmaps or filtering, so each texel
+  // One unsigned byte per texel (r8uint), without mipmaps or filtering, so each texel
   // stays one pixel
   const texture = device.createTexture({
-    format: "r32float",
+    format: "r8uint",
     width,
     height,
     mipLevels: 1,
     sampler: { minFilter: "nearest", magFilter: "nearest" },
   });
-  texture.writeData(selectedAt);
+  texture.writeData(selected);
   return texture;
 }
 

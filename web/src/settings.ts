@@ -91,18 +91,6 @@ export const BREAK_FLASH_STAGGER_MS = 90;
 export const CLICK_MAX_MOVE_PX = 5;
 // A click this close to the first vertex (in screen pixels) closes the polygon
 export const POLYGON_CLOSE_PX = 12;
-// Selected pixels rise this many screen pixels above the map within this time, and sink
-// back within the same time when they are deselected
-export const SELECTION_LIFT_PX = 6;
-export const SELECTION_RISE_S = 0.42;
-// The pixels of a search's highlight that Select similar makes the selection rise one
-// after the other within this time
-export const SIMILAR_RISE_SPREAD_S = 0.3;
-// The sides of a raised pixel take the accent darkened to this share of its brightness
-export const SELECTION_SIDE_BRIGHTNESS = 0.45;
-// A raised pixel stands at most this many screen pixels high, its lift with the rise's
-// overshoot
-export const SELECTION_LIFT_MAX_PX = Math.ceil(SELECTION_LIFT_PX * 1.15);
 // At most this many selections get a label on the map, the largest ones
 export const SELECTION_LABEL_MAX = 12;
 // A label is left out when a larger selection's label lies closer than this, its
@@ -202,14 +190,10 @@ export const VIEW_ACCENTS: Record<ViewName, [number, number, number]> = {
 // selected pixels (the clicked code pair or the pixels inside the drawn polygons)
 export const HIGHLIGHT_OPACITY = 0.5;
 export const SELECTED_OPACITY = 0.8;
-// The selected pixels seem to float above the map. A glow in the accent reaches this many
-// screen pixels around them, and a shadow this many screen pixels below them.
+// A glow in the accent reaches this many screen pixels around the selected pixels, with
+// this opacity (0 to 1) right next to them
 export const SELECTED_GLOW_PX = 6;
-export const SELECTED_SHADOW_PX = 10;
-// Strongest opacity (0 to 1) of the glow and of the shadow, right next to the selected
-// pixels
 export const SELECTED_GLOW_OPACITY = 0.6;
-export const SELECTED_SHADOW_OPACITY = 0.7;
 // The cloud's highlighted points mix their true colour with this much of the accent (0 to
 // 1). The cloud has no imagery under its points, so its highlight is a tint.
 export const CLOUD_HIGHLIGHT_MIX = 0.7;

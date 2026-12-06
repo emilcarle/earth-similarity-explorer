@@ -33,7 +33,7 @@ export type WorkerTasks = {
       bounds: Bounds;
       metadata: ReleaseMetadata;
     };
-    output: Float32Array;
+    output: Uint8Array;
   };
 };
 
