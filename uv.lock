@@ -932,22 +932,16 @@ wheels = [
 name = "earth-similarity-explorer"
 version = "0.1.0"
 source = { editable = "." }
+default-groups = ["dev", "pipeline"]
 dependencies = [
-    { name = "earthengine-api" },
-    { name = "faiss-cpu" },
     { name = "fastapi" },
     { name = "geojson-pydantic" },
-    { name = "google-auth" },
     { name = "numpy" },
     { name = "obstore" },
-    { name = "pandas" },
     { name = "pillow" },
-    { name = "pyarrow" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
-    { name = "pyyaml" },
     { name = "rasterio" },
-    { name = "requests" },
     { name = "scipy" },
     { name = "shapely" },
     { name = "uvicorn" },
@@ -968,24 +962,26 @@ dev = [
     { name = "types-pyyaml" },
     { name = "types-shapely" },
 ]
+pipeline = [
+    { name = "earthengine-api" },
+    { name = "faiss-cpu" },
+    { name = "google-auth" },
+    { name = "pandas" },
+    { name = "pyarrow" },
+    { name = "pyyaml" },
+    { name = "requests" },
+]
 
 [package.metadata]
 requires-dist = [
-    { name = "earthengine-api", specifier = ">=1.7.53" },
-    { name = "faiss-cpu", specifier = ">=1.16.0" },
     { name = "fastapi", specifier = ">=0.165.0" },
     { name = "geojson-pydantic", specifier = ">=2.2.0" },
-    { name = "google-auth", specifier = ">=2.63.1" },
     { name = "numpy", specifier = ">=2.5.5" },
     { name = "obstore", specifier = ">=0.12.1" },
-    { name = "pandas", specifier = ">=3.1.1" },
     { name = "pillow", specifier = ">=13.0.0" },
-    { name = "pyarrow", specifier = ">=26.0.1" },
     { name = "pydantic", specifier = ">=2.14.4" },
     { name = "pydantic-settings", specifier = ">=2.16.3" },
-    { name = "pyyaml", specifier = ">=6.0.4" },
     { name = "rasterio", specifier = ">=1.5.2" },
-    { name = "requests", specifier = ">=2.34.2" },
     { name = "scipy", specifier = ">=1.18.1" },
     { name = "shapely", specifier = ">=2.2.0" },
     { name = "uvicorn", specifier = ">=0.54.0" },
@@ -1005,6 +1001,15 @@ dev = [
     { name = "ty", specifier = ">=0.0.107" },
     { name = "types-pyyaml", specifier = ">=6.0.12.20261122" },
     { name = "types-shapely", specifier = ">=2.2.0.20261122" },
+]
+pipeline = [
+    { name = "earthengine-api", specifier = ">=1.7.53" },
+    { name = "faiss-cpu", specifier = ">=1.16.0" },
+    { name = "google-auth", specifier = ">=2.63.1" },
+    { name = "pandas", specifier = ">=3.1.1" },
+    { name = "pyarrow", specifier = ">=26.0.1" },
+    { name = "pyyaml", specifier = ">=6.0.4" },
+    { name = "requests", specifier = ">=2.34.2" },
 ]
 
 [[package]]
