@@ -16,10 +16,10 @@
 
     <!-- The three views, each with its own accent colour -->
     <nav id="views" class="panel" aria-label="View">
-      <span id="view-name" class="mono">Imagery</span>
-      <button class="icon has-tip" type="button" data-view="imagery" aria-pressed="true" aria-label="Imagery">
+      <span id="view-name" class="mono">True Colour Imagery</span>
+      <button class="icon has-tip" type="button" data-view="imagery" aria-pressed="true" aria-label="True Colour Imagery">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7l6-3 6 3 6-3v13l-6 3-6-3-6 3z M9 4v13M15 7v13" /></svg>
-        <span class="tip">Imagery view</span>
+        <span class="tip">True Colour Imagery</span>
       </button>
       <button class="icon has-tip" type="button" data-view="heatmap" aria-pressed="false" aria-label="Heatmap">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke-opacity=".4" /><circle cx="12" cy="12" r="5.5" stroke-opacity=".7" /><circle cx="12" cy="12" r="2" fill="currentColor" /></svg>
@@ -37,20 +37,40 @@
       <div><span>Less similar</span><span>More similar</span></div>
     </div>
 
-    <!-- Shown until the first search, pointing at the draw button -->
+    <!-- Where the cloud's points come from, in place of the legend while the cloud is shown -->
+    <fieldset id="cloud-source" class="panel mono" aria-label="Points of the cloud" hidden>
+      <span>Points from</span>
+      <div class="segments">
+        <button type="button" data-source="selection" aria-pressed="false">Selection</button>
+        <button type="button" data-source="view" aria-pressed="true">View</button>
+      </div>
+    </fieldset>
+
+    <!-- Shown until the first search, pointing at the brush -->
     <div id="hint" class="panel">
       <span class="beat"></span>
-      <span><strong>Click anywhere on the map</strong> to find places like it, or <strong>draw a polygon</strong> around an area.</span>
+      <span><strong>Click or paint</strong> on the map to find places like it, or <strong>draw a polygon</strong>. <span class="keys">Space + drag pans · right-drag tilts</span></span>
     </div>
+
+    <!-- The category search, centred above the dock. It has no search behind it yet. -->
+    <section id="search" class="panel" aria-label="Search by category" hidden>
+      <div class="search-field">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="M16 16l4.5 4.5" /></svg>
+        <input id="search-input" type="search" placeholder="Search for a category…" autocomplete="off" aria-label="Category" />
+        <kbd class="mono">Esc</kbd>
+      </div>
+      <ul id="search-results" aria-label="Categories"></ul>
+      <p id="search-empty" class="mono" hidden>No category matches</p>
+    </section>
 
     <!-- Errors, shown for a few seconds -->
     <div id="toast" class="panel" role="status" aria-live="polite" hidden></div>
 
     <section id="about" class="panel" aria-labelledby="about-heading" hidden>
       <h2 id="about-heading">About this map</h2>
-      <p>Every 10 m pixel of Upper Bavaria carries 64 numbers that describe its surface through the year, from Google's AlphaEarth satellite embeddings of 2024. Click a place or draw polygons, and the map highlights the places whose numbers are most alike.</p>
-      <p>The slider sets how much of the area to highlight, the most similar places first. Marks above it point out natural breaks between levels of similarity. The heatmap colours the highlighted places by how similar they are.</p>
-      <p>The cloud places the pixels of your polygons, or of the view, by the three directions in which they differ most (a principal component analysis). Points close together in the cloud are often similar, but not always, since three directions keep only part of the 64 numbers.</p>
+      <p>Every 10 m pixel of Upper Bavaria carries 64 numbers that describe its surface through the year, from Google's AlphaEarth satellite embeddings of 2024. Click or paint places, or draw polygons, and the map highlights the places whose numbers are most alike.</p>
+      <p>The slider sets how much of the total area to highlight, the most similar places first. Marks above it point out natural breaks between levels of similarity. The heatmap colours the highlighted places by how similar they are.</p>
+      <p>The cloud places the pixels of your selection, or of the view, by the three directions in which they differ most (a principal component analysis). Points close together in the cloud are often similar, but not always, since three directions keep only part of the 64 numbers.</p>
       <p class="sources">Imagery <a href="https://cloudless.eox.at">EOxCloudless</a> by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2024). Embeddings from the AlphaEarth Foundations Satellite Embedding dataset, produced by Google and Google DeepMind. Boundary © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors.</p>
     </section>
 
@@ -58,17 +78,31 @@
       <div id="loading" aria-hidden="true"></div>
       <!-- What the search or the cloud is based on -->
       <div id="query" aria-live="polite">
-        <span id="query-label" class="mono">Searching from</span>
+        <span id="query-label" class="mono">Similarity based on</span>
         <span id="query-value">Nothing yet</span>
       </div>
-      <div id="tools">
-        <button id="draw" class="icon has-tip" type="button" aria-pressed="false" aria-label="Draw polygons">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6l10-2 5 8-6 8-9-3z" /></svg>
-          <span class="tip up">Draw polygons</span>
+      <span class="divider"></span>
+      <div id="tools" role="toolbar" aria-label="Tools">
+        <button id="tool-brush" class="icon has-tip" type="button" data-tool="brush" aria-pressed="true" aria-label="Select by clicking or painting">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 3.5a1.8 1.8 0 0 1 2.5 2.5L13 15l-3-3z" /><path d="M10 12c-2.2 0-3.6 1.5-3.6 3.6 0 1.5-.9 2.5-2.4 3 1 .7 2.4 1 3.7 1 2.8 0 5.3-2.1 5.3-4.6" /></svg>
+          <span class="tip up">Select · click or paint</span>
+        </button>
+        <button id="tool-polygon" class="icon has-tip" type="button" data-tool="polygon" aria-pressed="false" aria-label="Draw a polygon">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 7.5l9-3 5 7.5-5 7.5-9.5-4z" /><circle cx="5.5" cy="7.5" r="1.6" class="dot" /><circle cx="14.5" cy="4.5" r="1.6" class="dot" /><circle cx="19.5" cy="12" r="1.6" class="dot" /><circle cx="14.5" cy="19.5" r="1.6" class="dot" /><circle cx="5" cy="15.5" r="1.6" class="dot" /></svg>
+          <span class="tip up">Draw a polygon · click to place vertices</span>
+        </button>
+        <button id="search-button" class="icon has-tip" type="button" aria-expanded="false" aria-controls="search" aria-label="Search by category">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="M16 16l4.5 4.5" /></svg>
+          <span class="tip up">Search by category</span>
         </button>
         <button id="edit" class="icon has-tip" type="button" aria-label="Edit the selection on the map" hidden>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7l6-3 6 3 6-3v6M3 7v13l6-3 3 1.5M9 4v13" /><path d="M14 20l1-3 5-5 2 2-5 5z" /></svg>
           <span class="tip up">Edit the selection on the map</span>
+        </button>
+        <span class="tools-divider" aria-hidden="true"></span>
+        <button id="select-similar" class="icon has-tip" type="button" aria-label="Select what is highlighted" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20L15 9" /><path d="M15 3.5v2.5M20.5 9H18M18.9 5.1l-1.8 1.8M11.1 5.1l1.8 1.8M18.9 12.9l-1.8-1.8" /></svg>
+          <span class="tip up">Select what is highlighted</span>
         </button>
         <button id="clear" class="icon has-tip" type="button" aria-label="Clear the selection">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
@@ -77,14 +111,21 @@
       </div>
       <span class="divider"></span>
       <!-- The share the slider highlights and its similarity threshold -->
-      <div id="readout" class="mono">
-        <output id="share-value" for="share"></output>
-        <span id="share-threshold"></span>
+      <div id="readout">
+        <div class="share-line">
+          <output id="share-value" class="mono" for="share"></output>
+          <span id="share-unit" class="mono">of total area</span>
+        </div>
+        <span id="share-threshold" class="mono"></span>
       </div>
       <div id="slider">
         <!-- Marks at the latest search's natural breaks, which move the slider there -->
         <div id="share-breaks"></div>
-        <input id="share" type="range" aria-label="Share of the area to highlight" />
+        <div id="share-track">
+          <input id="share" type="range" aria-label="Share of the total area to highlight" />
+          <!-- The share at the thumb, shown while the slider moves or the pointer is on it -->
+          <output id="share-bubble" class="mono" for="share" aria-hidden="true"></output>
+        </div>
         <div id="share-ticks" class="mono" aria-hidden="true"></div>
       </div>
       <span class="divider"></span>

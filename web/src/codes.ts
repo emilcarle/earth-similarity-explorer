@@ -17,40 +17,52 @@ import {
   SELECTED_OPACITY,
   SELECTED_SHADOW_OPACITY,
   SELECTED_SHADOW_PX,
+  SELECTION_LIFT_PX,
+  SELECTION_RISE_S,
+  SELECTION_SIDE_BRIGHTNESS,
 } from "./settings";
 
 // A layer extension adds GPU code to an existing deck.gl layer. This one makes a BitmapLayer
-// of a code tile draw each pixel by its similarity to the query. Selected pixels (the
-// clicked code pair or the pixels inside the drawn polygons) are drawn strongest, with a
-// glow around them and a shadow below them, so they seem to float above the map.
+// of a code tile draw each pixel by its similarity to the query. A new search's highlight
+// fades in over the previous one. Selected pixels rise from the map as small raised blocks
+// in the accent, each from the time it was selected, with a glow around their tops and a
+// shadow below them.
 
 /** The extra props a layer with this extension takes. */
 export type CodeExtensionProps = {
   // The release the tile belongs to, for its ID bits, score bounds and inverse lengths
   release: ReleaseMetadata | null;
-  // One 16-bit score level per stage-1 and per stage-2 code, from createScoreTexture
+  // One 16-bit score level per stage-1 and per stage-2 code, from createScoreTexture, for
+  // the latest search and for the search before it
   stage1ScoreTexture: Texture | null;
   stage2ScoreTexture: Texture | null;
-  // Similarity at or above which a pixel is highlighted (infinity highlights nothing)
+  previousStage1ScoreTexture: Texture | null;
+  previousStage2ScoreTexture: Texture | null;
+  // Similarity at or above which a pixel is highlighted (infinity highlights nothing), for
+  // the latest search and for the search before it
   threshold: number;
-  // Whether a search has scored the codes. Before the first search, and after the drawn
-  // polygons are cleared, nothing is highlighted.
+  previousThreshold: number;
+  // Whether each of the two searches has scored the codes. Before the first search, and
+  // after the selection is cleared, nothing is highlighted.
   searched: boolean;
-  // The clicked stage-1 and stage-2 code, or null when no pixel was clicked (before the
-  // first search, or for a search by drawn polygons)
-  queryCodes: [number, number] | null;
-  // The pixels of this layer's texture inside the drawn polygons (255 inside, 0 outside),
-  // from createSelectionMask, or null without drawn polygons
+  previousSearched: boolean;
+  // How far the latest highlight has faded in over the previous one (0 to 1)
+  fade: number;
+  // The time each pixel of this layer's texture was selected, from createSelectionMask, or
+  // null without a selection. A negative time is when the pixel was deselected.
   selectionMask: Texture | null;
   // A texture of one empty pixel, bound in place of a missing selection mask, since the
   // GPU needs a texture in every slot
   emptyMask: Texture | null;
+  // The current time in seconds since the page loaded, on the same clock as the mask
+  now: number;
   // The view's accent colour (red, green, blue from 0 to 255)
   accentColor: [number, number, number];
   // Whether the heatmap colours the highlighted pixels by their similarity, from the
-  // threshold up to rampTop, instead of in the accent
+  // threshold up to the ramp's top, instead of in the accent
   heatmap: boolean;
   rampTop: number;
+  previousRampTop: number;
   // The part of the tile's texture the layer shows, as its top-left corner and its width,
   // both as a share of the texture. A loaded tile shows all of it, a stand-in only the
   // part that the missing tile covers.
@@ -66,22 +78,27 @@ type CodeUniforms = {
   textureOffset: [number, number];
   textureScale: number;
   threshold: number;
+  previousThreshold: number;
   rampTop: number;
+  previousRampTop: number;
+  fade: number;
+  now: number;
   stage1ScoreBound: number;
   stage2ScoreBound: number;
   inverseLengthMin: number;
   inverseLengthMax: number;
   stage2Bits: number;
   searched: number;
+  previousSearched: number;
   heatmap: number;
   masked: number;
-  queryStage1Code: number;
-  queryStage2Code: number;
 };
 type CodeBindings = {
   codes_tileTexture: Texture;
   codes_stage1Scores: Texture;
   codes_stage2Scores: Texture;
+  codes_previousStage1Scores: Texture;
+  codes_previousStage2Scores: Texture;
   codes_selectionMask: Texture;
 };
 
@@ -90,6 +107,10 @@ const rampGlsl = `vec3[${HEATMAP_RAMP.length}](${HEATMAP_RAMP.map(
   (rgb) =>
     `vec3(${rgb.map((channel) => (channel / 255).toFixed(4)).join(", ")})`,
 ).join(", ")})`;
+
+// A raised pixel's column can reach this many screen pixels up, its lift with the rise's
+// overshoot
+const LIFT_STEPS = Math.ceil(SELECTION_LIFT_PX * 1.15);
 
 // GPU code (GLSL) shared by the whole fragment shader. The order of the values in the
 // uniform block must match uniformTypes below.
@@ -100,17 +121,20 @@ layout(std140) uniform codesUniforms {
   vec2 textureOffset;
   float textureScale;
   float threshold;
+  float previousThreshold;
   float rampTop;
+  float previousRampTop;
+  float fade;
+  float now;
   float stage1ScoreBound;
   float stage2ScoreBound;
   float inverseLengthMin;
   float inverseLengthMax;
   int stage2Bits;
   int searched;
+  int previousSearched;
   int heatmap;
   int masked;
-  int queryStage1Code;
-  int queryStage2Code;
 } codes;
 
 uniform sampler2D codes_tileTexture;
@@ -118,6 +142,8 @@ uniform sampler2D codes_selectionMask;
 // Integer textures have no default precision in a fragment shader
 uniform highp usampler2D codes_stage1Scores;
 uniform highp usampler2D codes_stage2Scores;
+uniform highp usampler2D codes_previousStage1Scores;
+uniform highp usampler2D codes_previousStage2Scores;
 
 // The score of a code, which sits at column code % width and row code / width. The level
 // (0 to 65535) is decoded onto minus to plus the stage's score bound.
@@ -131,7 +157,6 @@ float codes_score(highp usampler2D scores, int code, float bound) {
 const int codes_OUTSIDE = 0;
 const int codes_AREA = 1;
 const int codes_HIGHLIGHTED = 2;
-const int codes_SELECTED = 3;
 
 // The packed ID of a tile pixel (R holds the high byte and B the low byte). texelFetch
 // reads exactly one pixel, so neighbouring codes are never blended.
@@ -140,54 +165,39 @@ int codes_id(ivec2 pixel) {
   return (rgb.r << 16) | (rgb.g << 8) | rgb.b;
 }
 
-// Whether a pixel of the area with this ID is selected, as one of the clicked code pair or
-// as a pixel inside the drawn polygons
-bool codes_isSelected(ivec2 pixel, int id) {
-  // Split the ID into the stage-1 code (high bits) and the stage-2 code (low bits)
-  int stage1Code = id >> codes.stage2Bits;
-  int stage2Code = id & ((1 << codes.stage2Bits) - 1);
-  if (stage1Code == codes.queryStage1Code && stage2Code == codes.queryStage2Code) {
-    return true;
-  }
-  return codes.masked == 1 && texelFetch(codes_selectionMask, pixel, 0).r > 0.5;
-}
-
-// Whether a tile pixel is a selected pixel of the area. A pixel beyond the tile's edge
-// counts as not selected.
-bool codes_isSelectedAt(ivec2 pixel, ivec2 size) {
-  if (any(lessThan(pixel, ivec2(0))) || any(greaterThanEqual(pixel, size))) {
-    return false;
-  }
-  int id = codes_id(pixel);
-  return id != ${NO_CODE_ID} && codes_isSelected(pixel, id);
-}
-
-// Decide what a tile pixel shows, and write its similarity for a highlighted pixel
-int codes_classify(ivec2 pixel, out float similarity) {
-  similarity = -2.0;
-  int id = codes_id(pixel);
-  if (id == ${NO_CODE_ID}) {
-    return codes_OUTSIDE;
-  }
-  if (codes_isSelected(pixel, id)) {
-    return codes_SELECTED;
-  }
-  // Before the first search nothing is highlighted
-  if (codes.searched == 0) {
-    return codes_AREA;
-  }
-  // Add the pixel's two scores and multiply by its inverse length (the alpha byte on the
-  // release's range) to get its similarity
+// The similarity of a pixel of the area to one search's query. Add the pixel's two scores
+// and multiply by its inverse length (the alpha byte on the release's range).
+float codes_similarity(ivec2 pixel, int id, highp usampler2D stage1Scores, highp usampler2D stage2Scores) {
   float inverseLength = mix(
     codes.inverseLengthMin,
     codes.inverseLengthMax,
     texelFetch(codes_tileTexture, pixel, 0).a
   );
-  similarity = (
-    codes_score(codes_stage1Scores, id >> codes.stage2Bits, codes.stage1ScoreBound)
-    + codes_score(codes_stage2Scores, id & ((1 << codes.stage2Bits) - 1), codes.stage2ScoreBound)
+  return (
+    codes_score(stage1Scores, id >> codes.stage2Bits, codes.stage1ScoreBound)
+    + codes_score(stage2Scores, id & ((1 << codes.stage2Bits) - 1), codes.stage2ScoreBound)
   ) * inverseLength;
-  return similarity >= codes.threshold ? codes_HIGHLIGHTED : codes_AREA;
+}
+
+// How many screen pixels a tile pixel stands above the map, or -1 for a pixel that is
+// neither selected nor still sinking. A pixel beyond the tile's edge is not selected.
+float codes_lift(ivec2 pixel, ivec2 size) {
+  if (any(lessThan(pixel, ivec2(0))) || any(greaterThanEqual(pixel, size))) {
+    return -1.0;
+  }
+  float selectedAt = texelFetch(codes_selectionMask, pixel, 0).r;
+  if (selectedAt == 0.0 || codes_id(pixel) == ${NO_CODE_ID}) {
+    return -1.0;
+  }
+  float progress = clamp((codes.now - abs(selectedAt)) / ${SELECTION_RISE_S.toFixed(3)}, 0.0, 1.0);
+  // A selected pixel (positive time) rises and overshoots a little before it settles
+  // (ease out back)
+  if (selectedAt > 0.0) {
+    float t = progress - 1.0;
+    return (1.0 + 2.0 * t * t * t + 1.0 * t * t) * ${SELECTION_LIFT_PX.toFixed(1)};
+  }
+  // A deselected pixel (negative time) sinks faster and faster until it lies on the map
+  return progress < 1.0 ? (1.0 - progress * progress) * ${SELECTION_LIFT_PX.toFixed(1)} : -1.0;
 }
 
 // The heatmap's colour at t from 0 (the threshold) to 1 (the ramp's top), between the
@@ -197,6 +207,25 @@ vec3 codes_ramp(float t) {
   float scaled = clamp(t, 0.0, 1.0) * float(${HEATMAP_RAMP.length - 1});
   int below = min(int(floor(scaled)), ${HEATMAP_RAMP.length - 2});
   return mix(stops[below], stops[below + 1], scaled - float(below));
+}
+
+// The colour of what a screen pixel shows for one search. Highlights take the accent or,
+// in the heatmap, the ramp's colour at the similarity's place between the threshold and
+// the ramp's top. Other pixels of the area are fully transparent, so the imagery shows
+// through and a click still reaches the tile. Pixels outside the area cover the imagery
+// in the page's background colour.
+vec4 codes_color(int shown, float similarity, float threshold, float rampTop) {
+  float t = rampTop > threshold ? (similarity - threshold) / (rampTop - threshold) : 1.0;
+  return shown == codes_HIGHLIGHTED && codes.heatmap == 1 ? vec4(codes_ramp(t), ${HEATMAP_OPACITY.toFixed(3)})
+    : shown == codes_HIGHLIGHTED ? vec4(codes.accentColor.rgb, ${HIGHLIGHT_OPACITY.toFixed(3)})
+    : shown == codes_AREA ? vec4(0.0)
+    : codes.backgroundColor;
+}
+
+// Two colours with straight (not premultiplied) alpha mixed by t, like a crossfade
+vec4 codes_mix(vec4 a, vec4 b, float t) {
+  vec4 mixed = mix(vec4(a.rgb * a.a, a.a), vec4(b.rgb * b.a, b.a), t);
+  return mixed.a > 0.0 ? vec4(mixed.rgb / mixed.a, mixed.a) : vec4(0.0);
 }
 
 // A colour drawn over another, both with straight (not premultiplied) alpha
@@ -237,60 +266,108 @@ const codesModule = {
       }
       first = clamp(first, ivec2(0), size - 1);
       last = clamp(last, ivec2(0), size - 1);
-      // Show the most important of these tile pixels (a selected pixel, then a highlight,
-      // then the area), so a small feature stays visible when zoomed out. Keep the highest
-      // similarity among the highlighted pixels for the heatmap.
+      // Show the most important of these tile pixels (a highlight, then the area), so a
+      // small feature stays visible when zoomed out, for the latest search and, while it
+      // fades in, for the previous one. Keep the highest similarity of each for the
+      // heatmap, and note whether any of the pixels is selected.
       int shown = codes_OUTSIDE;
+      int previousShown = codes_OUTSIDE;
       float similarity = -2.0;
+      float previousSimilarity = -2.0;
+      bool selectedInside = false;
       for (int dy = 0; dy < ${MAX_TILE_PIXELS_PER_AXIS}; dy++) {
         for (int dx = 0; dx < ${MAX_TILE_PIXELS_PER_AXIS}; dx++) {
           ivec2 pixel = first + ivec2(dx, dy);
-          if (pixel.x <= last.x && pixel.y <= last.y) {
-            float pixelSimilarity;
-            shown = max(shown, codes_classify(pixel, pixelSimilarity));
+          if (pixel.x > last.x || pixel.y > last.y) {
+            continue;
+          }
+          int id = codes_id(pixel);
+          if (id == ${NO_CODE_ID}) {
+            continue;
+          }
+          shown = max(shown, codes_AREA);
+          previousShown = max(previousShown, codes_AREA);
+          if (codes.masked == 1 && texelFetch(codes_selectionMask, pixel, 0).r > 0.0) {
+            selectedInside = true;
+          }
+          if (codes.searched == 1) {
+            float pixelSimilarity = codes_similarity(pixel, id, codes_stage1Scores, codes_stage2Scores);
             similarity = max(similarity, pixelSimilarity);
+            if (pixelSimilarity >= codes.threshold) {
+              shown = codes_HIGHLIGHTED;
+            }
           }
-        }
-      }
-      // Colour the screen pixel by what it shows. Highlights take the accent or, in the
-      // heatmap, the ramp's colour at the similarity's place between the threshold and
-      // the ramp's top. Other pixels of the area are fully transparent, so the imagery
-      // shows through and a click still reaches the tile. Pixels outside the area cover
-      // the imagery in the page's background colour.
-      float t = codes.rampTop > codes.threshold
-        ? (similarity - codes.threshold) / (codes.rampTop - codes.threshold)
-        : 1.0;
-      vec4 shownColor = shown == codes_SELECTED ? vec4(codes.accentColor.rgb, ${SELECTED_OPACITY.toFixed(3)})
-        : shown == codes_HIGHLIGHTED && codes.heatmap == 1 ? vec4(codes_ramp(t), ${HEATMAP_OPACITY.toFixed(3)})
-        : shown == codes_HIGHLIGHTED ? vec4(codes.accentColor.rgb, ${HIGHLIGHT_OPACITY.toFixed(3)})
-        : shown == codes_AREA ? vec4(0.0)
-        : codes.backgroundColor;
-      // Around the selected pixels, darken the pixels just below them as a shadow and
-      // light those around them in the accent as a glow, both fading with the distance in
-      // screen pixels
-      bool selecting = codes.masked == 1 || codes.queryStage1Code >= 0;
-      if (selecting && (shown == codes_AREA || shown == codes_HIGHLIGHTED)) {
-        float shadow = 0.0;
-        for (int step = 1; step <= ${SELECTED_SHADOW_PX}; step++) {
-          if (codes_isSelectedAt(ivec2(floor(position + screenUp * float(step))), size)) {
-            shadow = max(shadow, 1.0 - float(step - 1) / ${SELECTED_SHADOW_PX}.0);
-          }
-        }
-        float glow = 0.0;
-        for (int step = 1; step <= ${SELECTED_GLOW_PX}; step++) {
-          for (int direction = 0; direction < 8; direction++) {
-            // Eight directions around the pixel, 45 degrees apart
-            float angle = float(direction) * 0.785398;
-            vec2 offset = (screenRight * cos(angle) + screenUp * sin(angle)) * float(step);
-            if (codes_isSelectedAt(ivec2(floor(position + offset)), size)) {
-              glow = max(glow, 1.0 - float(step - 1) / ${SELECTED_GLOW_PX}.0);
+          if (codes.previousSearched == 1 && codes.fade < 1.0) {
+            float pixelSimilarity = codes_similarity(pixel, id, codes_previousStage1Scores, codes_previousStage2Scores);
+            previousSimilarity = max(previousSimilarity, pixelSimilarity);
+            if (pixelSimilarity >= codes.previousThreshold) {
+              previousShown = codes_HIGHLIGHTED;
             }
           }
         }
-        shownColor = codes_over(vec4(0.0, 0.0, 0.0, shadow * ${SELECTED_SHADOW_OPACITY.toFixed(3)}), shownColor);
-        shownColor = codes_over(vec4(codes.accentColor.rgb, glow * ${SELECTED_GLOW_OPACITY.toFixed(3)}), shownColor);
       }
-      color = shownColor;
+      // Crossfade from the previous search's colour to the latest one's
+      vec4 shownColor = codes_mix(
+        codes_color(previousShown, previousSimilarity, codes.previousThreshold, codes.previousRampTop),
+        codes_color(shown, similarity, codes.threshold, codes.rampTop),
+        codes.fade
+      );
+      if (codes.masked == 1) {
+        // Look down the screen for a raised pixel whose block covers this screen pixel.
+        // The block of a pixel lifted by h stands from its own place up to h screen pixels
+        // above it. The block with the lowest base lies nearest the camera and hides the
+        // others, so the search starts there.
+        bool raised = false;
+        bool top = false;
+        for (int step = ${LIFT_STEPS}; step >= 0; step--) {
+          float lift = codes_lift(ivec2(floor(position - screenUp * float(step))), size);
+          if (lift >= 0.0 && lift >= float(step) - 0.5) {
+            raised = true;
+            // The block's top is its last screen pixel up, its side the rest
+            top = float(step) > lift - 1.0;
+            break;
+          }
+        }
+        // A selected pixel smaller than a screen pixel shows as a top
+        if (!raised && selectedInside) {
+          raised = true;
+          top = true;
+        }
+        if (raised) {
+          shownColor = top
+            ? vec4(codes.accentColor.rgb, ${SELECTED_OPACITY.toFixed(3)})
+            : vec4(codes.accentColor.rgb * ${SELECTION_SIDE_BRIGHTNESS.toFixed(3)}, 0.95);
+        } else if (shown != codes_OUTSIDE) {
+          // Darken the map just below raised pixels as a shadow, longer and darker the
+          // higher they stand, fading with the distance in screen pixels
+          float shadow = 0.0;
+          for (int step = 1; step <= ${SELECTED_SHADOW_PX}; step++) {
+            float lift = codes_lift(ivec2(floor(position + screenUp * float(step))), size);
+            if (lift > 0.0) {
+              shadow = max(shadow, lift / ${SELECTION_LIFT_PX.toFixed(1)} * (1.0 - float(step - 1) / ${SELECTED_SHADOW_PX}.0));
+            }
+          }
+          // Light the map around the tops of raised pixels in the accent as a glow, fading
+          // with the distance in screen pixels. A top lies a full lift above its pixel.
+          float glow = 0.0;
+          for (int step = 1; step <= ${SELECTED_GLOW_PX}; step++) {
+            for (int direction = 0; direction < 8; direction++) {
+              // Eight directions around the pixel, 45 degrees apart
+              float angle = float(direction) * 0.785398;
+              vec2 offset = (screenRight * cos(angle) + screenUp * sin(angle)) * float(step)
+                - screenUp * ${SELECTION_LIFT_PX.toFixed(1)};
+              float lift = codes_lift(ivec2(floor(position + offset)), size);
+              if (lift >= 0.0) {
+                glow = max(glow, max(lift / ${SELECTION_LIFT_PX.toFixed(1)}, 0.3) * (1.0 - float(step - 1) / ${SELECTED_GLOW_PX}.0));
+              }
+            }
+          }
+          shownColor = codes_over(vec4(0.0, 0.0, 0.0, shadow * ${SELECTED_SHADOW_OPACITY.toFixed(3)}), shownColor);
+          shownColor = codes_over(vec4(codes.accentColor.rgb, glow * ${SELECTED_GLOW_OPACITY.toFixed(3)}), shownColor);
+        }
+      }
+      // The layer's opacity fades the map in and out around the cloud
+      color = vec4(shownColor.rgb, shownColor.a * layer.opacity);
     `,
   },
   uniformTypes: {
@@ -299,17 +376,20 @@ const codesModule = {
     textureOffset: "vec2<f32>",
     textureScale: "f32",
     threshold: "f32",
+    previousThreshold: "f32",
     rampTop: "f32",
+    previousRampTop: "f32",
+    fade: "f32",
+    now: "f32",
     stage1ScoreBound: "f32",
     stage2ScoreBound: "f32",
     inverseLengthMin: "f32",
     inverseLengthMax: "f32",
     stage2Bits: "i32",
     searched: "i32",
+    previousSearched: "i32",
     heatmap: "i32",
     masked: "i32",
-    queryStage1Code: "i32",
-    queryStage2Code: "i32",
   },
   getUniforms: (props?: Partial<CodeUniforms & CodeBindings>) => props ?? {},
 } as const satisfies ShaderModule<
@@ -330,14 +410,20 @@ export class CodeExtension extends LayerExtension {
     release: null,
     stage1ScoreTexture: null,
     stage2ScoreTexture: null,
+    previousStage1ScoreTexture: null,
+    previousStage2ScoreTexture: null,
     threshold: Number.POSITIVE_INFINITY,
+    previousThreshold: Number.POSITIVE_INFINITY,
     searched: false,
-    queryCodes: null,
+    previousSearched: false,
+    fade: 1,
     selectionMask: null,
     emptyMask: null,
+    now: 0,
     accentColor: [255, 255, 255],
     heatmap: false,
     rampTop: Number.POSITIVE_INFINITY,
+    previousRampTop: Number.POSITIVE_INFINITY,
     textureOffset: [0, 0],
     textureScale: 1,
   };
@@ -347,21 +433,27 @@ export class CodeExtension extends LayerExtension {
     return { modules: [codesModule] };
   }
 
-  /** Hand the tile, the scores, the threshold, the selection and the colours to the GPU before each draw. */
+  /** Hand the tile, the scores, the thresholds, the selection and the colours to the GPU before each draw. */
   draw(this: Layer<CodeExtensionProps & { image: Texture }>) {
     const {
       image,
       release,
       stage1ScoreTexture,
       stage2ScoreTexture,
+      previousStage1ScoreTexture,
+      previousStage2ScoreTexture,
       threshold,
+      previousThreshold,
       searched,
-      queryCodes,
+      previousSearched,
+      fade,
       selectionMask,
       emptyMask,
+      now,
       accentColor,
       heatmap,
       rampTop,
+      previousRampTop,
       textureOffset,
       textureScale,
     } = this.props;
@@ -374,20 +466,27 @@ export class CodeExtension extends LayerExtension {
         codes_tileTexture: image,
         codes_stage1Scores: stage1ScoreTexture,
         codes_stage2Scores: stage2ScoreTexture,
+        // Without a previous search the latest scores fill its slots
+        codes_previousStage1Scores:
+          previousStage1ScoreTexture ?? stage1ScoreTexture,
+        codes_previousStage2Scores:
+          previousStage2ScoreTexture ?? stage2ScoreTexture,
         codes_selectionMask: mask,
         threshold,
+        previousThreshold,
         rampTop,
+        previousRampTop,
+        fade,
+        now,
         stage1ScoreBound: release.stage1_score_bound,
         stage2ScoreBound: release.stage2_score_bound,
         inverseLengthMin: release.inverse_length_min,
         inverseLengthMax: release.inverse_length_max,
         stage2Bits: release.stage2_bits,
         searched: searched ? 1 : 0,
+        previousSearched: previousSearched ? 1 : 0,
         heatmap: heatmap ? 1 : 0,
         masked: selectionMask ? 1 : 0,
-        // −1 matches no code, so without a clicked pixel no pixel is selected by its code
-        queryStage1Code: queryCodes?.[0] ?? -1,
-        queryStage2Code: queryCodes?.[1] ?? -1,
         backgroundColor: toVec4(BACKGROUND_COLOR),
         accentColor: toVec4(accentColor),
         textureOffset: textureOffset ?? [0, 0],
@@ -397,23 +496,23 @@ export class CodeExtension extends LayerExtension {
   }
 }
 
-/** Put a tile's selection (one byte per pixel, row by row from the top-left pixel) into a texture that the GPU reads pixel by pixel. */
+/** Put the time each pixel of a tile was selected (row by row from the top-left pixel) into a texture that the GPU reads pixel by pixel. */
 export function createSelectionMask(
   device: Device,
-  inside: Uint8Array,
+  selectedAt: Float32Array,
   width: number,
   height: number,
 ): Texture {
-  // One byte per texel read as 0 to 1 (r8unorm), without mipmaps or filtering, so each
-  // texel stays one pixel. Rows of one byte need no padding to four bytes.
+  // One 32-bit float per texel (r32float), without mipmaps or filtering, so each texel
+  // stays one pixel
   const texture = device.createTexture({
-    format: "r8unorm",
+    format: "r32float",
     width,
     height,
     mipLevels: 1,
     sampler: { minFilter: "nearest", magFilter: "nearest" },
   });
-  texture.writeData(inside);
+  texture.writeData(selectedAt);
   return texture;
 }
 

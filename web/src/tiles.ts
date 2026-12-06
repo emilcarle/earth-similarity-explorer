@@ -1,8 +1,14 @@
 import type { Device, Texture } from "@luma.gl/core";
 import { decode } from "fast-png";
+import type { Scores } from "./api";
 import type { ReleaseMetadata } from "./release";
 import type { Bounds } from "./scene";
-import { MAX_TILE_PIXEL_WIDTH_PX, NO_CODE_ID, RELEASE_URL } from "./settings";
+import {
+  MAX_TILE_PIXEL_WIDTH_PX,
+  NO_CODE_ID,
+  RELEASE_URL,
+  SCORE_LEVEL_MAX,
+} from "./settings";
 
 /** A code tile on the GPU, with its PNG kept to read the codes of a clicked pixel. */
 export type CodeTile = {
@@ -65,6 +71,16 @@ export function getAncestorKeys(
       Math.floor(row / 2 ** k),
     );
   });
+}
+
+/** Return the column and row of the four tiles one level finer that make up a tile, whether or not the release has them. */
+export function getChildTiles(col: number, row: number): [number, number][] {
+  return [
+    [2 * col, 2 * row],
+    [2 * col + 1, 2 * row],
+    [2 * col, 2 * row + 1],
+    [2 * col + 1, 2 * row + 1],
+  ];
 }
 
 /** Return whether a tile's square lies at least partly in view. */
@@ -190,4 +206,49 @@ export function readCodePair(
     return null;
   }
   return [id >> stage2Bits, id & ((1 << stage2Bits) - 1)];
+}
+
+/** Return the column and row within a code tile of each pixel of the area that a search highlights at a threshold, the same test the GPU makes. */
+export function findHighlightedPixels(
+  png: ArrayBuffer,
+  scores: Scores,
+  threshold: number,
+  metadata: ReleaseMetadata,
+): [number, number][] {
+  // Decode the PNG in JavaScript, which keeps every byte as stored
+  const image = decode(png);
+  // The score of a code, its level decoded onto minus to plus the stage's score bound
+  const toScore = (level: number, bound: number) =>
+    (level / SCORE_LEVEL_MAX) * 2 * bound - bound;
+  const highlighted: [number, number][] = [];
+  for (let row = 0; row < image.height; row++) {
+    for (let col = 0; col < image.width; col++) {
+      const i = (row * image.width + col) * image.channels;
+      const id =
+        (image.data[i] << 16) | (image.data[i + 1] << 8) | image.data[i + 2];
+      if (id === NO_CODE_ID) {
+        continue;
+      }
+      // Add the pixel's two scores and multiply by its inverse length (the alpha byte on
+      // the release's range)
+      const inverseLength =
+        metadata.inverse_length_min +
+        (image.data[i + 3] / 255) *
+          (metadata.inverse_length_max - metadata.inverse_length_min);
+      const similarity =
+        (toScore(
+          scores.stage1[id >> metadata.stage2_bits],
+          metadata.stage1_score_bound,
+        ) +
+          toScore(
+            scores.stage2[id & ((1 << metadata.stage2_bits) - 1)],
+            metadata.stage2_score_bound,
+          )) *
+        inverseLength;
+      if (similarity >= threshold) {
+        highlighted.push([col, row]);
+      }
+    }
+  }
+  return highlighted;
 }

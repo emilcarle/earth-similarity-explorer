@@ -1,16 +1,46 @@
 import { expect, test } from "vitest";
 import type { ReleaseMetadata } from "../src/release";
 import {
-  addLassoPoint,
+  addCell,
   buildSelection,
-  findLassoProblem,
+  type Cells,
+  countPaintedPixels,
+  findPolygonProblem,
+  findSelectionParts,
+  getRingArea,
   getViewRing,
+  type Polygon,
   type Ring,
+  removeCell,
+  traceCellPolygons,
 } from "../src/selection";
 import {
   SELECTION_MAX_POLYGONS,
   SELECTION_MAX_VERTICES,
 } from "../src/settings";
+
+// HELPERS
+
+/**
+ * Return the metadata of a 4 × 4 raster of 10 m pixels with three pyramid levels, so
+ * scene coordinates run from −20 to 20 m in both directions. Cells are numbered row by
+ * row from the top-left one, here at level 0.
+ *
+ *    0  1  2  3
+ *    4  5  6  7
+ *    8  9 10 11
+ *   12 13 14 15
+ */
+function createMetadata(): ReleaseMetadata {
+  return {
+    west: 600_000,
+    north: 5_300_000,
+    pixel_size_m: 10,
+    width: 4,
+    height: 4,
+    tiles: [[], [], []],
+  } as unknown as ReleaseMetadata;
+}
 
 // TESTS
 
@@ -37,7 +67,7 @@ test("drawn polygons reach the API closed and in UTM metres", () => {
     ],
   ];
 
-  const selection = buildSelection(rings, metadata);
+  const { selection } = buildSelection(rings, [], metadata);
 
   expect(selection).toEqual({
     type: "MultiPolygon",
@@ -62,48 +92,131 @@ test("drawn polygons reach the API closed and in UTM metres", () => {
   });
 });
 
-test("the lasso keeps a pointer position only once it lies the minimum step from the last one kept", () => {
-  const lasso: Ring = [[0, 0]];
-
-  // 3 m and then 4.9 m from the start are too close at a step of 5 m, 5 m is far enough,
-  // and the next position is measured from there
-  for (const point of [
-    [3, 0],
-    [3, 3.9],
-    [3, 4],
-    [5, 4],
-    [8, 4],
-  ] as [number, number][]) {
-    addLassoPoint(lasso, point, 5);
-  }
-
-  expect(lasso).toEqual([
+test("groups of painted cells beyond the API's polygon cap are dropped, the smallest first", () => {
+  const triangle: Ring = [
     [0, 0],
-    [3, 4],
-    [8, 4],
+    [1, 0],
+    [0, 1],
+  ];
+  // Room for one more polygon, and two groups of cells of 1 and 4 square metres
+  const rings: Ring[] = Array(SELECTION_MAX_POLYGONS - 1).fill(triangle);
+  const small: Polygon = [
+    [
+      [0, 0],
+      [1, 0],
+      [1, 1],
+      [0, 1],
+    ],
+  ];
+  const large: Polygon = [
+    [
+      [0, 0],
+      [2, 0],
+      [2, 2],
+      [0, 2],
+    ],
+  ];
+
+  const { selection, droppedParts } = buildSelection(
+    rings,
+    [small, large],
+    createMetadata(),
+  );
+
+  expect(selection.coordinates).toHaveLength(SELECTION_MAX_POLYGONS);
+  expect(selection.coordinates.at(-1)?.[0]).toHaveLength(large[0].length + 1);
+  expect(droppedParts).toBe(1);
+});
+
+test("painted cells around an unpainted one trace one polygon with a hole, with a vertex only where the outline turns", () => {
+  // The 3 × 3 cells in the top-left corner without the middle one (cell 5)
+  const levelCells = new Map(
+    [0, 1, 2, 4, 6, 8, 9, 10].map((index) => [index, 1]),
+  );
+
+  const polygons = traceCellPolygons(createMetadata(), 0, levelCells);
+
+  expect(polygons).toHaveLength(1);
+  const [outer, hole] = polygons[0];
+  expect(polygons[0]).toHaveLength(2);
+  expect([outer.length, Math.abs(getRingArea(outer))]).toEqual([4, 900]);
+  expect([hole.length, Math.abs(getRingArea(hole))]).toEqual([4, 100]);
+});
+
+test("a painted coarser cell replaces the finer cells inside it, and erasing one of them splits it", () => {
+  const metadata = createMetadata();
+  const cells: Cells = new Map();
+
+  // A finer cell, then the coarser cell around it (cells 0, 1, 4 and 5), which takes
+  // its place, so painting a finer cell inside it again changes nothing
+  addCell(cells, metadata, 0, 0, 1);
+  const coarserAdded = addCell(cells, metadata, 1, 0, 2);
+  const finerAdded = addCell(cells, metadata, 0, 1, 3);
+  expect([coarserAdded, finerAdded]).toEqual([true, false]);
+  expect(countPaintedPixels(cells)).toBe(4);
+
+  // Erasing cell 0 leaves the coarser cell's other three, painted at its time
+  const erased = removeCell(cells, metadata, 0, 0);
+
+  expect(erased).toBe(true);
+  expect(cells.get(1)?.size).toBe(0);
+  expect([...(cells.get(0) ?? [])].sort(([a], [b]) => a - b)).toEqual([
+    [1, 2],
+    [4, 2],
+    [5, 2],
+  ]);
+});
+
+test("cells that touch at a side or a corner count as one selection, and the selections are ordered by when they were made", () => {
+  // Cells 0 and 5 meet at a corner, cell 15 lies apart, and a polygon came first
+  const cells: Cells = new Map([
+    [
+      0,
+      new Map([
+        [0, 2],
+        [5, 1],
+        [15, 3],
+      ]),
+    ],
+  ]);
+  const polygons = [
+    {
+      ring: [
+        [0, 0],
+        [5, 0],
+        [5, 5],
+      ] as Ring,
+      time: 0.5,
+    },
+  ];
+
+  const parts = findSelectionParts(polygons, cells, createMetadata());
+
+  expect(parts.map(({ time, area }) => [time, area])).toEqual([
+    [0.5, 12.5],
+    [1, 200],
+    [3, 100],
   ]);
 });
 
 test.each([
-  // A click or a stroke of two positions encloses no ground
-  { rings: [], lasso: [[0, 0]], problem: "Drag to draw a polygon" },
-  // A triangle joins, as long as the polygon count and the closed vertices stay at the caps
+  // Fewer than 3 vertices enclose no ground
   {
     rings: [],
-    lasso: [
+    draft: [
       [0, 0],
       [1, 0],
-      [0, 1],
     ],
-    problem: null,
+    problem: "Place at least 3 vertices",
   },
+  // A triangle joins, as long as the polygon count and the closed vertices stay at the caps
   {
     rings: Array(SELECTION_MAX_POLYGONS - 1).fill([
       [0, 0],
       [1, 0],
       [0, 1],
     ]),
-    lasso: [
+    draft: [
       [0, 0],
       [1, 0],
       [0, 1],
@@ -112,7 +225,7 @@ test.each([
   },
   {
     rings: [Array(SELECTION_MAX_VERTICES - 5).fill([0, 0])],
-    lasso: [
+    draft: [
       [0, 0],
       [1, 0],
       [0, 1],
@@ -126,7 +239,7 @@ test.each([
       [1, 0],
       [0, 1],
     ]),
-    lasso: [
+    draft: [
       [0, 0],
       [1, 0],
       [0, 1],
@@ -135,24 +248,29 @@ test.each([
   },
   {
     rings: [Array(SELECTION_MAX_VERTICES - 4).fill([0, 0])],
-    lasso: [
+    draft: [
       [0, 0],
       [1, 0],
       [0, 1],
     ],
     problem: `At most ${SELECTION_MAX_VERTICES} vertices. Clear the polygons or draw a simpler one`,
   },
-] as { rings: Ring[]; lasso: Ring; problem: string | null }[])(
-  "a lasso joins the drawn polygons only with 3 vertices and within the API's caps ($problem)",
-  ({ rings, lasso, problem }) => {
-    expect(findLassoProblem(rings, lasso)).toBe(problem);
+] as { rings: Ring[]; draft: Ring; problem: string | null }[])(
+  "a polygon joins the drawn polygons only with 3 vertices and within the API's caps ($problem)",
+  ({ rings, draft, problem }) => {
+    expect(findPolygonProblem(rings, draft)).toBe(problem);
   },
 );
 
 test.each([
   // A view over the raster's top-right corner gives the part of the raster in it
   {
-    view: [50, 50, 300, 300],
+    corners: [
+      [50, 50],
+      [300, 50],
+      [300, 300],
+      [50, 300],
+    ],
     expected: [
       [50, 50],
       [100, 50],
@@ -161,15 +279,20 @@ test.each([
     ],
   },
   // A view beside the raster gives nothing
-  { view: [200, 0, 300, 100], expected: null },
+  {
+    corners: [
+      [200, 0],
+      [300, 0],
+      [300, 100],
+      [200, 100],
+    ],
+    expected: null,
+  },
 ])(
   "the cloud of the view selects the part of the raster in view",
-  ({ view, expected }) => {
+  ({ corners, expected }) => {
     // A raster from −100 to 100 m in both directions
-    const ring = getViewRing(
-      view as [number, number, number, number],
-      [-100, -100, 100, 100],
-    );
+    const ring = getViewRing(corners as Ring, [-100, -100, 100, 100]);
 
     expect(ring).toEqual(expected);
   },

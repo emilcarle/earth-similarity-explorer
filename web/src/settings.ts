@@ -70,20 +70,70 @@ export const MAX_CACHED_IMAGERY_TILES = 96;
 // still loading shows blurred instead of the background (25 tiles of zoom 9 for Upper Bavaria)
 export const MAX_BACKDROP_TILES = 32;
 
-// SLIDER AND DRAWING
+// SLIDER
 // Positions with a share (401), one per step and the first for the whole area. One more
 // position at the right end highlights nothing.
 export const SLIDER_SHARE_POSITIONS =
   Math.round(-Math.log10(SLIDER_MIN_SHARE) * SLIDER_STEPS_PER_DECADE) + 1;
 // The slider starts at the position for this share of the area, for every search
 export const DEFAULT_SLIDER_SHARE = 0.01;
-// The lasso keeps a pointer position only once it lies this many screen pixels from the
-// last one kept, so a drawn polygon has a few hundred vertices
-export const LASSO_MIN_STEP_PX = 4;
+// A click on a natural break glides the slider there in this time
+export const SLIDER_GLIDE_MS = 300;
+// The marks of a search's natural breaks flash one after the other this far apart
+export const BREAK_FLASH_STAGGER_MS = 90;
+
+// TOOLS AND SELECTION
+// The brush paints pixels of the pyramid level that appear about this many screen pixels
+// wide, so the brush is coarser when zoomed out
+export const BRUSH_CELL_PX = 8;
+// A press that moves less than this many screen pixels before it ends is a click
+export const CLICK_MAX_MOVE_PX = 5;
+// A click this close to the first vertex (in screen pixels) closes the polygon
+export const POLYGON_CLOSE_PX = 12;
+// Selected pixels rise this many screen pixels above the map within this time, and sink
+// back within the same time when they are deselected
+export const SELECTION_LIFT_PX = 6;
+export const SELECTION_RISE_S = 0.42;
+// The sides of a raised pixel take the accent darkened to this share of its brightness
+export const SELECTION_SIDE_BRIGHTNESS = 0.45;
+// At most this many selections get a label on the map, the largest ones
+export const SELECTION_LABEL_MAX = 12;
+// A label is left out when a larger selection's label lies closer than this, its
+// leader line and text included
+export const MAP_LABEL_WIDTH_PX = 230;
+export const MAP_LABEL_HEIGHT_PX = 28;
+// The search's categories, shown in the search field until category search exists
+export const SEARCH_CATEGORIES = [
+  "Water",
+  "Forest",
+  "Grassland",
+  "Cropland",
+  "Wetland",
+  "Built-up",
+  "Solar park",
+  "Rock and glacier",
+];
+
+// ANIMATION
+// A new highlight fades in over the old one within this time
+export const HIGHLIGHT_FADE_S = 0.45;
+// A switch between the map and the cloud. The camera glides to its new place within
+// TRANSITION_CAMERA_S. The pixels burst from where they are by about
+// TRANSITION_BURST_PX screen pixels and drift in swirls of about TRANSITION_SWIRL_PX
+// while the cloud is on its way, for at least TRANSITION_MIN_FLOAT_S. Then they settle
+// at their new places within TRANSITION_SETTLE_S. The map fades within MAP_FADE_S.
+export const TRANSITION_CAMERA_S = 1.3;
+export const TRANSITION_BURST_PX = 46;
+export const TRANSITION_SWIRL_PX = 34;
+export const TRANSITION_MIN_FLOAT_S = 0.35;
+export const TRANSITION_SETTLE_S = 1.35;
+export const MAP_FADE_S = 0.45;
 
 // CAMERA AND CLOUD
-// Camera tilt (rotationX in degrees) on the map, which looks straight down
-export const MAP_ROTATION_X = 90;
+// Camera tilt (rotationX in degrees, 90 looks straight down) when the page opens, and the
+// strongest tilt the map allows, so it can't be turned over
+export const MAP_ROTATION_X = 62;
+export const MAP_MIN_ROTATION_X = 40;
 // Camera tilt when the cloud is shown, which looks at it from the side and above
 export const CLOUD_ROTATION_X = 30;
 // The API scales a cloud so that nearly all its points lie within ±1 on each axis. The
@@ -108,7 +158,11 @@ export const CLOUD_STACK_SEED = 0;
 // points stay darker.
 export const CLOUD_MIN_BRIGHTNESS = 0.15;
 // Saturation of the cloud's true colours, as a multiple of the imagery's
-export const CLOUD_SATURATION = 1.3;
+export const CLOUD_SATURATION = 1.2;
+// The cloud draws the pixels of the finest pyramid level at which its selection has at
+// most CLOUD_MAX_POINTS pixels in at most CLOUD_MAX_TILES code tiles
+export const CLOUD_MAX_POINTS = 600_000;
+export const CLOUD_MAX_TILES = 30;
 // Colour of the cloud's axes, the colour of their labels, the labels' size in screen
 // pixels and their font (the page's font for numbers)
 export const CLOUD_AXIS_COLOR: [number, number, number] = [120, 130, 140];
@@ -120,6 +174,11 @@ export const CLOUD_AXIS_FONT = '"JetBrains Mono", monospace';
 // The page's three views. Each has its own accent colour, which the highlight, the
 // selected pixels, the slider and the pressed buttons take on.
 export type ViewName = "imagery" | "heatmap" | "cloud";
+export const VIEW_LABELS: Record<ViewName, string> = {
+  imagery: "True Colour Imagery",
+  heatmap: "Similarity Heatmap",
+  cloud: "3D Point Cloud",
+};
 export const VIEW_ACCENTS: Record<ViewName, [number, number, number]> = {
   imagery: [255, 95, 162],
   heatmap: [70, 217, 255],
@@ -155,15 +214,37 @@ export const HEATMAP_OPACITY = 0.95;
 // The heatmap shows the imagery without colour and darkened by this factor (0 to 1), so
 // the ramp's colours stand out
 export const HEATMAP_IMAGERY_BRIGHTNESS = 0.55;
-// Colour of the drawn polygons and of the lasso while it is drawn. The polygons only mark
-// what was selected, so they are thin outlines without a fill.
+// Colour of the drawn polygons and of the polygon while its vertices are placed. The
+// polygons only mark what was selected, so they are thin outlines without a fill.
 export const SELECTOR_COLOR: [number, number, number] = [255, 255, 255];
 export const SELECTOR_WIDTH_PX = 1.5;
+// The pixel under the pointer lights in white with this opacity (0 to 1), and the point
+// under the pointer in the cloud gets a ring of this radius in screen pixels
+export const HOVER_OPACITY = 0.22;
+export const HOVER_RING_PX = 7;
 // Colour of the cloud's points whose imagery tile couldn't be loaded
 export const NO_IMAGERY_COLOR: [number, number, number] = [62, 68, 74];
 // Colour of the page around the area (the same as the background in style.css), which
 // also covers the imagery outside the area
 export const BACKGROUND_COLOR: [number, number, number] = [5, 7, 10];
+
+// CURSORS
+// The pointer's look for each tool, small SVGs with their hotspot in the middle: a ring for
+// the brush, a dashed ring for erasing and cross hairs for placing vertices
+const toCursor = (svg: string, fallback: string) =>
+  `url("data:image/svg+xml,${encodeURIComponent(svg)}") 12 12, ${fallback}`;
+export const BRUSH_CURSOR = toCursor(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><circle cx="12" cy="12" r="7" fill="none" stroke="#000" stroke-opacity=".5" stroke-width="3"/><circle cx="12" cy="12" r="7" fill="#fff" fill-opacity=".12" stroke="#fff" stroke-width="1.5"/><circle cx="12" cy="12" r="1.4" fill="#fff"/></svg>',
+  "crosshair",
+);
+export const ERASER_CURSOR = toCursor(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><circle cx="12" cy="12" r="7" fill="none" stroke="#000" stroke-opacity=".5" stroke-width="3"/><circle cx="12" cy="12" r="7" fill="none" stroke="#fff" stroke-width="1.5" stroke-dasharray="3 2.5"/><path d="M9 12h6" stroke="#fff" stroke-width="1.5"/></svg>',
+  "crosshair",
+);
+export const POLYGON_CURSOR = toCursor(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><path d="M12 2v7M12 15v7M2 12h7M15 12h7" stroke="#000" stroke-opacity=".5" stroke-width="3"/><path d="M12 2v7M12 15v7M2 12h7M15 12h7" stroke="#fff" stroke-width="1.5"/><rect x="10.5" y="10.5" width="3" height="3" fill="#fff"/></svg>',
+  "crosshair",
+);
 
 // PAGE ELEMENTS
 // An error message stays this long above the dock, then fades

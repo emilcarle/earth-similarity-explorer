@@ -1,9 +1,12 @@
 import {
+  BREAK_FLASH_STAGGER_MS,
   DEFAULT_SLIDER_SHARE,
   HEATMAP_RAMP,
+  SEARCH_CATEGORIES,
   SLIDER_SHARE_POSITIONS,
   TOAST_DURATION_MS,
   VIEW_ACCENTS,
+  VIEW_LABELS,
   type ViewName,
 } from "./settings";
 import {
@@ -25,6 +28,12 @@ export type MapLabel = {
   text: string;
 };
 
+/** The tools that act on the map: the brush selects by clicking and painting, the polygon tool by placing vertices. */
+export type Tool = "brush" | "polygon";
+
+/** Where the cloud's points come from. */
+export type CloudSource = "selection" | "view";
+
 /** Return the element with this id, which index.html must contain. */
 function getElement<T extends HTMLElement>(id: string): T {
   const element = document.getElementById(id);
@@ -39,16 +48,76 @@ function toCssColor([red, green, blue]: [number, number, number]): string {
   return `rgb(${red} ${green} ${blue})`;
 }
 
+/** Restart a CSS animation on an element by taking its class away and giving it back. */
+function restartAnimation(element: HTMLElement, className: string): void {
+  // A class removed and added in the same frame would not restart the animation, so the
+  // element's layout is read in between
+  element.classList.remove(className);
+  void element.offsetWidth;
+  element.classList.add(className);
+}
+
+/** Show or hide a panel, fading it out before it hides. */
+function showPanel(panel: HTMLElement, shown: boolean): void {
+  if (shown) {
+    panel.classList.remove("leaving");
+    panel.hidden = false;
+    return;
+  }
+  if (panel.hidden || panel.classList.contains("leaving")) {
+    return;
+  }
+  // Hide the panel once its fade has ended, or at once where animations are off
+  panel.classList.add("leaving");
+  const hide = () => {
+    if (panel.classList.contains("leaving")) {
+      panel.hidden = true;
+      panel.classList.remove("leaving");
+    }
+  };
+  panel.addEventListener("animationend", hide, { once: true });
+  window.setTimeout(hide, 500);
+}
+
+// BUTTONS
+
+/** Give every button a ring that goes out from where it is pressed, at the moment it is pressed. */
+export function initPressFeedback(): void {
+  document.addEventListener("pointerdown", (event) => {
+    const button = (event.target as HTMLElement).closest<HTMLButtonElement>(
+      "button.icon, #cloud-source button",
+    );
+    if (!button || button.disabled) {
+      return;
+    }
+    const bounds = button.getBoundingClientRect();
+    const ring = document.createElement("span");
+    ring.className = "press";
+    ring.style.left = `${event.clientX - bounds.left}px`;
+    ring.style.top = `${event.clientY - bounds.top}px`;
+    button.append(ring);
+    // Removed once its animation ends, or after a second where animations are off
+    ring.addEventListener("animationend", () => ring.remove());
+    window.setTimeout(() => ring.remove(), 1000);
+  });
+}
+
 // VIEWS
 
-/** Set up the view switch, which reports the view a visitor picks, and draw the heatmap's legend. */
-export function initViewSwitch(onSelect: (view: ViewName) => void): void {
+/** Set up the view switch, which reports the view a visitor picks and when the pointer reaches the cloud's button, and draw the heatmap's legend. */
+export function initViewSwitch(
+  onSelect: (view: ViewName) => void,
+  onCloudHover: () => void,
+): void {
   for (const button of document.querySelectorAll<HTMLButtonElement>(
     "#views button",
   )) {
     button.addEventListener("click", () =>
       onSelect(button.dataset.view as ViewName),
     );
+    if (button.dataset.view === "cloud") {
+      button.addEventListener("pointerenter", onCloudHover);
+    }
   }
   // The legend shows the heatmap's colours from settings.ts, evenly spaced
   getElement("legend-ramp").style.background =
@@ -62,41 +131,79 @@ export function showView(view: ViewName): void {
   )) {
     button.setAttribute("aria-pressed", String(button.dataset.view === view));
   }
-  getElement("view-name").textContent = view;
-  getElement("legend").hidden = view !== "heatmap";
+  getElement("view-name").textContent = VIEW_LABELS[view];
+  showPanel(getElement("legend"), view === "heatmap");
   document.documentElement.style.setProperty(
     "--accent",
     toCssColor(VIEW_ACCENTS[view]),
   );
 }
 
+/** Set up the switch between a cloud of the selection and a cloud of the view. */
+export function initCloudSource(onSelect: (source: CloudSource) => void): void {
+  for (const button of document.querySelectorAll<HTMLButtonElement>(
+    "#cloud-source button",
+  )) {
+    button.addEventListener("click", () =>
+      onSelect(button.dataset.source as CloudSource),
+    );
+  }
+}
+
+/** Show the cloud's source switch while the cloud is shown, with the source it shows. The selection can be picked only when there is one. */
+export function showCloudSource(
+  shown: boolean,
+  source: CloudSource,
+  hasSelection: boolean,
+): void {
+  showPanel(getElement("cloud-source"), shown);
+  for (const button of document.querySelectorAll<HTMLButtonElement>(
+    "#cloud-source button",
+  )) {
+    button.setAttribute(
+      "aria-pressed",
+      String(button.dataset.source === source),
+    );
+    button.disabled = button.dataset.source === "selection" && !hasSelection;
+  }
+}
+
 // SLIDER
 
-/** Move the slider's thumb to a position, with the track filled up to it. */
-function placeSlider(slider: HTMLInputElement, position: number): void {
+/** Move the slider's thumb to a position, with the track filled up to it and the share at the thumb in its bubble. */
+export function placeSlider(position: number, bubbleText: string): void {
+  const slider = getElement<HTMLInputElement>("share");
   slider.value = String(getSliderValue(position));
   // The thumb's centre stands half a thumb inside the track's ends, like the labels
-  slider.style.setProperty(
-    "--fill",
-    `calc(8px + (100% - 16px) * ${getSliderOffset(position)})`,
-  );
+  const offset = `calc(8px + (100% - 16px) * ${getSliderOffset(position)})`;
+  getElement("slider").style.setProperty("--fill", offset);
+  getElement("share-bubble").textContent = bubbleText;
 }
 
 /** Set up the share slider with its labels, report each move as a position and return the start position. */
 export function initShareSlider(onChange: (position: number) => void): number {
   const slider = getElement<HTMLInputElement>("share");
+  const sliderBox = getElement("slider");
   // A value for nothing at the left end, and one per share up to the whole area at the
   // right end
   const start = getSharePosition(DEFAULT_SLIDER_SHARE);
   slider.min = "0";
   slider.max = String(SLIDER_SHARE_POSITIONS);
   slider.step = "1";
-  placeSlider(slider, start);
   // "input" fires continuously while the slider moves
-  slider.addEventListener("input", () => {
-    const position = getSliderPosition(Number(slider.value));
-    placeSlider(slider, position);
-    onChange(position);
+  slider.addEventListener("input", () =>
+    onChange(getSliderPosition(Number(slider.value))),
+  );
+  // The bubble over the thumb stays while the slider is held
+  slider.addEventListener("pointerdown", () => {
+    sliderBox.dataset.dragging = "true";
+    window.addEventListener(
+      "pointerup",
+      () => {
+        sliderBox.dataset.dragging = "false";
+      },
+      { once: true },
+    );
   });
   // Label every factor of ten of the share under the track, where style.css places each
   // label by its offset
@@ -111,49 +218,56 @@ export function initShareSlider(onChange: (position: number) => void): number {
   return start;
 }
 
-/** Show a search's natural breaks as marks above the slider. A click sends a ring out from the mark and moves the slider to its position. */
+/** Show a search's natural breaks as marks above the slider. A click sends a ring out from the mark and moves the slider to its position. New marks flash one after the other. */
 export function showShareBreaks(
   breaks: SliderBreak[],
   onSelect: (position: number) => void,
+  flash: boolean,
 ): void {
-  const slider = getElement<HTMLInputElement>("share");
-  getElement("share-breaks").replaceChildren(
-    ...breaks.map((sliderBreak) => {
-      // style.css places each mark by its offset, like the labels under the track
-      const mark = document.createElement("div");
-      mark.className = "has-tip";
-      mark.style.setProperty("--offset", String(sliderBreak.offset));
-      const ring = document.createElement("span");
-      ring.className = "ring";
-      const button = document.createElement("button");
-      button.type = "button";
-      button.setAttribute("aria-label", sliderBreak.text);
-      const tip = document.createElement("span");
-      tip.className = "tip up";
-      tip.textContent = sliderBreak.text;
-      button.addEventListener("click", () => {
-        // Restart the ring's animation, which a class removed and added in the same frame
-        // would not do
-        ring.classList.remove("pinged");
-        void ring.offsetWidth;
-        ring.classList.add("pinged");
-        placeSlider(slider, sliderBreak.position);
-        onSelect(sliderBreak.position);
-      });
-      mark.append(ring, button, tip);
-      return mark;
-    }),
-  );
+  const marks = breaks.map((sliderBreak) => {
+    // style.css places each mark by its offset, like the labels under the track
+    const mark = document.createElement("div");
+    mark.className = "has-tip";
+    mark.style.setProperty("--offset", String(sliderBreak.offset));
+    const ring = document.createElement("span");
+    ring.className = "ring";
+    const button = document.createElement("button");
+    button.type = "button";
+    button.setAttribute("aria-label", sliderBreak.text);
+    const tip = document.createElement("span");
+    tip.className = "tip up";
+    tip.textContent = sliderBreak.text;
+    button.addEventListener("click", () => {
+      restartAnimation(ring, "pinged");
+      onSelect(sliderBreak.position);
+    });
+    mark.append(ring, button, tip);
+    return mark;
+  });
+  getElement("share-breaks").replaceChildren(...marks);
+  if (flash && marks.length > 0) {
+    // The track glows once, and each mark sends out a ring after the one before it
+    restartAnimation(getElement("slider"), "flashed");
+    marks.forEach((mark, i) => {
+      window.setTimeout(() => {
+        const ring = mark.querySelector<HTMLElement>(".ring");
+        if (ring) {
+          restartAnimation(ring, "pinged");
+        }
+        restartAnimation(mark, "popped");
+      }, i * BREAK_FLASH_STAGGER_MS);
+    });
+  }
 }
 
-/** Show in the dock the share of the area the slider highlights and its similarity threshold, or that no search has run yet. */
+/** Show in the dock the share of the total area the slider highlights and its similarity threshold, or that no search has run yet. */
 export function showShareReadout(
   share: string,
   threshold: string | null,
 ): void {
   getElement("share-value").textContent = share;
   getElement("share-threshold").textContent =
-    threshold === null ? "No search yet" : `Sim ≥ ${threshold}`;
+    threshold === null ? "No search yet" : `Similarity ≥ ${threshold}`;
 }
 
 // QUERY CARD, HINT AND FEEDBACK
@@ -164,10 +278,10 @@ export function showQuery(label: string, value: string): void {
   getElement("query-value").textContent = value;
 }
 
-/** Show whether a search has highlighted pixels, which wakes the slider and hides the first-visit hint, and whether to show the hint at all. */
+/** Show whether a search has highlighted pixels, which wakes the slider, and whether to show the first-visit hint. */
 export function showSearchState(searched: boolean, showHint: boolean): void {
   getElement("dock").dataset.searched = String(searched);
-  getElement("hint").hidden = !showHint;
+  showPanel(getElement("hint"), showHint);
 }
 
 /** Show or hide the bar that sweeps along the dock while a search or a cloud is on its way. */
@@ -181,60 +295,147 @@ let toastTimer: number | undefined;
 export function showToast(text: string): void {
   const toast = getElement("toast");
   toast.textContent = text;
-  toast.classList.remove("leaving");
-  toast.hidden = false;
+  showPanel(toast, true);
   // A new message restarts the time, then the message fades and hides
   window.clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => {
-    toast.classList.add("leaving");
-    toastTimer = window.setTimeout(() => {
-      toast.hidden = true;
-    }, 400);
-  }, TOAST_DURATION_MS);
+  toastTimer = window.setTimeout(
+    () => showPanel(toast, false),
+    TOAST_DURATION_MS,
+  );
 }
 
 // TOOLS
 
-/** Set up the draw button, which switches the draw mode on and off, and the clear button, which removes the selection. */
-export function initDrawButtons(
-  onDrawingChange: (drawing: boolean) => void,
-  onClear: () => void,
-): void {
-  const drawButton = getElement<HTMLButtonElement>("draw");
-  // The draw button stays pressed while the mode is on, which aria-pressed tells both
-  // the style sheet and screen readers
-  drawButton.addEventListener("click", () => {
-    const drawing = drawButton.getAttribute("aria-pressed") !== "true";
-    drawButton.setAttribute("aria-pressed", String(drawing));
-    onDrawingChange(drawing);
-  });
-  getElement("clear").addEventListener("click", onClear);
+/** What the tool buttons report. */
+export type ToolHandlers = {
+  onTool: (tool: Tool) => void;
+  onSelectSimilar: () => void;
+  onClear: () => void;
+  onEdit: () => void;
+};
+
+/** Set up the tool buttons: the brush and the polygon tool, the button that selects what is highlighted, the clear button and the cloud's edit button. */
+export function initTools(handlers: ToolHandlers): void {
+  for (const button of document.querySelectorAll<HTMLButtonElement>(
+    "#tools [data-tool]",
+  )) {
+    button.addEventListener("click", () =>
+      handlers.onTool(button.dataset.tool as Tool),
+    );
+  }
+  getElement("select-similar").addEventListener(
+    "click",
+    handlers.onSelectSimilar,
+  );
+  getElement("clear").addEventListener("click", handlers.onClear);
+  getElement("edit").addEventListener("click", handlers.onEdit);
 }
 
-/** Show the draw button pressed or not, for a draw mode the page switched itself. */
-export function showDrawing(drawing: boolean): void {
-  getElement("draw").setAttribute("aria-pressed", String(drawing));
+/** Show which tool is on. */
+export function showTool(tool: Tool): void {
+  for (const button of document.querySelectorAll<HTMLButtonElement>(
+    "#tools [data-tool]",
+  )) {
+    button.setAttribute("aria-pressed", String(button.dataset.tool === tool));
+  }
 }
 
-/** Set up the button that leaves the cloud to edit the selection on the map. */
-export function initEditButton(onEdit: () => void): void {
-  getElement("edit").addEventListener("click", onEdit);
+/** Show whether the highlight can become the selection, which needs a search on the map. */
+export function showSelectSimilar(enabled: boolean): void {
+  getElement<HTMLButtonElement>("select-similar").disabled = !enabled;
 }
 
-/** Show the draw button on the map and the edit button in the cloud, which has no map to draw on. */
+/** Show the map's tools on the map and the edit button in the cloud, which has no map to draw on. */
 export function showCloudTools(cloudShown: boolean): void {
-  getElement("draw").hidden = cloudShown;
+  for (const id of [
+    "tool-brush",
+    "tool-polygon",
+    "search-button",
+    "select-similar",
+  ]) {
+    getElement(id).hidden = cloudShown;
+  }
   getElement("edit").hidden = !cloudShown;
+  if (cloudShown) {
+    showSearchPanel(false);
+  }
 }
 
-/** Set up the about button, which opens and closes the about panel. */
+// SEARCH
+
+/** Show or hide the category search, with its button pressed while it is open. */
+export function showSearchPanel(shown: boolean): void {
+  const button = getElement("search-button");
+  showPanel(getElement("search"), shown);
+  button.setAttribute("aria-expanded", String(shown));
+  button.setAttribute("aria-pressed", String(shown));
+  if (shown) {
+    const input = getElement<HTMLInputElement>("search-input");
+    input.value = "";
+    input.dispatchEvent(new Event("input"));
+    input.focus();
+  }
+}
+
+/** Set up the category search: its button opens and closes it, typing filters the categories, and a picked category is reported. */
+export function initSearch(onPick: (category: string) => void): void {
+  const panel = getElement("search");
+  const input = getElement<HTMLInputElement>("search-input");
+  const results = getElement("search-results");
+  getElement("search-button").addEventListener("click", () =>
+    showSearchPanel(
+      panel.hidden !== false || panel.classList.contains("leaving"),
+    ),
+  );
+  /** Pick a category and close the search. */
+  const pick = (category: string) => {
+    showSearchPanel(false);
+    onPick(category);
+  };
+  // List the categories whose name holds the typed text, the first one ready for Enter
+  input.addEventListener("input", () => {
+    const typed = input.value.trim().toLowerCase();
+    const matches = SEARCH_CATEGORIES.filter((category) =>
+      category.toLowerCase().includes(typed),
+    );
+    results.replaceChildren(
+      ...matches.map((category) => {
+        const item = document.createElement("li");
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = category;
+        button.addEventListener("click", () => pick(category));
+        item.append(button);
+        return item;
+      }),
+    );
+    getElement("search-empty").hidden = matches.length > 0;
+  });
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      const first = results.querySelector<HTMLButtonElement>("button");
+      if (first?.textContent) {
+        pick(first.textContent);
+      }
+    }
+    if (event.key === "Escape") {
+      showSearchPanel(false);
+    }
+  });
+}
+
+// ABOUT
+
+/** Set up the about button, which opens and closes the about panel, fading it in and out. */
 export function initAboutPanel(): void {
   const button = getElement<HTMLButtonElement>("about-button");
   const panel = getElement("about");
   button.addEventListener("click", () => {
-    panel.hidden = !panel.hidden;
-    button.setAttribute("aria-expanded", String(!panel.hidden));
-    button.setAttribute("aria-pressed", String(!panel.hidden));
+    const opening =
+      panel.hidden !== false || panel.classList.contains("leaving");
+    showPanel(panel, opening);
+    button.setAttribute("aria-expanded", String(opening));
+    button.setAttribute("aria-pressed", String(opening));
   });
 }
 
@@ -274,10 +475,10 @@ export function showMapLabels(labels: MapLabel[]): void {
   });
 }
 
-/** Send a ring out from a point on the screen where the visitor clicked. */
-export function showRipple(x: number, y: number): void {
+/** Send a ring out from a point on the screen where the visitor clicked, a small one for a polygon's vertex. */
+export function showRipple(x: number, y: number, small = false): void {
   const ripple = document.createElement("span");
-  ripple.className = "ripple";
+  ripple.className = small ? "ripple small" : "ripple";
   ripple.style.left = `${x}px`;
   ripple.style.top = `${y}px`;
   getElement("map-overlay").append(ripple);

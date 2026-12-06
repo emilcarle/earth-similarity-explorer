@@ -21,8 +21,9 @@
   --radius: 6px;
   --edge: 24px;
   --panel-height: 56px;
-  --dock-height: 64px;
-  --dock-width: min(1200px, 100% - 2 * var(--edge));
+  --dock-height: 72px;
+  --dock-bottom: 30px;
+  --dock-width: min(1240px, 100% - 2 * var(--edge));
   --icon-size: 44px;
   --font-title: "Space Grotesk", system-ui, sans-serif;
   --font-text: "Inter Tight", system-ui, sans-serif;
@@ -31,6 +32,7 @@
   --medium: 0.4s;
   --slow: 0.8s;
   --ease-out: cubic-bezier(0.15, 0.7, 0.3, 1);
+  --ease-spring: cubic-bezier(0.3, 1.5, 0.5, 1);
   transition: --accent 0.6s ease;
 }
 
@@ -40,6 +42,7 @@ html,
 body {
   height: 100%;
   margin: 0;
+  overflow: hidden;
   background: var(--background);
   color: var(--text);
   font-family: var(--font-text);
@@ -48,7 +51,20 @@ body {
 
 /* Elements whose display this sheet sets still hide with the hidden attribute. The ids in
    the list make the rule outweigh their own display. */
-:is(#legend, #hint, #toast, #about, #draw, #edit)[hidden] {
+:is(
+  #legend,
+  #hint,
+  #toast,
+  #about,
+  #search,
+  #search-empty,
+  #cloud-source,
+  #edit,
+  #tool-brush,
+  #tool-polygon,
+  #search-button,
+  #select-similar
+)[hidden] {
   display: none;
 }
 
@@ -73,7 +89,8 @@ a {
 }
 
 /* PANELS
-   Translucent boxes over the map that blur what lies behind them */
+   Translucent boxes over the map that blur what lies behind them. They fade in when they
+   appear and fade out before they hide. */
 .panel {
   position: absolute;
   z-index: 2;
@@ -82,6 +99,15 @@ a {
   border-radius: var(--radius);
   background: var(--panel-fill);
   backdrop-filter: blur(var(--panel-blur)) saturate(1.2);
+}
+
+:is(#legend, #hint, #toast, #about, #search, #cloud-source) {
+  animation: fade-in var(--medium) var(--ease-out) both;
+}
+
+:is(#legend, #hint, #toast, #about, #search, #cloud-source).leaving {
+  animation: fade-out 0.3s ease both;
+  pointer-events: none;
 }
 
 #title {
@@ -110,11 +136,12 @@ a {
   color: var(--text-muted);
 }
 
-/* The view switch, as wide as the heatmap's legend below it */
+/* The view switch, as wide as the heatmap's legend and the cloud's source switch below it */
 #views,
-#legend {
+#legend,
+#cloud-source {
   right: var(--edge);
-  width: 260px;
+  width: 300px;
   height: var(--panel-height);
 }
 
@@ -131,10 +158,15 @@ a {
 #view-name {
   flex: 1;
   color: var(--accent);
+  white-space: nowrap;
+}
+
+#legend,
+#cloud-source {
+  top: calc(var(--edge) + var(--panel-height) + 12px);
 }
 
 #legend {
-  top: calc(var(--edge) + var(--panel-height) + 12px);
   padding: 0 16px;
   display: flex;
   flex-direction: column;
@@ -154,8 +186,61 @@ a {
   justify-content: space-between;
 }
 
+/* A segmented switch between the selection and the view */
+#cloud-source {
+  margin: 0;
+  padding: 0 8px 0 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+#cloud-source .segments {
+  display: flex;
+  padding: 3px;
+  border: 1px solid var(--panel-line);
+  border-radius: 5px;
+  background: rgb(0 0 0 / 25%);
+}
+
+#cloud-source button {
+  position: relative;
+  overflow: hidden;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 3px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  transition:
+    background var(--fast),
+    color var(--fast),
+    transform var(--fast) var(--ease-spring);
+}
+
+#cloud-source button[aria-pressed="true"] {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  box-shadow: 0 0 14px -6px var(--accent);
+}
+
+#cloud-source button:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+#cloud-source button:not(:disabled):active {
+  transform: scale(0.94);
+}
+
 /* ICON BUTTONS
-   The pressed button takes the accent with a faint glow */
+   The pressed button takes the accent with a faint glow. A press shrinks the button a
+   little and sends a ring out from the pointer. */
 .icon {
   position: relative;
   flex: none;
@@ -169,17 +254,32 @@ a {
   transition:
     background var(--fast),
     color var(--fast),
-    box-shadow var(--fast);
+    box-shadow var(--fast),
+    opacity var(--fast),
+    transform var(--fast) var(--ease-spring);
 }
 
 .icon:hover {
   background: rgb(255 255 255 / 8%);
 }
 
+.icon:not(:disabled):active {
+  transform: scale(0.9);
+}
+
 .icon[aria-pressed="true"] {
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 16%, transparent);
   box-shadow: 0 0 14px -4px var(--accent);
+}
+
+.icon:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.icon:disabled:hover {
+  background: transparent;
 }
 
 .icon svg {
@@ -192,15 +292,29 @@ a {
   stroke-linejoin: round;
 }
 
-.icon svg.filled {
+.icon svg.filled,
+.icon svg .dot {
   fill: currentColor;
   stroke: none;
+}
+
+/* The ring that goes out from a pressed button, clipped to the button by its own circle */
+.press {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  margin: -4px 0 0 -4px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent) 45%, transparent);
+  pointer-events: none;
+  animation: press 0.45s var(--ease-out) both;
 }
 
 /* TOOLTIPS
    One style for every tooltip, below a button or above it in the dock */
 .tip,
-.map-label span {
+.map-label span,
+#share-bubble {
   padding: 6px 9px;
   border: 1px solid var(--tip-line);
   background: var(--tip-fill);
@@ -247,8 +361,8 @@ a {
   right: 0;
 }
 
-/* The open about panel already says what the button does */
-#about-button[aria-expanded="true"] .tip {
+/* An open panel already says what its button does */
+:is(#about-button, #search-button)[aria-expanded="true"] .tip {
   display: none;
 }
 
@@ -277,6 +391,7 @@ a {
   height: 52px;
   fill: none;
   stroke: rgb(255 255 255 / 65%);
+  animation: fade-in var(--medium) ease both;
 }
 
 .map-label span {
@@ -298,6 +413,7 @@ a {
   box-shadow: 0 0 6px var(--accent);
 }
 
+/* A ring goes out from a click, with a short flash at its centre */
 .ripple {
   position: absolute;
   width: 56px;
@@ -307,36 +423,57 @@ a {
   border: 2px solid var(--accent);
   border-radius: 50%;
   box-shadow: 0 0 22px var(--accent);
-  animation: ping var(--slow) var(--ease-out) both;
+  animation: ping 0.7s var(--ease-out) both;
+}
+
+.ripple::after {
+  content: "";
+  position: absolute;
+  inset: 22px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 12px 4px var(--accent);
+  animation: flash 0.35s ease-out both;
+}
+
+.ripple.small {
+  width: 28px;
+  height: 28px;
+  margin: -14px 0 0 -14px;
+  border-width: 1.5px;
+}
+
+.ripple.small::after {
+  inset: 10px;
 }
 
 /* DOCK
    The bar at the bottom with the query, the tools, the readout and the slider */
 #dock {
   left: 50%;
-  bottom: 30px;
+  bottom: var(--dock-bottom);
   transform: translateX(-50%);
   width: var(--dock-width);
   height: var(--dock-height);
   padding: 0 10px 0 18px;
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 14px;
 }
 
 .divider {
   flex: none;
   width: 1px;
-  height: 36px;
+  height: 40px;
   background: rgb(255 255 255 / 14%);
 }
 
 #query {
   flex: none;
-  width: 220px;
+  width: 190px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 7px;
 }
 
 #query-label {
@@ -346,7 +483,7 @@ a {
 
 #query-value {
   overflow: hidden;
-  font-size: 14.5px;
+  font-size: 15px;
   font-weight: 500;
   line-height: 1.1;
   white-space: nowrap;
@@ -355,31 +492,52 @@ a {
 
 #tools {
   display: flex;
-  gap: 4px;
+  align-items: center;
+  gap: 3px;
   border-radius: 4px;
 }
 
-/* Before the first search the tools pulse and the slider is dimmed */
-#dock[data-searched="false"] #tools {
+.tools-divider {
+  width: 1px;
+  height: 22px;
+  margin: 0 5px;
+  background: rgb(255 255 255 / 12%);
+}
+
+/* Before the first search the brush pulses and the slider is dimmed */
+#dock[data-searched="false"] #tool-brush[aria-pressed="true"] {
   animation: beat 1.6s ease-in-out infinite;
 }
 
 #readout {
   flex: none;
-  width: 118px;
+  width: 168px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   font-variant-numeric: tabular-nums;
+}
+
+.share-line {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  white-space: nowrap;
 }
 
 #share-value {
   color: var(--accent);
-  font-size: 20px;
+  font-size: 21px;
   font-weight: 600;
   line-height: 1;
   letter-spacing: 0;
   text-shadow: 0 0 12px color-mix(in srgb, var(--accent) 60%, transparent);
+}
+
+#share-unit {
+  color: var(--text-muted);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
 }
 
 #share-threshold {
@@ -394,12 +552,23 @@ a {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
+  border-radius: 4px;
   transition: opacity var(--medium);
 }
 
 #dock[data-searched="false"] #slider {
   opacity: 0.45;
+}
+
+#share-track {
+  position: relative;
+  border-radius: 9px;
+}
+
+/* The track glows once when a search finds natural breaks */
+#slider.flashed #share-track {
+  animation: track-flash 0.9s ease-out;
 }
 
 /* A thin bar along the dock's top edge sweeps while a search or a cloud is on its way */
@@ -432,8 +601,9 @@ a {
    The thumb glows in the accent, and the track fills up to it */
 #share {
   appearance: none;
+  display: block;
   width: 100%;
-  height: 18px;
+  height: 20px;
   margin: 0;
   background: transparent;
   cursor: pointer;
@@ -469,6 +639,11 @@ a {
   box-shadow:
     0 0 0 4px color-mix(in srgb, var(--accent) 35%, transparent),
     0 0 18px 2px var(--accent);
+  transition: transform var(--fast) var(--ease-spring);
+}
+
+#share:active::-webkit-slider-thumb {
+  transform: scale(1.18);
 }
 
 #share::-moz-range-thumb {
@@ -480,6 +655,29 @@ a {
   box-shadow:
     0 0 0 4px color-mix(in srgb, var(--accent) 35%, transparent),
     0 0 18px 2px var(--accent);
+}
+
+/* The share at the thumb, in a tooltip above it while the slider is held or the pointer
+   is on it. It sits over the marks of the natural breaks. */
+#share-bubble {
+  position: absolute;
+  z-index: 6;
+  bottom: calc(100% + 22px);
+  left: var(--fill);
+  transform: translate(-50%, 4px);
+  opacity: 0;
+  pointer-events: none;
+  color: var(--accent);
+  transition:
+    opacity var(--fast),
+    transform var(--fast);
+}
+
+#slider:hover #share-bubble,
+#slider:focus-within #share-bubble,
+#slider[data-dragging="true"] #share-bubble {
+  opacity: 1;
+  transform: translate(-50%, 0);
 }
 
 /* The shares under the slider and the marks of the natural breaks above it. The thumb's
@@ -502,7 +700,7 @@ a {
 /* The row of marks keeps its height without marks, so the slider doesn't jump when a
    search has breaks */
 #share-breaks {
-  height: 10px;
+  height: 14px;
 }
 
 #share-ticks > span,
@@ -527,33 +725,51 @@ a {
   transform: translateX(calc(-100% + 8px));
 }
 
-/* A mark is a small glowing triangle pointing down at the track. A click sends a ring out
-   from it. */
+/* A mark is a glowing triangle pointing down at the track, inside a larger area that
+   takes the click. A click sends a ring out from it. */
 #share-breaks > div {
-  top: 0;
-  width: 12px;
-  height: 10px;
+  top: -6px;
+  width: 26px;
+  height: 22px;
+}
+
+#share-breaks > div.popped {
+  animation: pop 0.5s var(--ease-spring);
 }
 
 #share-breaks button {
   position: absolute;
   inset: 0;
+}
+
+#share-breaks button::before {
+  content: "";
+  position: absolute;
+  left: 5px;
+  right: 5px;
+  top: 6px;
+  bottom: 2px;
   background: var(--accent);
   clip-path: polygon(0 0, 100% 0, 50% 100%);
   filter: drop-shadow(0 0 4px var(--accent));
+  transition:
+    background var(--fast),
+    transform var(--fast) var(--ease-spring);
+  transform-origin: 50% 100%;
 }
 
-#share-breaks button:hover,
-#share-breaks button:focus-visible {
+#share-breaks button:hover::before,
+#share-breaks button:focus-visible::before {
   background: #fff;
+  transform: scale(1.2);
 }
 
 #share-breaks .ring {
   position: absolute;
-  left: -1px;
-  top: -2px;
-  width: 14px;
-  height: 14px;
+  left: 3px;
+  top: 1px;
+  width: 20px;
+  height: 20px;
   box-sizing: border-box;
   border: 2px solid var(--accent);
   border-radius: 50%;
@@ -565,11 +781,11 @@ a {
   animation: ping var(--slow) var(--ease-out);
 }
 
-/* HINT, TOAST AND ABOUT
+/* HINT, TOAST, SEARCH AND ABOUT
    Panels that appear above the dock */
 #hint,
 #toast {
-  bottom: calc(30px + var(--dock-height) + 14px);
+  bottom: calc(var(--dock-bottom) + var(--dock-height) + 14px);
   height: var(--panel-height);
   padding: 0 18px;
   display: flex;
@@ -577,7 +793,7 @@ a {
   gap: 12px;
 }
 
-/* The hint lines up with the dock's left edge, and its pointer points at the draw button */
+/* The hint lines up with the dock's left edge, and its pointer points at the brush */
 #hint {
   left: calc(50% - var(--dock-width) / 2);
 }
@@ -586,10 +802,16 @@ a {
   font-weight: 600;
 }
 
+#hint .keys {
+  margin-left: 6px;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
 #hint::after {
   content: "";
   position: absolute;
-  left: 271px;
+  left: 252px;
   bottom: -6px;
   width: 10px;
   height: 10px;
@@ -609,24 +831,116 @@ a {
 }
 
 #toast {
+  z-index: 4;
   left: 50%;
   transform: translateX(-50%);
   border-color: color-mix(in srgb, var(--accent) 55%, transparent);
   white-space: nowrap;
-  animation: fade-in var(--medium) ease both;
 }
 
-#toast.leaving {
-  animation: fade-out var(--medium) ease both;
+/* The search field floats centred above the dock */
+#search {
+  z-index: 4;
+  left: 50%;
+  bottom: calc(var(--dock-bottom) + var(--dock-height) + 14px);
+  transform: translateX(-50%);
+  width: min(520px, 100% - 2 * var(--edge));
+  padding: 8px;
+  background: rgb(9 12 17 / 78%);
+  box-shadow: 0 18px 50px -20px rgb(0 0 0 / 80%);
+}
+
+.search-field {
+  height: 46px;
+  padding: 0 10px 0 14px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  border-radius: 4px;
+  background: rgb(0 0 0 / 30%);
+  box-shadow: 0 0 18px -10px var(--accent);
+}
+
+.search-field svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.7;
+  stroke-linecap: round;
+}
+
+#search-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 15px;
+}
+
+#search-input::placeholder {
+  color: var(--text-faint);
+}
+
+.search-field kbd {
+  padding: 3px 6px;
+  border: 1px solid var(--panel-line);
+  border-radius: 3px;
+  color: var(--text-faint);
+  font-size: 9.5px;
+}
+
+#search-results {
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  list-style: none;
+}
+
+#search-results button {
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--panel-line);
+  border-radius: 16px;
+  background: rgb(255 255 255 / 4%);
+  color: var(--text-muted);
+  font-size: 13px;
+  transition:
+    background var(--fast),
+    border-color var(--fast),
+    color var(--fast),
+    transform var(--fast) var(--ease-spring);
+}
+
+#search-results button:hover,
+#search-results button[aria-selected="true"] {
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--text);
+}
+
+#search-results button:active {
+  transform: scale(0.94);
+}
+
+#search-empty {
+  margin: 10px 4px 2px;
+  color: var(--text-faint);
 }
 
 #about {
   right: calc(50% - var(--dock-width) / 2);
-  bottom: calc(30px + var(--dock-height) + 14px);
+  bottom: calc(var(--dock-bottom) + var(--dock-height) + 14px);
   width: 420px;
   padding: 18px 20px 6px;
   line-height: 1.5;
-  animation: fade-in var(--medium) ease both;
 }
 
 #about h2 {
@@ -672,6 +986,40 @@ a {
   }
 }
 
+@keyframes flash {
+  from {
+    transform: scale(0.4);
+    opacity: 1;
+  }
+  to {
+    transform: scale(1.6);
+    opacity: 0;
+  }
+}
+
+@keyframes press {
+  from {
+    transform: scale(1);
+    opacity: 1;
+  }
+  to {
+    transform: scale(6);
+    opacity: 0;
+  }
+}
+
+@keyframes pop {
+  40% {
+    transform: translateX(-50%) scale(1.45);
+  }
+}
+
+@keyframes track-flash {
+  20% {
+    box-shadow: 0 0 22px 2px color-mix(in srgb, var(--accent) 55%, transparent);
+  }
+}
+
 @keyframes beat {
   0%,
   100% {
@@ -685,14 +1033,14 @@ a {
 @keyframes fade-in {
   from {
     opacity: 0;
-    translate: 0 4px;
+    translate: 0 6px;
   }
 }
 
 @keyframes fade-out {
   to {
     opacity: 0;
-    translate: 0 4px;
+    translate: 0 6px;
   }
 }
 
@@ -710,19 +1058,26 @@ a {
   :root,
   .icon,
   .tip,
-  #slider {
+  #slider,
+  #share-bubble,
+  #cloud-source button,
+  #search-results button {
     transition: none;
   }
 
   .ripple,
+  .ripple::after,
+  .press,
   .beat,
   .map-label span,
+  .map-label svg,
   #loading::after,
   #share-breaks .ring.pinged,
-  #dock[data-searched="false"] #tools,
-  #toast,
-  #toast.leaving,
-  #about {
+  #share-breaks > div.popped,
+  #slider.flashed #share-track,
+  #dock[data-searched="false"] #tool-brush[aria-pressed="true"],
+  :is(#legend, #hint, #toast, #about, #search, #cloud-source),
+  :is(#legend, #hint, #toast, #about, #search, #cloud-source).leaving {
     animation: none;
   }
 }

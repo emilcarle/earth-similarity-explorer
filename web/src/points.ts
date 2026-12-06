@@ -9,8 +9,16 @@ import {
 } from "./imagery";
 import type { ReleaseMetadata } from "./release";
 import type { Bounds } from "./scene";
-import { findPixelsInRings, getRingBounds, type Ring } from "./selection";
 import {
+  type Cells,
+  type DrawnPolygon,
+  drawSelectionMask,
+  getRingArea,
+  getSelectionBounds,
+} from "./selection";
+import {
+  CLOUD_MAX_POINTS,
+  CLOUD_MAX_TILES,
   CLOUD_STACK_SEED,
   CLOUD_STACK_SPREAD,
   CLOUD_STACK_SPREAD_MAX,
@@ -20,10 +28,18 @@ import {
 } from "./settings";
 import { fetchCodeTile, findVisibleTiles, getTileBounds } from "./tiles";
 
-// The cloud's points are the pixels of a selection, read from the code tiles at the level
-// the API read the selection at. Each point keeps its map position, its two codes and its
-// inverse length, so the GPU can place it in the cloud and highlight it like the map, and
-// an offset that spreads the points sharing a code pair.
+// The cloud's points are the pixels of a selection (drawn polygons and painted cells, or
+// the ground in view), read from the code tiles of the finest level within the page's
+// budget of points. Each point keeps its map position, its two codes and its inverse
+// length, so the GPU can place it in the cloud and highlight it like the map, an offset
+// that spreads the points sharing a code pair, and whether it belongs to the visitor's
+// selection when the cloud shows the view.
+
+/** The ground a cloud's points come from, or the selection its points are marked by, as polygons and painted cells. */
+export type SelectionShape = {
+  polygons: DrawnPolygon[];
+  cells: Cells;
+};
 
 /** The pixels of a selection as the cloud's points, each value in point order. */
 export type CloudPoints = {
@@ -38,15 +54,18 @@ export type CloudPoints = {
   colors: Uint8Array;
   // Random offset (x, y, z) of each pixel from its code pair's place, in cloud units
   stackOffsets: Float32Array;
+  // 1 for each pixel of the visitor's selection when the cloud shows other ground, else 0
+  selected: Float32Array;
 };
 
 /** The selected pixels of one code tile, the points without their colours and offsets. */
 export type SelectedPixels = Omit<CloudPoints, "colors" | "stackOffsets">;
 
-/** Return the pixels of a code tile that belong to the area and whose centres lie inside the drawn polygons. */
+/** Return the pixels of a code tile that belong to the area and whose centres lie inside a shape, each marked when it also lies inside a second shape. */
 export function findSelectedPixels(
   png: ArrayBuffer,
-  rings: Ring[],
+  shape: SelectionShape,
+  marks: SelectionShape | null,
   bounds: Bounds,
   metadata: ReleaseMetadata,
 ): SelectedPixels {
@@ -55,13 +74,31 @@ export function findSelectedPixels(
   const { width, height } = image;
   const [left, , right, top] = bounds;
   const pixelSize = (right - left) / width;
-  // The tile's pixels whose centres lie inside the polygons
-  const inside = findPixelsInRings(rings, bounds, width, height);
+  // The tile's pixels whose centres lie inside the shape, and those inside the marks
+  const inside = drawSelectionMask(
+    shape.polygons,
+    shape.cells,
+    metadata,
+    bounds,
+    width,
+    height,
+  );
+  const marked = marks
+    ? drawSelectionMask(
+        marks.polygons,
+        marks.cells,
+        metadata,
+        bounds,
+        width,
+        height,
+      )
+    : null;
 
   // Room for every pixel of the tile, trimmed to the selected ones at the end
   const positions = new Float32Array(3 * width * height);
   const codes = new Float32Array(2 * width * height);
   const inverseLengths = new Float32Array(width * height);
+  const selected = new Float32Array(width * height);
   let count = 0;
   for (let row = 0; row < height; row++) {
     for (let col = 0; col < width; col++) {
@@ -92,6 +129,7 @@ export function findSelectedPixels(
         metadata.inverse_length_min +
         (image.data[i + 3] / 255) *
           (metadata.inverse_length_max - metadata.inverse_length_min);
+      selected[count] = marked && marked[pixel] > 0 ? 1 : 0;
       count++;
     }
   }
@@ -100,7 +138,44 @@ export function findSelectedPixels(
     positions: positions.subarray(0, 3 * count),
     codes: codes.subarray(0, 2 * count),
     inverseLengths: inverseLengths.subarray(0, count),
+    selected: selected.subarray(0, count),
   };
+}
+
+/** Return the finest pyramid level at which a shape has at most CLOUD_MAX_POINTS pixels in at most CLOUD_MAX_TILES code tiles. */
+export function chooseCloudLevel(
+  metadata: ReleaseMetadata,
+  shape: SelectionShape,
+): number {
+  // The shape's ground in square metres, the polygons' areas and the cells' squares
+  const area =
+    shape.polygons.reduce(
+      (sum, { ring }) => sum + Math.abs(getRingArea(ring)),
+      0,
+    ) +
+    [...shape.cells].reduce(
+      (sum, [level, levelCells]) =>
+        sum + levelCells.size * (metadata.pixel_size_m * 2 ** level) ** 2,
+      0,
+    );
+  const bounds = getSelectionBounds(
+    shape.polygons.map(({ ring }) => ring),
+    shape.cells,
+    metadata,
+  );
+  const coarsest = metadata.tiles.length - 1;
+  if (!bounds) {
+    return coarsest;
+  }
+  for (let level = 0; level < coarsest; level++) {
+    // A level-L pixel covers (2^L × pixel size)² square metres
+    const pixelCount = area / (metadata.pixel_size_m * 2 ** level) ** 2;
+    const tileCount = findVisibleTiles(metadata, level, bounds).length;
+    if (pixelCount <= CLOUD_MAX_POINTS && tileCount <= CLOUD_MAX_TILES) {
+      return level;
+    }
+  }
+  return coarsest;
 }
 
 /** Return the colour of the imagery pixel under each point, from imagery tiles of zoom z, or NO_IMAGERY_COLOR where a tile is missing. */
@@ -172,39 +247,55 @@ export function drawStackOffsets(
   return offsets;
 }
 
-/** Read the pixels of a selection from the code tiles of one pyramid level, with their true colour from the imagery and their offsets in the cloud. */
+/** Read the pixels of a shape from the code tiles of one pyramid level, with their true colour from the imagery, their offsets in the cloud and whether they lie in the marks. */
 export async function buildCloudPoints(
   metadata: ReleaseMetadata,
   projection: Projection,
   rasterBounds: Bounds,
   area: string,
-  rings: Ring[],
+  shape: SelectionShape,
+  marks: SelectionShape | null,
   level: number,
 ): Promise<CloudPoints> {
-  // The code tiles the polygons reach into, and their selected pixels
-  const selectionBounds = getRingBounds(rings);
+  // The code tiles the shape reaches into, and their selected pixels
+  const selectionBounds = getSelectionBounds(
+    shape.polygons.map(({ ring }) => ring),
+    shape.cells,
+    metadata,
+  );
+  if (!selectionBounds) {
+    throw new Error("The selection is empty");
+  }
   const tiles = findVisibleTiles(metadata, level, selectionBounds);
   const pngs = await Promise.all(
     tiles.map(([col, row]) => fetchCodeTile(area, level, col, row)),
   );
-  const parts = pngs.map((png, i) =>
-    findSelectedPixels(
-      png,
-      rings,
-      getTileBounds(metadata, level, tiles[i][0], tiles[i][1]),
-      metadata,
-    ),
-  );
+  const parts: SelectedPixels[] = [];
+  for (const [i, png] of pngs.entries()) {
+    parts.push(
+      findSelectedPixels(
+        png,
+        shape,
+        marks,
+        getTileBounds(metadata, level, tiles[i][0], tiles[i][1]),
+        metadata,
+      ),
+    );
+    // Give the browser a moment between tiles, so the animation keeps its pace
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
   // Join the tiles' pixels into one array per value
   const count = parts.reduce((sum, part) => sum + part.count, 0);
   const positions = new Float32Array(3 * count);
   const codes = new Float32Array(2 * count);
   const inverseLengths = new Float32Array(count);
+  const selected = new Float32Array(count);
   let offset = 0;
   for (const part of parts) {
     positions.set(part.positions, 3 * offset);
     codes.set(part.codes, 2 * offset);
     inverseLengths.set(part.inverseLengths, offset);
+    selected.set(part.selected, offset);
     offset += part.count;
   }
 
@@ -240,5 +331,6 @@ export async function buildCloudPoints(
     inverseLengths,
     colors: colorPoints(positions, projection, imagery, z),
     stackOffsets: drawStackOffsets(codes, metadata.stage2_codes),
+    selected,
   };
 }

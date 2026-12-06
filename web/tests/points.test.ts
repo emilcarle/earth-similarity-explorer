@@ -60,7 +60,13 @@ test("a tile's selected pixels are those of the area with their centres inside a
     ],
   ];
 
-  const pixels = findSelectedPixels(png, rings, [0, 0, 20, 20], metadata);
+  const pixels = findSelectedPixels(
+    png,
+    { polygons: rings.map((ring) => ({ ring, time: 1 })), cells: new Map() },
+    null,
+    [0, 0, 20, 20],
+    metadata,
+  );
 
   // The top row's two pixels, while the bottom-left one lies outside the area and the
   // bottom-right one outside both polygons
