@@ -5,13 +5,14 @@ import {
   chooseCloudLevel,
   colorPoints,
   drawStackOffsets,
+  findPointImageryTiles,
   findSelectedPixels,
 } from "../src/points";
 import type { ReleaseMetadata } from "../src/release";
 import type { Ring, SimilarSelection } from "../src/selection";
 import {
   CLOUD_MAX_POINTS,
-  CLOUD_MAX_TILES,
+  CLOUD_SIMILAR_MAX_TILES,
   CLOUD_STACK_SPREAD,
   CLOUD_STACK_SPREAD_MAX,
   MERCATOR_WORLD_WIDTH_M,
@@ -89,10 +90,10 @@ test("a tile's selected pixels are those of the area with their centres inside a
 
 test.each([
   // Twice the share whose pixels fit CLOUD_MAX_POINTS at full resolution, which fits
-  // from level 1 on, where its tiles also fit CLOUD_MAX_TILES
+  // from level 1 on, where its tiles also fit CLOUD_SIMILAR_MAX_TILES
   [(2 * CLOUD_MAX_POINTS) / (4 * 250_000), 1, 1],
   // A share that fits at full resolution, whose tiles fit only from level 2 on
-  [0.0001, CLOUD_MAX_TILES + 1, 2],
+  [0.0001, CLOUD_SIMILAR_MAX_TILES + 1, 2],
 ])(
   "a similar selection of share %f with %i tiles at level 1 is read at level %i",
   (share, level1Tiles, level) => {
@@ -140,6 +141,32 @@ test("a point takes the colour of the imagery pixel under it, or NO_IMAGERY_COLO
   const colors = colorPoints(positions, projection, imagery, 1);
 
   expect([...colors]).toEqual([10, 20, 30, 255, ...NO_IMAGERY_COLOR, 255]);
+});
+
+test("the imagery tiles under the points are listed once each", () => {
+  // Scene coordinates that are Web Mercator metres, and at zoom 1 two points in the
+  // south-east quarter of the world (column 1, row 1) and one in the north-west quarter
+  const projection: Projection = {
+    toMercator: (point) => point,
+    toScene: (point) => point,
+  };
+  const quarter = MERCATOR_WORLD_WIDTH_M / 4;
+  const positions = Float32Array.from([
+    quarter,
+    -quarter,
+    0,
+    1.5 * quarter,
+    -1.5 * quarter,
+    0,
+    -quarter,
+    quarter,
+    0,
+  ]);
+
+  expect(findPointImageryTiles(positions, projection, 1)).toEqual([
+    [1, 1],
+    [0, 0],
+  ]);
 });
 
 test("the points of a code pair spread with the square root of their number, up to the largest spread", () => {

@@ -160,6 +160,13 @@ export const CLOUD_SATURATION = 1.2;
 // most CLOUD_MAX_POINTS pixels in at most CLOUD_MAX_TILES code tiles
 export const CLOUD_MAX_POINTS = 300_000;
 export const CLOUD_MAX_TILES = 24;
+// Select similar may lie in every tile of a level, so its cloud may read more tiles, as
+// many as cover Upper Bavaria at 40 m (level 2)
+export const CLOUD_SIMILAR_MAX_TILES = 66;
+// The colours of a cloud's points come from EOX pixels at most a code pixel wide, or for
+// Select similar at most this many times as wide, which needs a quarter of the imagery
+// tiles for points spread over the whole area
+export const CLOUD_SIMILAR_IMAGERY_PIXEL_FACTOR = 2;
 // Workers that decode code tiles off the page's main thread, at most one per spare core
 export const MAX_WORKERS = 4;
 // Colour of the cloud's axes, the colour of their labels, the labels' size in screen
