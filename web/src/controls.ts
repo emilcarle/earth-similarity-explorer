@@ -158,15 +158,18 @@ export function showView(view: ViewName): void {
   );
 }
 
-/** Show whether the cloud of the selection can be shown, which needs a selection. Its button stays in reach, dimmed, so its tooltip can say why. */
-export function showSelectionCloudAvailable(available: boolean): void {
-  const button = getElement("view-selection-cloud");
-  button.setAttribute("aria-disabled", String(!available));
+/** Show whether a cloud's button can be used, or why not, which its tooltip says while the button stays in reach, dimmed. */
+export function showCloudAvailable(
+  view: "viewCloud" | "selectionCloud",
+  reason: string | null,
+): void {
+  const button = getElement(
+    view === "viewCloud" ? "view-view-cloud" : "view-selection-cloud",
+  );
+  button.setAttribute("aria-disabled", String(reason !== null));
   const tip = button.querySelector(".tip");
   if (tip) {
-    tip.textContent = available
-      ? "Selection Cloud"
-      : "Selection Cloud · select something first";
+    tip.textContent = `${VIEW_LABELS[view]} · ${reason ?? (view === "viewCloud" ? "the pixels in view" : "the selected pixels")}`;
   }
 }
 

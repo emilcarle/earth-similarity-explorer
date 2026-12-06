@@ -24,6 +24,7 @@ from earth_similarity_explorer.settings import (
     CODES_NODATA,
     EMBEDDING_BANDS,
     POSITION_DTYPE,
+    QUERY_HEADER,
     RELEASE_METADATA_FILE,
     SCORE_DTYPE,
     SELECTION_LEVEL_HEADER,
@@ -226,6 +227,55 @@ def test_similar_to_selection_scores_the_codes_against_the_mean_of_its_pixels(
         buffer=response.content, dtype=SCORE_DTYPE, count=5
     )
     assert levels.tolist() == [55938, 55938, 9597, 55938, 55938]
+
+
+def test_similar_to_highlight_scores_the_codes_against_the_mean_of_the_highlighted_pixels(
+    client: TestClient,
+) -> None:
+    """The highlight of a search is scored by the mean of its highlighted pixels."""
+    # The top row's search has the query north-east, which scores the top row's pixels
+    # (1.1, 0) and (0, 1.1) at about 0.78 and the bottom pixel (−0.9, 0) at about −0.64.
+    # The threshold 0 therefore highlights the top row, whose mean is scored as above.
+    search: Response = client.post(
+        url="/areas/test/similar",
+        json={
+            "type": "MultiPolygon",
+            "coordinates": [[[[0, 10], [20, 10], [20, 20], [0, 20], [0, 10]]]],
+        },
+    )
+    query: list[float] = [
+        float(value) for value in search.headers[QUERY_HEADER].split(",")
+    ]
+
+    response: Response = client.post(
+        url="/areas/test/similar/highlight", json={"query": query, "threshold": 0.0}
+    )
+
+    levels: np.ndarray = np.frombuffer(
+        buffer=response.content, dtype=SCORE_DTYPE, count=5
+    )
+    assert levels.tolist() == [55938, 55938, 9597, 55938, 55938]
+
+
+@pytest.mark.parametrize(
+    argnames=("url", "threshold", "status_code"),
+    argvalues=[
+        ("/areas/unknown/similar/highlight", 0.0, 404),
+        # Above the largest similarity of any pixel, about 1.1 times 1.1
+        ("/areas/test/similar/highlight", 2.0, 422),
+    ],
+)
+def test_similar_to_highlight_rejects_unknown_areas_and_empty_highlights(
+    client: TestClient, url: str, threshold: float, status_code: int
+) -> None:
+    """A highlight in an unknown area or without any pixel returns an error."""
+    query: list[float] = [1.0, 1.0] + [0.0] * (len(EMBEDDING_BANDS) - 2)
+
+    response: Response = client.post(
+        url=url, json={"query": query, "threshold": threshold}
+    )
+
+    assert response.status_code == status_code
 
 
 @pytest.mark.parametrize(

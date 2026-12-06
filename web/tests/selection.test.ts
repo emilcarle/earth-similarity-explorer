@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import type { ReleaseMetadata } from "../src/release";
 import {
   addCell,
+  addSimilarPixels,
   buildSelection,
   type Cells,
   countCellPixels,
@@ -18,6 +19,7 @@ import {
 import {
   SELECTION_MAX_POLYGONS,
   SELECTION_MAX_VERTICES,
+  SIMILAR_RISE_SPREAD_S,
 } from "../src/settings";
 
 // HELPERS
@@ -329,3 +331,15 @@ test.each([
     expect(ring).toEqual(expected);
   },
 );
+
+test("a similar selection selects its highlighted pixels soon after its time, and selected pixels keep their time", () => {
+  // Four pixels: selected and highlighted, only highlighted, only selected, neither
+  const selectedAt = new Float32Array([2, 0, 3, 0]);
+  const highlighted = new Uint8Array([1, 1, 0, 0]);
+
+  addSimilarPixels(selectedAt, highlighted, 10);
+
+  expect([selectedAt[0], selectedAt[2], selectedAt[3]]).toEqual([2, 3, 0]);
+  expect(selectedAt[1]).toBeGreaterThanOrEqual(10);
+  expect(selectedAt[1]).toBeLessThan(10 + SIMILAR_RISE_SPREAD_S);
+});

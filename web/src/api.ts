@@ -3,6 +3,7 @@ import type { Selection } from "./selection";
 import {
   API_URL,
   CLOUD_EXPLAINED_VARIANCE_HEADER,
+  QUERY_HEADER,
   SELECTION_LEVEL_HEADER,
   SLIDER_BREAKS_HEADER,
   SLIDER_SHARE_POSITIONS,
@@ -15,10 +16,11 @@ export type Scores = {
   stage2: Uint16Array;
 };
 
-/** The answer to one search, the scores of every code and the slider's thresholds and shares. */
+/** The answer to one search: the scores of every code, the slider's thresholds and shares, and the search's query (64 numbers), which a search of its highlight sends back. */
 export type SearchResult = {
   scores: Scores;
   slider: SliderTable;
+  query: number[];
 };
 
 /** The answer to one cloud request. */
@@ -48,7 +50,7 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
   return response;
 }
 
-/** Read a search response, the stage-1 and stage-2 score levels and then the slider's thresholds and shares, and the slider positions of the natural breaks from its header. */
+/** Read a search response, the stage-1 and stage-2 score levels and then the slider's thresholds and shares, and the slider positions of the natural breaks and the query from its headers. */
 export async function readSearchResult(
   response: Response,
   release: ReleaseMetadata,
@@ -83,6 +85,8 @@ export async function readSearchResult(
       shares: table.subarray(SLIDER_SHARE_POSITIONS),
       breaks,
     },
+    // The API writes each number so that it reads back as exactly the same number
+    query: (response.headers.get(QUERY_HEADER) ?? "").split(",").map(Number),
   };
 }
 
@@ -101,6 +105,21 @@ export async function fetchSelectionSearch(
     ...(await readSearchResult(response, release)),
     level: Number(response.headers.get(SELECTION_LEVEL_HEADER)),
   };
+}
+
+/** Search an area for the codes similar to the mean of the pixels that an earlier search highlights at a threshold, across the whole area. */
+export async function fetchHighlightSearch(
+  area: string,
+  query: number[],
+  threshold: number,
+  release: ReleaseMetadata,
+): Promise<SearchResult> {
+  const response = await request(`/areas/${area}/similar/highlight`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ query, threshold }),
+  });
+  return readSearchResult(response, release);
 }
 
 /** Read a cloud response, three 16-bit floats per stage-1 code and then per stage-2 code, with the explained variance and the level read from its headers. */

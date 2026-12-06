@@ -253,13 +253,11 @@ export function codeTileLayer(
   tile: CodeTile,
   bounds: Bounds,
   props: CodeExtensionProps,
-  opacity: number,
 ): BitmapLayer<CodeExtensionProps> {
   return new BitmapLayer<CodeExtensionProps>({
     id: `codes-${getTileKey(tile.level, tile.col, tile.row)}`,
     image: tile.texture,
     bounds,
-    opacity,
     // Tiles lie in one plane, so the drawing order decides which one shows where a
     // coarser tile stands in under finer ones
     parameters: { depthCompare: "always" },
@@ -276,7 +274,6 @@ export function standInLayer(
   row: number,
   bounds: Bounds,
   props: CodeExtensionProps,
-  opacity: number,
 ): BitmapLayer<CodeExtensionProps> {
   // The missing tile is 1 / 2^k as wide as the coarser tile (k levels finer), and its
   // column and row times that share, minus the coarser tile's own, give its place there
@@ -284,7 +281,6 @@ export function standInLayer(
   return new BitmapLayer<CodeExtensionProps>({
     id: `stand-in-${getTileKey(level, col, row)}`,
     image: tile.texture,
-    opacity,
     // Drawn on the missing tile's square like a loaded tile, so its edges meet those of
     // the tiles and background squares next to it without a gap
     bounds,

@@ -11,12 +11,13 @@ import {
 } from "./settings";
 import { runInWorker } from "./workers";
 
-/** A code tile on the GPU, which of its pixels belong to the area, and when it arrived (seconds on the page's clock). */
+/** A code tile on the GPU, its PNG for the workers that draw its selection mask, which of its pixels belong to the area, and when it arrived (seconds on the page's clock). */
 export type CodeTile = {
   level: number;
   col: number;
   row: number;
   texture: Texture;
+  png: ArrayBuffer;
   area: Uint8Array;
   loadedAt: number;
 };
@@ -170,12 +171,15 @@ export async function loadCodeTile(
   signal: AbortSignal,
 ): Promise<CodeTile> {
   const png = await fetchCodeTile(area, level, col, row, signal);
-  const decoded = await runInWorker("decodeTile", { png }, [png]);
+  // The worker gets a copy, since the PNG it is handed moves there
+  const copy = png.slice(0);
+  const decoded = await runInWorker("decodeTile", { png: copy }, [copy]);
   return {
     level,
     col,
     row,
     texture: createTileTexture(device, decoded),
+    png,
     area: decoded.area,
     loadedAt: performance.now() / 1000,
   };
@@ -213,71 +217,43 @@ export function createTileTexture(device: Device, tile: DecodedTile): Texture {
   return texture;
 }
 
-/** Return for each pixel of a tile and of a margin around it whether it belongs to the area, from the tile and its eight neighbours (null for a neighbour not loaded or without area). */
-export function buildMarginArea(
-  size: number,
-  margin: number,
-  neighbourAreas: (Uint8Array | null)[][],
-): Uint8Array {
-  // neighbourAreas[1 + dy][1 + dx] holds the tile dx columns and dy rows away, each a
-  // square of size × size pixels
-  const width = size + 2 * margin;
-  const marginArea = new Uint8Array(width * width);
-  for (let row = 0; row < width; row++) {
-    // The row within the tile it falls on, and which tile that is
-    const dy = Math.floor((row - margin) / size);
-    const tileRow = row - margin - dy * size;
-    for (let col = 0; col < width; col++) {
-      const dx = Math.floor((col - margin) / size);
-      const tileCol = col - margin - dx * size;
-      const area = neighbourAreas[1 + dy][1 + dx];
-      marginArea[row * width + col] = area ? area[tileRow * size + tileCol] : 0;
-    }
-  }
-  return marginArea;
-}
-
-/** Return the column and row within a code tile of each pixel of the area that a search highlights at a threshold, the same test the GPU makes. */
+/** Return 1 for each pixel of a code tile that a search highlights at a threshold (0 for the others), row by row from the top-left pixel, by the same test the GPU makes. */
 export function findHighlightedPixels(
   png: ArrayBuffer,
   scores: Scores,
   threshold: number,
   metadata: ReleaseMetadata,
-): [number, number][] {
+): Uint8Array {
   // Decode the PNG in JavaScript, which keeps every byte as stored
   const image = decode(png);
   // The score of a code, its level decoded onto minus to plus the stage's score bound
   const toScore = (level: number, bound: number) =>
     (level / SCORE_LEVEL_MAX) * 2 * bound - bound;
-  const highlighted: [number, number][] = [];
-  for (let row = 0; row < image.height; row++) {
-    for (let col = 0; col < image.width; col++) {
-      const i = (row * image.width + col) * image.channels;
-      const id =
-        (image.data[i] << 16) | (image.data[i + 1] << 8) | image.data[i + 2];
-      if (id === NO_CODE_ID) {
-        continue;
-      }
-      // Add the pixel's two scores and multiply by its inverse length (the alpha byte on
-      // the release's range)
-      const inverseLength =
-        metadata.inverse_length_min +
-        (image.data[i + 3] / 255) *
-          (metadata.inverse_length_max - metadata.inverse_length_min);
-      const similarity =
-        (toScore(
-          scores.stage1[id >> metadata.stage2_bits],
-          metadata.stage1_score_bound,
-        ) +
-          toScore(
-            scores.stage2[id & ((1 << metadata.stage2_bits) - 1)],
-            metadata.stage2_score_bound,
-          )) *
-        inverseLength;
-      if (similarity >= threshold) {
-        highlighted.push([col, row]);
-      }
+  const highlighted = new Uint8Array(image.width * image.height);
+  for (let pixel = 0; pixel < highlighted.length; pixel++) {
+    const i = pixel * image.channels;
+    const id =
+      (image.data[i] << 16) | (image.data[i + 1] << 8) | image.data[i + 2];
+    if (id === NO_CODE_ID) {
+      continue;
     }
+    // Add the pixel's two scores and multiply by its inverse length (the alpha byte on
+    // the release's range)
+    const inverseLength =
+      metadata.inverse_length_min +
+      (image.data[i + 3] / 255) *
+        (metadata.inverse_length_max - metadata.inverse_length_min);
+    const similarity =
+      (toScore(
+        scores.stage1[id >> metadata.stage2_bits],
+        metadata.stage1_score_bound,
+      ) +
+        toScore(
+          scores.stage2[id & ((1 << metadata.stage2_bits) - 1)],
+          metadata.stage2_score_bound,
+        )) *
+      inverseLength;
+    highlighted[pixel] = similarity >= threshold ? 1 : 0;
   }
   return highlighted;
 }

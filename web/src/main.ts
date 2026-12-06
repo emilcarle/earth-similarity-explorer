@@ -11,13 +11,18 @@ import type { Device, Texture } from "@luma.gl/core";
 import {
   type CloudResult,
   fetchCloud,
+  fetchHighlightSearch,
   fetchSelectionSearch,
   type Scores,
   type SearchResult,
 } from "./api";
 import { TileCache } from "./cache";
 import { createPositionTexture, getCloudPlace } from "./cloud";
-import { createScoreTexture, createSelectionMask } from "./codes";
+import {
+  type CodeExtensionProps,
+  createScoreTexture,
+  createSelectionMask,
+} from "./codes";
 import {
   initAboutPanel,
   initPressFeedback,
@@ -27,6 +32,7 @@ import {
   initViewSwitch,
   type MapLabel,
   placeSlider,
+  showCloudAvailable,
   showCloudInfo,
   showCloudTools,
   showHint,
@@ -36,7 +42,6 @@ import {
   showRipple,
   showSearchPanel,
   showSearchState,
-  showSelectionCloudAvailable,
   showSelectSimilar,
   showShareBreaks,
   showShareReadout,
@@ -93,7 +98,6 @@ import {
   type Cells,
   countCellPixels,
   type DrawnPolygon,
-  drawSelectionMask,
   fillRectangle,
   findCell,
   findClickedCell,
@@ -101,11 +105,11 @@ import {
   findPolygonProblem,
   findSelectionParts,
   getCellBounds,
-  getCellLevel,
   getRingBounds,
   getViewRing,
   type Ring,
   type SelectionPart,
+  type SimilarSelection,
   traceCellPolygons,
 } from "./selection";
 import {
@@ -127,19 +131,19 @@ import {
   SEARCH_HINT_S,
   SELECTION_LABEL_MAX,
   SELECTION_LIFT_PX,
-  SELECTION_MASK_MARGIN,
   SELECTION_RISE_S,
+  SIMILAR_RISE_SPREAD_S,
   SLIDER_GLIDE_MS,
   SLIDER_SHARE_POSITIONS,
   TILE_FADE_S,
   TILE_LOAD_INTERVAL_MS,
   TRANSITION_BURST_PX,
-  TRANSITION_CAMERA_S,
   TRANSITION_MIN_FLOAT_S,
   TRANSITION_RETURN_S,
   TRANSITION_SETTLE_S,
   TRANSITION_SWIRL_PX,
   VIEW_ACCENTS,
+  VIEW_LABELS,
   type ViewName,
 } from "./settings";
 import {
@@ -150,12 +154,9 @@ import {
   type SliderTable,
 } from "./slider";
 import {
-  buildMarginArea,
   type CodeTile,
   chooseLevel,
-  fetchCodeTile,
   findEmptyTiles,
-  findHighlightedPixels,
   findVisibleTiles,
   getAncestorKeys,
   getChildTiles,
@@ -163,13 +164,15 @@ import {
   getTileKey,
   loadCodeTile,
 } from "./tiles";
+import { runInWorker } from "./workers";
 
-/** A search's scores on the GPU and on the CPU, and its slider table. */
+/** A search's scores on the GPU and on the CPU, its slider table and its query, which a search of its highlight sends back. */
 type Search = {
   stage1Texture: Texture;
   stage2Texture: Texture;
   scores: Scores;
   table: SliderTable;
+  query: number[];
 };
 
 /** The search before the latest one, as its highlight looked when the latest arrived, kept while the latest fades in over it. */
@@ -180,14 +183,18 @@ type PreviousSearch = {
   rampTop: number;
 };
 
-/** A selection mask on the GPU for a code tile and a margin around it, with its values kept so clicked cells can be written into it, and which of its pixels belong to the area. */
+/** A code tile's selection mask, drawn in a worker and kept on the GPU, with its values kept so clicked cells can be written into it. */
 type SelectionMask = {
-  texture: Texture;
-  values: Float32Array;
-  area: Uint8Array;
-  // The square the mask covers (the tile and its margin), and its width in pixels
+  tile: CodeTile;
   bounds: Bounds;
-  width: number;
+  // Null until the first drawing arrives, and the time it arrived (seconds on the page's
+  // clock), from which the tile's raised pixels fade in
+  texture: Texture | null;
+  values: Float32Array | null;
+  readyAt: number;
+  // The number of the latest drawing asked for, and of the latest that arrived
+  requested: number;
+  drawn: number;
 };
 
 /** The two clouds: of the pixels in view, and of the selected pixels. */
@@ -204,16 +211,16 @@ type Cloud = {
   explainedVariance: number[];
 };
 
-/** A switch between the map and the cloud, or between two clouds, timed in seconds on the page's clock. */
+/** A switch between the map and a cloud, timed in seconds on the page's clock. */
 type Transition = {
-  // Whether the switch goes to a cloud, whether the map was shown when it began, and
-  // whether it returns from a settled cloud to the map, on one timeline for all
+  // Whether the switch goes to a cloud, and whether it returns from a settled cloud to the
+  // map, on one timeline for both
   toCloud: boolean;
-  fromMap: boolean;
   returning: boolean;
   start: number;
   // The camera glides from one view state to another from cameraStart on, for
-  // cameraDuration seconds
+  // cameraDuration seconds. On the way to a cloud it waits (an infinite start) until the
+  // points settle.
   cameraStart: number;
   cameraDuration: number;
   fromCamera: OrbitViewState;
@@ -269,7 +276,7 @@ async function main(): Promise<void> {
   const rasterBounds = sceneBounds(metadata);
   // The coarsest level's tiles stay loaded, so a missing tile always has a stand-in
   const coarsestLevel = metadata.tiles.length - 1;
-  // Every tile the release has, to find the finer tiles that can stand in for a missing one
+  // Every tile the release has, to tell where the grid holds no pixel of the area
   const releaseTiles = new Set(
     metadata.tiles.flatMap((tiles, level) =>
       tiles.map(([col, row]) => getTileKey(level, col, row)),
@@ -304,19 +311,25 @@ async function main(): Promise<void> {
   let latestSearch = 0;
   let loading: "search" | "cloud" | null = null;
 
-  // SELECTION. The drawn polygons, the clicked cells, the polygon whose vertices are being
-  // placed, and the selections as the labels count them. The version goes up with every
-  // change, which tells a prepared cloud that it is out of date.
+  // SELECTION. The drawn polygons, the clicked cells, the highlight that Select similar
+  // made the selection, the polygon whose vertices are being placed, and the selections
+  // as the labels count them. The version goes up with every change, which tells a
+  // prepared cloud that it is out of date.
   let polygons: DrawnPolygon[] = [];
   let cells: Cells = new Map();
+  let similar: SimilarSelection | null = null;
+  // How the query card names a similar selection, the share it highlighted
+  let similarShare = "";
   let parts: SelectionPart[] = [];
   let draft: Ring | null = null;
   let selectionVersion = 0;
   // The time until which selected pixels are still rising or sinking
   let liftsUntil = 0;
-  // Which pixels of each code tile and of a margin around it are selected and when, made
-  // when a tile is first drawn with a selection, by the tile's key
+  // Which pixels of each code tile are selected and when, by the tile's key, for the tiles
+  // drawn since the selection first reached them. Every drawing asked of a worker gets the
+  // next number, so an older one that arrives late is dropped.
   const selectionMasks = new Map<string, SelectionMask>();
+  let latestMask = 0;
 
   // TOOLS AND POINTER. The tool, a press in progress (a click unless it moves), and
   // where the pointer is on the map (scene coordinates) and on the screen.
@@ -342,7 +355,6 @@ async function main(): Promise<void> {
     retire,
   );
   let level = 0;
-  let zoom = 0;
   let neededCodeTiles: [number, number][] = [];
   let emptyTiles: [number, number][] = [];
   let imageryZoom = 0;
@@ -357,14 +369,13 @@ async function main(): Promise<void> {
   let viewport: Viewport | null = null;
 
   // VIEWS AND CLOUD. The view shown (a map view or a cloud), the map view the cloud
-  // returns to and the map's camera to return to. The cloud, a cloud that dissolves while a new one forms, the
-  // switch in progress, a view picked during it, and the cloud point under the pointer and
-  // clicked. Every cloud request gets the next number, like searches.
+  // returns to and the map's camera to return to. The cloud, the switch in progress, a
+  // view picked during it, and the cloud point under the pointer and clicked. Every cloud
+  // request gets the next number, like searches.
   let shownView: ViewName = "imagery";
   let mapView: ViewName = "imagery";
   let mapCamera: OrbitViewState | null = null;
   let cloud: Cloud | null = null;
-  let dissolving: { cloud: Cloud; start: number } | null = null;
   let transition: Transition | null = null;
   let pendingView: ViewName | null = null;
   let hoveredPoint = -1;
@@ -406,8 +417,11 @@ async function main(): Promise<void> {
 
   // DESCRIPTIONS
 
-  /** Return how the query card names the selection, as polygons and pixels. */
+  /** Return how the query card names the selection, as polygons and pixels, or as the share of a similar selection. */
   function describeSelection(): string {
+    if (similar) {
+      return `Similar pixels · ${similarShare}`;
+    }
     const pixelCount = countCellPixels(cells);
     const named = [
       polygons.length > 0
@@ -420,9 +434,33 @@ async function main(): Promise<void> {
     return named.length > 0 ? named.join(" · ") : "Nothing yet";
   }
 
-  /** Return whether anything is selected. */
-  function hasSelection(): boolean {
+  /** Return whether polygons are drawn or cells selected. */
+  function hasShapes(): boolean {
     return polygons.length > 0 || [...cells.values()].some((c) => c.size > 0);
+  }
+
+  /** Return whether anything is selected, by shapes or by Select similar. */
+  function hasSelection(): boolean {
+    return hasShapes() || similar !== null;
+  }
+
+  /** Return why a cloud's button can't be used now, or null when it can. */
+  function findCloudProblem(cloudView: CloudView): string | null {
+    // The cloud shown keeps its button, and another cloud is reached from a map view
+    if (shownView === cloudView) {
+      return null;
+    }
+    if (cloud || transition) {
+      return "back to a map view first";
+    }
+    if (cloudView === "selectionCloud") {
+      return similar
+        ? "not yet for Select similar"
+        : hasShapes()
+          ? null
+          : "select something first";
+    }
+    return null;
   }
 
   /** Show in the dock what the slider highlights. */
@@ -439,7 +477,8 @@ async function main(): Promise<void> {
     showLoading(loading !== null);
     showSearchState(search !== null);
     showSelectSimilar(search !== null && onMap);
-    showSelectionCloudAvailable(hasSelection());
+    showCloudAvailable("viewCloud", findCloudProblem("viewCloud"));
+    showCloudAvailable("selectionCloud", findCloudProblem("selectionCloud"));
     // The first hint shows until something is selected, the second after the first search
     showHint(
       onMap && !hasSelection() && !draft && search === null
@@ -528,10 +567,6 @@ async function main(): Promise<void> {
         finishTransition();
       }
     }
-    if (dissolving && now - dissolving.start > TRANSITION_SETTLE_S) {
-      freeCloud(dissolving.cloud);
-      dissolving = null;
-    }
     // Free the previous search's textures once the latest has faded in
     if (previous && now - fadeStart > HIGHLIGHT_FADE_S) {
       retire(previous.stage1Texture);
@@ -551,7 +586,6 @@ async function main(): Promise<void> {
     }
     if (
       transition ||
-      dissolving ||
       previous ||
       now < liftsUntil ||
       now < fadesUntil ||
@@ -613,11 +647,8 @@ async function main(): Promise<void> {
     const swirl = (1 - Math.exp(-age / 0.5)) * (1 - settle);
     // Leaving the map, the map fades as the points burst. A switch turned back on its way
     // fades the map in under the arriving points, which then fade out.
-    const fadingOut = !transition.fromMap
-      ? 0
-      : transition.burstStart === null
-        ? 1
-        : 1 - clamp01(age / MAP_FADE_S);
+    const fadingOut =
+      transition.burstStart === null ? 1 : 1 - clamp01(age / MAP_FADE_S);
     const fadingIn = transition.toCloud ? 0 : smoothstep(0.45, 0.9, settle);
     const colorMix =
       Number(transition.startCloud) +
@@ -635,7 +666,7 @@ async function main(): Promise<void> {
 
   // SELECTION MASKS
 
-  /** Free every selection mask, which are made again from the selection when tiles are drawn. */
+  /** Free every selection mask, which are drawn again from the selection when tiles are drawn. */
   function clearMasks(): void {
     for (const mask of selectionMasks.values()) {
       retire(mask.texture);
@@ -643,127 +674,144 @@ async function main(): Promise<void> {
     selectionMasks.clear();
   }
 
-  /** Return which pixels of a code tile and of its margin are selected and when, made the first time the tile is drawn with a selection, or null without one. */
-  function getSelectionMask(tile: CodeTile): Texture | null {
+  /** Return whether two rectangles overlap. */
+  function overlaps(a: Bounds, b: Bounds): boolean {
+    return a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
+  }
+
+  /** Return whether a tile's square holds part of the selection. A similar selection may lie anywhere. */
+  function reachesSelection(bounds: Bounds): boolean {
+    return (
+      similar !== null ||
+      polygons.some(({ ring }) => overlaps(bounds, getRingBounds([ring]))) ||
+      [...cells].some(([cellLevel, levelCells]) =>
+        [...levelCells.keys()].some((index) =>
+          overlaps(bounds, getCellBounds(metadata, cellLevel, index)),
+        ),
+      )
+    );
+  }
+
+  /** Ask a worker to draw a tile's mask from the selection, and merge the drawing into the mask when it arrives. */
+  function requestMask(mask: SelectionMask): void {
+    const number = ++latestMask;
+    mask.requested = number;
+    const { tile } = mask;
+    runInWorker("drawMask", {
+      // Only a similar selection needs the tile's codes, and the worker gets a copy
+      png: similar ? tile.png : new ArrayBuffer(0),
+      area: tile.area,
+      polygons,
+      cells,
+      similar,
+      bounds: mask.bounds,
+      metadata,
+    })
+      .then((fresh) => {
+        const key = getTileKey(tile.level, tile.col, tile.row);
+        if (
+          selectionMasks.get(key) !== mask ||
+          mask.requested !== number ||
+          !device
+        ) {
+          return;
+        }
+        mask.drawn = number;
+        mergeMask(device, mask, fresh);
+        animate();
+      })
+      .catch(onError);
+  }
+
+  /** Put a fresh drawing of a tile's selection into its mask. A pixel still selected keeps its time, a pixel no longer selected sinks from now on, and a newly selected pixel takes its time from the drawing. */
+  function mergeMask(
+    readyDevice: Device,
+    mask: SelectionMask,
+    fresh: Float32Array,
+  ): void {
+    const now = clock();
+    const values = mask.values;
+    if (!values) {
+      mask.values = fresh;
+      mask.readyAt = now;
+      fadesUntil = Math.max(fadesUntil, now + TILE_FADE_S);
+      uploadMask(readyDevice, mask, fresh);
+      return;
+    }
+    for (let pixel = 0; pixel < fresh.length; pixel++) {
+      // A negative time tells the GPU that a pixel sinks from then on
+      const old = values[pixel];
+      if (fresh[pixel] > 0 && old <= 0) {
+        values[pixel] = fresh[pixel];
+      } else if (fresh[pixel] === 0 && old > 0) {
+        values[pixel] = -now;
+      }
+    }
+    uploadMask(readyDevice, mask, values);
+  }
+
+  /** Hand a mask's values to the GPU. */
+  function uploadMask(
+    readyDevice: Device,
+    mask: SelectionMask,
+    values: Float32Array,
+  ): void {
+    if (mask.texture) {
+      mask.texture.writeData(values);
+      return;
+    }
+    const size = metadata.tile_size_px;
+    mask.texture = createSelectionMask(readyDevice, values, size, size);
+  }
+
+  /** Return a tile's selection mask, and start drawing it the first time the tile is drawn with a selection that reaches it. Null while nothing of the selection reaches the tile. */
+  function getSelectionMask(tile: CodeTile): SelectionMask | null {
     const key = getTileKey(tile.level, tile.col, tile.row);
     const existing = selectionMasks.get(key);
     if (existing) {
-      return existing.texture;
+      return existing;
     }
-    if (!hasSelection() || !device) {
+    const bounds = getTileBounds(metadata, tile.level, tile.col, tile.row);
+    if (!reachesSelection(bounds)) {
       return null;
     }
-    // The mask reaches SELECTION_MASK_MARGIN pixels beyond each edge of the tile, so the
-    // GPU sees selected pixels of the neighbouring tiles that rise or cast a shadow onto it
-    const size = metadata.tile_size_px;
-    const margin = SELECTION_MASK_MARGIN;
-    const width = size + 2 * margin;
-    const [left, bottom, right, top] = getTileBounds(
-      metadata,
-      tile.level,
-      tile.col,
-      tile.row,
-    );
-    const marginM = ((right - left) / size) * margin;
-    const bounds: Bounds = [
-      left - marginM,
-      bottom - marginM,
-      right + marginM,
-      top + marginM,
-    ];
-    // Which pixels of the tile and of its loaded neighbours belong to the area
-    const neighbourAreas = [-1, 0, 1].map((dy) =>
-      [-1, 0, 1].map(
-        (dx) =>
-          codeTiles.get(getTileKey(tile.level, tile.col + dx, tile.row + dy))
-            ?.area ?? null,
-      ),
-    );
-    const area = buildMarginArea(size, margin, neighbourAreas);
-    const values = drawSelectionMask(
-      polygons,
-      cells,
-      metadata,
+    const mask: SelectionMask = {
+      tile,
       bounds,
-      width,
-      width,
-    );
-    keepArea(values, area);
-    const texture = createSelectionMask(device, values, width, width);
-    selectionMasks.set(key, { texture, values, area, bounds, width });
-    return texture;
+      texture: null,
+      values: null,
+      readyAt: Number.POSITIVE_INFINITY,
+      requested: 0,
+      drawn: 0,
+    };
+    selectionMasks.set(key, mask);
+    requestMask(mask);
+    return mask;
   }
 
-  /** Set the selection time of every pixel outside the area to 0, so only the area's pixels rise. */
-  function keepArea(values: Float32Array, area: Uint8Array): void {
-    for (let pixel = 0; pixel < values.length; pixel++) {
-      if (area[pixel] === 0) {
-        values[pixel] = 0;
+  /** Draw the masks that a rectangle reaches again from the selection, or all masks without a rectangle. */
+  function redrawMasks(rectangle: Bounds | null): void {
+    for (const mask of selectionMasks.values()) {
+      if (!rectangle || overlaps(mask.bounds, rectangle)) {
+        requestMask(mask);
       }
     }
   }
 
-  /** Return whether a mask's square overlaps a rectangle. */
-  function maskReaches(mask: SelectionMask, rectangle: Bounds): boolean {
-    const [left, bottom, right, top] = mask.bounds;
-    return (
-      rectangle[0] < right &&
-      rectangle[2] > left &&
-      rectangle[1] < top &&
-      rectangle[3] > bottom
-    );
-  }
-
-  /** Write rectangles of selection times into every mask they reach, which keeps the times of all other pixels. */
-  function writeIntoMasks(rectangles: [Bounds, number][]): void {
+  /** Write a newly selected cell into the masks it reaches, so it rises in this frame. A mask whose drawing is still on its way is drawn again, so the drawing includes the cell. */
+  function writeIntoMasks(cell: Bounds, time: number): void {
+    const size = metadata.tile_size_px;
     for (const mask of selectionMasks.values()) {
-      let changed = false;
-      for (const [rectangle, time] of rectangles) {
-        if (maskReaches(mask, rectangle)) {
-          fillRectangle(
-            mask.values,
-            mask.width,
-            mask.width,
-            mask.bounds,
-            rectangle,
-            time,
-          );
-          changed = true;
-        }
-      }
-      if (changed) {
-        keepArea(mask.values, mask.area);
-        mask.texture.writeData(mask.values);
-      }
-    }
-  }
-
-  /** Draw the masks that reach a rectangle again from the selection after a removal: pixels still selected keep their time, and pixels no longer selected sink from now on. */
-  function redrawMasks(rectangle: Bounds): void {
-    const now = clock();
-    for (const mask of selectionMasks.values()) {
-      if (!maskReaches(mask, rectangle)) {
+      if (!overlaps(mask.bounds, cell)) {
         continue;
       }
-      const fresh = drawSelectionMask(
-        polygons,
-        cells,
-        metadata,
-        mask.bounds,
-        mask.width,
-        mask.width,
-      );
-      for (let pixel = 0; pixel < fresh.length; pixel++) {
-        // A negative time tells the GPU that a pixel sinks from then on
-        const old = mask.values[pixel];
-        if (fresh[pixel] === 0 && old > 0) {
-          mask.values[pixel] = -now;
-        } else if (fresh[pixel] > 0 && old <= 0) {
-          mask.values[pixel] = fresh[pixel];
-        }
+      if (mask.values && device) {
+        fillRectangle(mask.values, size, size, mask.bounds, cell, time);
+        uploadMask(device, mask, mask.values);
       }
-      keepArea(mask.values, mask.area);
-      mask.texture.writeData(mask.values);
+      if (mask.drawn !== mask.requested) {
+        requestMask(mask);
+      }
     }
   }
 
@@ -771,7 +819,8 @@ async function main(): Promise<void> {
   function changeSelection(): void {
     selectionVersion++;
     parts = findSelectionParts(polygons, cells, metadata);
-    liftsUntil = clock() + SELECTION_RISE_S + 0.4;
+    liftsUntil =
+      clock() + SELECTION_RISE_S + (similar ? SIMILAR_RISE_SPREAD_S : 0) + 0.4;
     showControls();
     animate();
   }
@@ -783,18 +832,8 @@ async function main(): Promise<void> {
     return easeInOut(clamp01((now - loadedAt) / TILE_FADE_S));
   }
 
-  /** Let a code tile that arrived fade in, and make the masks of its neighbours again, since their margins now reach pixels of its area. */
+  /** Let a code tile that arrived fade in. */
   function showCodeTile(tile: CodeTile): void {
-    for (const dy of [-1, 0, 1]) {
-      for (const dx of [-1, 0, 1]) {
-        const key = getTileKey(tile.level, tile.col + dx, tile.row + dy);
-        const mask = selectionMasks.get(key);
-        if (mask) {
-          retire(mask.texture);
-          selectionMasks.delete(key);
-        }
-      }
-    }
     fadesUntil = Math.max(fadesUntil, tile.loadedAt + TILE_FADE_S);
     animate();
   }
@@ -882,7 +921,7 @@ async function main(): Promise<void> {
   }
 
   /** Return the code tile layers, with loaded finer or coarser tiles standing in for missing ones. */
-  function codeLayers(opacity: number, now: number): Layer[] {
+  function codeLayers(mapOpacity: number, now: number): Layer[] {
     const table = search?.table ?? null;
     const props = {
       ...getSearchProps(now),
@@ -894,36 +933,58 @@ async function main(): Promise<void> {
       rampTop: getThreshold(SLIDER_SHARE_POSITIONS - 1, table),
       previousRampTop: previous?.rampTop ?? Number.POSITIVE_INFINITY,
     };
+    const drawnMasks = new Set<SelectionMask>();
+    /** Return the props that draw a tile's area faded in by fade, with the masks of the tile and of the eight tiles around it. */
+    const getTileProps = (tile: CodeTile, fade: number): CodeExtensionProps => {
+      const masks = [-1, 0, 1].flatMap((dy) =>
+        [-1, 0, 1].map((dx) => {
+          const around = codeTiles.get(
+            getTileKey(tile.level, tile.col + dx, tile.row + dy),
+          );
+          return around ? getSelectionMask(around) : null;
+        }),
+      );
+      for (const mask of masks) {
+        if (mask) {
+          drawnMasks.add(mask);
+        }
+      }
+      // The raised pixels fade in when the tile's own mask arrives
+      const own = masks[4];
+      return {
+        ...props,
+        selectionMasks: masks.map((mask) => mask?.texture ?? null),
+        contentOpacity: mapOpacity * fade,
+        selectionOpacity: own
+          ? getTileFade(Math.max(tile.loadedAt, own.readyAt), now)
+          : 1,
+      };
+    };
     /** Return the layer of a loaded tile, drawn on its own square, faded in by fade. */
     const loadedLayer = (tile: CodeTile, fade = 1) =>
       codeTileLayer(
         tile,
         getTileBounds(metadata, tile.level, tile.col, tile.row),
-        { ...props, selectionMask: getSelectionMask(tile) },
-        opacity * fade,
+        getTileProps(tile, fade),
       );
-    /** Return the layers that stand in for a tile of the view's level: its finer tiles when all are loaded, otherwise the nearest loaded coarser tile under the finer tiles that are. */
+    /** Return the layers that stand in for a tile of the view's level: its finer tiles when all four are loaded, otherwise the nearest loaded coarser tile under the finer tiles that are. */
     const standInLayers = (col: number, row: number): Layer[] => {
       // Zoomed out from a finer level, the finer tiles that make up the tile are usually
-      // loaded, and show its pixels without coarsening them
-      const children =
-        level > 0
-          ? getChildTiles(col, row)
-              .filter(([childCol, childRow]) =>
-                releaseTiles.has(getTileKey(level - 1, childCol, childRow)),
-              )
-              .map(([childCol, childRow]) =>
-                codeTiles.get(getTileKey(level - 1, childCol, childRow)),
-              )
-          : [];
-      const loadedChildren = children.filter((child) => child !== undefined);
+      // loaded, and show its pixels without coarsening them. A finer tile the release
+      // lacks would leave a hole, so all four must be there.
+      const children = level > 0 ? getChildTiles(col, row) : [];
+      const loadedChildren = children
+        .map(([childCol, childRow]) =>
+          codeTiles.get(getTileKey(level - 1, childCol, childRow)),
+        )
+        .filter((child) => child !== undefined);
       const childLayers = loadedChildren.map((child) =>
         loadedLayer(child, getTileFade(child.loadedAt, now)),
       );
       if (children.length > 0 && loadedChildren.length === children.length) {
         return childLayers;
       }
-      // The coarser tile's mask goes with it, since the stand-in shows part of its texture
+      // The coarser tile's masks go with it, since the stand-in shows part of its texture
       const standIn = getAncestorKeys(metadata, level, col, row)
         .map((ancestorKey) => codeTiles.get(ancestorKey))
         .find((ancestor) => ancestor !== undefined);
@@ -935,8 +996,7 @@ async function main(): Promise<void> {
               col,
               row,
               getTileBounds(metadata, level, col, row),
-              { ...props, selectionMask: getSelectionMask(standIn) },
-              opacity,
+              getTileProps(standIn, 1),
             ),
           ]
         : [];
@@ -947,24 +1007,15 @@ async function main(): Promise<void> {
       if (!tile) {
         return standInLayers(col, row);
       }
-      // A tile that has just arrived fades in over its stand-ins. Without one under it, it
-      // shows at once, so no imagery flashes up outside the area.
+      // A tile that has just arrived fades in over its stand-ins
       const fade = getTileFade(tile.loadedAt, now);
       const under = fade < 1 ? standInLayers(col, row) : [];
-      return under.length > 0
-        ? [...under, loadedLayer(tile, fade)]
-        : [loadedLayer(tile)];
+      return [...under, loadedLayer(tile, under.length > 0 ? fade : 1)];
     });
     // Free the masks of tiles no longer drawn once there are more than tiles on the GPU
     if (selectionMasks.size > MAX_CACHED_TILES) {
-      const drawn = new Set(
-        layers.map(
-          (layer) =>
-            (layer.props as { selectionMask?: Texture | null }).selectionMask,
-        ),
-      );
       for (const [key, mask] of selectionMasks) {
-        if (!drawn.has(mask.texture)) {
+        if (!drawnMasks.has(mask) && mask.drawn === mask.requested) {
           retire(mask.texture);
           selectionMasks.delete(key);
         }
@@ -976,16 +1027,14 @@ async function main(): Promise<void> {
   /** Return the map's layers: the imagery under the background, the code tiles, the drawn polygons, the polygon being drawn and the pixel under the pointer. */
   function mapLayers(opacity: number, now: number): Layer[] {
     // Outside the area the page's background covers the imagery, around the raster,
-    // in the squares of the tile grid without area and in the code tiles' outside pixels
+    // in the squares of the tile grid without area and in the code tiles' outside pixels.
+    // The cover stays opaque while the map fades, so the imagery there never shows.
     const emptySquares = emptyTiles.map(([col, row]) =>
       getTileBounds(metadata, level, col, row),
     );
     const layers: Layer[] = [
       ...imageryLayers(opacity, now),
-      backgroundLayer(
-        [...getFrameAround(rasterBounds), ...emptySquares],
-        opacity,
-      ),
+      backgroundLayer([...getFrameAround(rasterBounds), ...emptySquares], 1),
       ...codeLayers(opacity, now),
       drawnPolygonsLayer(
         polygons.map(({ ring }) => ring),
@@ -1054,38 +1103,6 @@ async function main(): Promise<void> {
     const layers: Layer[] = [];
     if (state.mapOpacity > 0) {
       layers.push(...mapLayers(state.mapOpacity, now));
-    }
-    // A cloud that gives way to a new one bursts apart and fades
-    if (dissolving) {
-      const age = now - dissolving.start;
-      layers.push(
-        cloudLayer(
-          "dissolving-cloud",
-          dissolving.cloud.data,
-          {
-            ...getSearchProps(now),
-            startPositionTexture:
-              dissolving.cloud.positionTexture ?? emptyPositions,
-            endPositionTexture:
-              dissolving.cloud.positionTexture ?? emptyPositions,
-            startCloud: true,
-            endCloud: true,
-            settle: 0,
-            burst: TRANSITION_BURST_PX * 2 * clamp01(age / 0.5),
-            swirl: TRANSITION_SWIRL_PX * clamp01(age / 0.8),
-            scatterSize: 2 ** -(scene.getCamera().zoom as number),
-            time: age,
-            seed: [0.3, 0.6, 0.9, 0.1],
-            swipe: [0, 0, 0.4],
-            colorMix: 1,
-            selectedPoint: -1,
-            halfWidth: cloudHalfWidth,
-            pixelSize: dissolving.cloud.pixelSize,
-          },
-          1 - clamp01(age / 0.7),
-          false,
-        ),
-      );
     }
     // The points appear once they exist, and only burst on the map once the switch begins
     if (cloud && (!transition || transition.burstStart !== null)) {
@@ -1174,7 +1191,6 @@ async function main(): Promise<void> {
     view = visibleBounds(viewport);
     // Code tiles of the pyramid level that suits the zoom, and the squares of its grid
     // without pixels of the area
-    zoom = viewport.zoom;
     level = chooseLevel(metadata, viewport.zoom);
     neededCodeTiles = findVisibleTiles(metadata, level, view);
     emptyTiles = findEmptyTiles(metadata, level, view);
@@ -1267,6 +1283,7 @@ async function main(): Promise<void> {
       stage2Texture: createScoreTexture(readyDevice, result.scores.stage2),
       scores: result.scores,
       table: result.slider,
+      query: result.query,
     };
     fadeStart = now;
     // The slider keeps its position, which now stands for this search's thresholds
@@ -1316,7 +1333,7 @@ async function main(): Promise<void> {
     if (!readyDevice) {
       return;
     }
-    if (!hasSelection()) {
+    if (!hasShapes()) {
       clearSearch();
       return;
     }
@@ -1407,13 +1424,18 @@ async function main(): Promise<void> {
     ) {
       return null;
     }
-    const cellLevel = getCellLevel(metadata, zoom);
-    const index = findCell(metadata, cellLevel, point);
-    return index === null ? null : getCellBounds(metadata, cellLevel, index);
+    const index = findCell(metadata, 0, point);
+    return index === null ? null : getCellBounds(metadata, 0, index);
   }
 
-  /** Act on a click with the pixel tool, and return whether the selection changed. A click on a selected cell removes it, a click inside a drawn polygon removes the polygon, and a click elsewhere in the area selects the cell under it at the zoom's coarseness. */
+  /** Act on a click with the pixel tool, and return whether the selection changed. A click on a selected cell removes it, a click inside a drawn polygon removes the polygon, and a click elsewhere in the area selects the full-resolution pixel under it. A click replaces a similar selection. */
   function clickPixel(point: [number, number]): boolean {
+    // The similar selection's pixels sink, except the one the click selects
+    const replaced = similar !== null;
+    if (replaced) {
+      similar = null;
+      redrawMasks(null);
+    }
     const clicked = findClickedCell(cells, metadata, point);
     const polygonIndex = findPolygonAt(
       polygons.map(({ ring }) => ring),
@@ -1428,16 +1450,13 @@ async function main(): Promise<void> {
       polygons = polygons.filter((_, i) => i !== polygonIndex);
       redrawMasks(getRingBounds([removed.ring]));
     } else {
-      const cellLevel = getCellLevel(metadata, zoom);
-      const index = isInArea(point)
-        ? findCell(metadata, cellLevel, point)
-        : null;
+      const index = isInArea(point) ? findCell(metadata, 0, point) : null;
       const now = clock();
-      if (index === null || !addCell(cells, metadata, cellLevel, index, now)) {
+      if (index !== null && addCell(cells, metadata, 0, index, now)) {
+        writeIntoMasks(getCellBounds(metadata, 0, index), now);
+      } else if (!replaced) {
         return false;
       }
-      // The pixel goes straight into the masks drawn now, so it rises in this frame
-      writeIntoMasks([[getCellBounds(metadata, cellLevel, index), now]]);
     }
     selectedPoint = -1;
     changeSelection();
@@ -1470,9 +1489,14 @@ async function main(): Promise<void> {
       return;
     }
     draft = null;
+    if (similar) {
+      similar = null;
+      redrawMasks(null);
+    }
     polygons = [...polygons, { ring: finished, time: clock() }];
-    // A new polygon reaches many tiles, so the masks are made again from the selection
-    clearMasks();
+    // The masks the polygon reaches are drawn again, and the other tiles it reaches get
+    // theirs when they are drawn next
+    redrawMasks(getRingBounds([finished]));
     selectedPoint = -1;
     changeSelection();
     applyControls();
@@ -1481,19 +1505,12 @@ async function main(): Promise<void> {
 
   /** Remove the selection, which sinks back onto the map, and its highlight. */
   function clearSelection(): void {
-    const now = clock();
-    // Every selected pixel sinks from now on, which a negative time tells the GPU
-    for (const mask of selectionMasks.values()) {
-      for (let pixel = 0; pixel < mask.values.length; pixel++) {
-        if (mask.values[pixel] > 0) {
-          mask.values[pixel] = -now;
-        }
-      }
-      mask.texture.writeData(mask.values);
-    }
     polygons = [];
     cells = new Map();
+    similar = null;
     draft = null;
+    // Every selected pixel sinks from now on
+    redrawMasks(null);
     selectedPoint = -1;
     if (searchHint === "shown") {
       searchHint = "done";
@@ -1503,69 +1520,54 @@ async function main(): Promise<void> {
     applyControls();
   }
 
-  /** Make the pixels the slider highlights in view the selection, as cells of the zoom's coarseness, and search on them. */
+  /** Make the pixels the slider highlights across the whole area the selection, and search on the mean of those pixels. */
   async function selectSimilar(): Promise<void> {
     const current = search;
-    if (!current || cloud || transition) {
+    const readyDevice = device;
+    if (!current || !readyDevice || cloud || transition) {
       return;
     }
     if (searchHint === "shown") {
       searchHint = "done";
     }
-    const cellLevel = getCellLevel(metadata, zoom);
     const threshold = getThreshold(sliderPosition, current.table);
-    const tiles = findVisibleTiles(metadata, cellLevel, view);
+    const share = describeShare(sliderPosition, current.table);
+    const searchNumber = ++latestSearch;
     loading = "search";
     showControls();
-    const pngs = await Promise.all(
-      tiles.map(([col, row]) => fetchCodeTile(AREA_ID, cellLevel, col, row)),
-    );
-    // The highlighted pixels of each tile in view, as cells of the same level. A tile's
-    // pixel at column c and row r is the cell at column tile column × tile size + c.
-    const now = clock();
-    const levelCells = new Map<number, number>();
-    const columns = Math.ceil(metadata.width / 2 ** cellLevel);
-    pngs.forEach((png, i) => {
-      const [tileCol, tileRow] = tiles[i];
-      for (const [col, row] of findHighlightedPixels(
-        png,
-        current.scores,
+    try {
+      const result = await fetchHighlightSearch(
+        AREA_ID,
+        current.query,
         threshold,
         metadata,
-      )) {
-        const index =
-          (tileRow * metadata.tile_size_px + row) * columns +
-          tileCol * metadata.tile_size_px +
-          col;
-        // Keep the cells in view, which rise one after the other within a quarter second
-        const [left, bottom, right, top] = getCellBounds(
-          metadata,
-          cellLevel,
-          index,
-        );
-        if (
-          right > view[0] &&
-          left < view[2] &&
-          top > view[1] &&
-          bottom < view[3]
-        ) {
-          levelCells.set(index, now + Math.random() * 0.25);
-        }
+      );
+      if (searchNumber !== latestSearch) {
+        return;
       }
-    });
-    loading = null;
-    if (levelCells.size === 0) {
-      showToast("Nothing highlighted in view");
-      showControls();
-      return;
+      // The highlight rises as it looked when the button was pressed, and replaces the
+      // polygons and cells, whose pixels sink unless the highlight holds them
+      similar = { scores: current.scores, threshold, time: clock() };
+      similarShare = share;
+      polygons = [];
+      cells = new Map();
+      draft = null;
+      selectedPoint = -1;
+      redrawMasks(null);
+      changeSelection();
+      showScores(readyDevice, result);
+    } catch (error) {
+      if (searchNumber === latestSearch) {
+        showToast(
+          `Could not select. ${error instanceof Error ? error.message : error}`,
+        );
+      }
+    } finally {
+      if (searchNumber === latestSearch) {
+        loading = null;
+        showControls();
+      }
     }
-    polygons = [];
-    cells = new Map([[cellLevel, levelCells]]);
-    draft = null;
-    clearMasks();
-    selectedPoint = -1;
-    changeSelection();
-    searchSelection();
   }
 
   // CONTROLS
@@ -1615,7 +1617,7 @@ async function main(): Promise<void> {
     key: string;
   } | null {
     if (cloudView === "selectionCloud") {
-      return hasSelection()
+      return hasShapes()
         ? {
             shape: { polygons, cells },
             marks: null,
@@ -1631,7 +1633,7 @@ async function main(): Promise<void> {
     }
     return {
       shape: { polygons: [{ ring: viewRing, time: 1 }], cells: new Map() },
-      marks: hasSelection() ? { polygons, cells } : null,
+      marks: hasShapes() ? { polygons, cells } : null,
       key: `view:${JSON.stringify(viewRing)}:${selectionVersion}`,
     };
   }
@@ -1683,10 +1685,15 @@ async function main(): Promise<void> {
     retire(oldCloud.positionTexture);
   }
 
-  /** Switch to a cloud at once: the camera starts to glide, the points burst as soon as they are read, float while the API places them and then settle in the cloud. From another cloud, that cloud dissolves. */
+  /** Switch from the map to a cloud at once: the points burst as soon as they are read and float while the API places them. Then they settle in the cloud while the camera glides to it. */
   function showCloud(cloudView: CloudView): void {
     const readyDevice = device;
-    if (!readyDevice) {
+    const problem = findCloudProblem(cloudView);
+    if (!readyDevice || cloud || transition) {
+      return;
+    }
+    if (problem) {
+      showToast(`${VIEW_LABELS[cloudView]}: ${problem}`);
       return;
     }
     const points = prepareCloudPoints(cloudView);
@@ -1709,29 +1716,17 @@ async function main(): Promise<void> {
           );
     const request = ++latestCloud;
     const now = clock();
-    const fromCloud = cloud !== null;
-    if (cloud) {
-      // The cloud shown dissolves while the new one forms
-      if (dissolving) {
-        freeCloud(dissolving.cloud);
-      }
-      dissolving = { cloud, start: now };
-      cloud = null;
-    } else {
-      mapCamera = scene.getCamera();
-    }
-    const camera = scene.getCamera();
+    mapCamera = scene.getCamera();
     const started: Transition = {
       toCloud: true,
-      fromMap: !fromCloud,
       returning: false,
       start: now,
-      cameraStart: now,
-      cameraDuration: TRANSITION_CAMERA_S,
-      fromCamera: camera,
-      toCamera: fromCloud
-        ? camera
-        : areaViewState(rasterBounds, CLOUD_ROTATION_X),
+      // The camera keeps the map's view while the points float over it, so they don't
+      // shrink into a corner of the screen before they know where to go
+      cameraStart: Number.POSITIVE_INFINITY,
+      cameraDuration: TRANSITION_SETTLE_S,
+      fromCamera: mapCamera,
+      toCamera: areaViewState(rasterBounds, CLOUD_ROTATION_X),
       burstStart: null,
       settleStart: null,
       settleDuration: TRANSITION_SETTLE_S,
@@ -1768,6 +1763,7 @@ async function main(): Promise<void> {
         clock(),
         (started.burstStart ?? clock()) + TRANSITION_MIN_FLOAT_S,
       );
+      started.cameraStart = started.settleStart;
       loading = null;
       showControls();
     };
@@ -1832,15 +1828,15 @@ async function main(): Promise<void> {
     latestCloud++;
     transition.toCloud = false;
     transition.endCloud = false;
-    transition.cameraDuration = TRANSITION_CAMERA_S;
     transition.endTexture = null;
-    transition.fromCamera = scene.getCamera();
-    transition.toCamera = mapCamera;
-    transition.cameraStart = now;
     transition.settleStart =
       transition.burstStart === null
         ? now
         : Math.max(now, transition.burstStart + TRANSITION_MIN_FLOAT_S);
+    // The camera hasn't left the map yet, so it stays where it is
+    transition.fromCamera = scene.getCamera();
+    transition.toCamera = mapCamera;
+    transition.cameraStart = transition.settleStart;
     shownView = newView;
     mapView = newView;
     showView(shownView);
@@ -1865,7 +1861,6 @@ async function main(): Promise<void> {
     loading = null;
     transition = {
       toCloud: false,
-      fromMap: false,
       returning: true,
       start: now,
       cameraStart: now,
@@ -1921,9 +1916,12 @@ async function main(): Promise<void> {
     }
   }
 
-  /** Show the view a visitor picks, turning a switch to a cloud back while its points still float, or after a switch in progress. */
+  /** Show the view a visitor picks, turning a switch to a cloud back while its points still float, or after a switch in progress. Another cloud is reached only from a map view. */
   function pickView(newView: ViewName): void {
     if (newView === shownView && !transition) {
+      return;
+    }
+    if (isCloudView(newView) && (cloud || transition)) {
       return;
     }
     if (transition) {
@@ -1989,6 +1987,7 @@ async function main(): Promise<void> {
         }
         polygons = [];
         cells = new Map([[pointLevel, new Map([[cell, clock()]])]]);
+        similar = null;
         clearMasks();
         changeSelection();
         selectedPoint = index;
@@ -2110,11 +2109,7 @@ async function main(): Promise<void> {
   initTools({
     onTool: setTool,
     onSelectSimilar: () => {
-      selectSimilar().catch((error: unknown) => {
-        loading = null;
-        showControls();
-        showToast(`Could not select. ${error}`);
-      });
+      selectSimilar();
     },
     onClear: clearSelection,
     // The edit button leaves the cloud for the map it came from

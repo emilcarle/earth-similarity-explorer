@@ -29,6 +29,7 @@ export const SLIDER_STEPS_PER_DECADE = sharedSettings.SLIDER_STEPS_PER_DECADE;
 // positions of a search's natural breaks, and the explained variance of a cloud's axes
 export const SELECTION_LEVEL_HEADER = sharedSettings.SELECTION_LEVEL_HEADER;
 export const SLIDER_BREAKS_HEADER = sharedSettings.SLIDER_BREAKS_HEADER;
+export const QUERY_HEADER = sharedSettings.QUERY_HEADER;
 export const CLOUD_EXPLAINED_VARIANCE_HEADER =
   sharedSettings.CLOUD_EXPLAINED_VARIANCE_HEADER;
 
@@ -85,9 +86,6 @@ export const SLIDER_GLIDE_MS = 300;
 export const BREAK_FLASH_STAGGER_MS = 90;
 
 // TOOLS AND SELECTION
-// A click selects a pixel of the pyramid level whose pixels appear about this many screen
-// pixels wide, so a click selects more ground when zoomed out
-export const SELECTION_CELL_PX = 8;
 // A press that moves less than this many screen pixels before it ends is a click, and a
 // longer one pans the map
 export const CLICK_MAX_MOVE_PX = 5;
@@ -97,6 +95,9 @@ export const POLYGON_CLOSE_PX = 12;
 // back within the same time when they are deselected
 export const SELECTION_LIFT_PX = 6;
 export const SELECTION_RISE_S = 0.42;
+// The pixels of a search's highlight that Select similar makes the selection rise one
+// after the other within this time
+export const SIMILAR_RISE_SPREAD_S = 0.3;
 // The sides of a raised pixel take the accent darkened to this share of its brightness
 export const SELECTION_SIDE_BRIGHTNESS = 0.45;
 // A raised pixel stands at most this many screen pixels high, its lift with the rise's
@@ -123,12 +124,11 @@ export const SEARCH_CATEGORIES = [
 // ANIMATION
 // A new highlight fades in over the old one within this time
 export const HIGHLIGHT_FADE_S = 0.45;
-// A switch from the map to a cloud. The camera glides to its new place within
-// TRANSITION_CAMERA_S. The pixels burst from where they are by about
+// A switch from the map to a cloud. The pixels burst from where they are by about
 // TRANSITION_BURST_PX screen pixels and drift in swirls of about TRANSITION_SWIRL_PX
 // while the cloud is on its way, for at least TRANSITION_MIN_FLOAT_S. Then they settle
-// at their new places within TRANSITION_SETTLE_S. The map fades within MAP_FADE_S.
-export const TRANSITION_CAMERA_S = 1.3;
+// at their new places while the camera glides to the cloud, both within
+// TRANSITION_SETTLE_S. The map fades within MAP_FADE_S.
 export const TRANSITION_BURST_PX = 46;
 export const TRANSITION_SWIRL_PX = 34;
 export const TRANSITION_MIN_FLOAT_S = 0.35;
@@ -210,14 +210,6 @@ export const SELECTED_SHADOW_PX = 10;
 // pixels
 export const SELECTED_GLOW_OPACITY = 0.6;
 export const SELECTED_SHADOW_OPACITY = 0.7;
-// Each tile's selection mask holds the pixels this many tile pixels beyond the tile's
-// edges, as far as a raised pixel's glow or shadow reaches (tile pixels can be as small as
-// half of MAX_TILE_PIXEL_WIDTH_PX). A raised pixel next to a tile's edge then also shows
-// on the tile beside it.
-export const SELECTION_MASK_MARGIN = Math.ceil(
-  Math.max(SELECTED_SHADOW_PX, SELECTED_GLOW_PX + SELECTION_LIFT_MAX_PX) /
-    (MAX_TILE_PIXEL_WIDTH_PX / 2),
-);
 // The cloud's highlighted points mix their true colour with this much of the accent (0 to
 // 1). The cloud has no imagery under its points, so its highlight is a tint.
 export const CLOUD_HIGHLIGHT_MIX = 0.7;

@@ -1,16 +1,24 @@
+import type { Scores } from "./api";
 import type { ReleaseMetadata } from "./release";
 import type { Bounds } from "./scene";
 import {
-  SELECTION_CELL_PX,
   SELECTION_MAX_POLYGONS,
   SELECTION_MAX_VERTICES,
+  SIMILAR_RISE_SPREAD_S,
 } from "./settings";
 
 // A selection is made of polygons drawn vertex by vertex and of cells selected by clicks.
-// A cell is one pixel of a pyramid level, so its size follows the zoom it was clicked
-// at. Every polygon and cell keeps the time it was selected (seconds since the page
-// loaded), which orders the selections for their labels and lets each selected
-// pixel rise from the map on its own.
+// A cell is one pixel of a pyramid level. A click on the map selects a full-resolution
+// pixel, and a click on a cloud point the pixel of the cloud's level. Every polygon and
+// cell keeps the time it was selected (seconds since the page loaded), which orders the
+// selections for their labels and lets each selected pixel rise from the map on its own.
+
+/** The pixels a search highlights at a threshold, which Select similar makes the selection, with the time it was made (seconds on the page's clock). */
+export type SimilarSelection = {
+  scores: Scores;
+  threshold: number;
+  time: number;
+};
 
 /** An outline in scene coordinates, [x, y] per vertex, not closed. */
 export type Ring = [number, number][];
@@ -47,16 +55,6 @@ export type BuiltSelection = {
 };
 
 // CELLS
-
-/** Return the pyramid level whose pixels appear about SELECTION_CELL_PX screen pixels wide at this zoom, the size of the cell a click selects. */
-export function getCellLevel(metadata: ReleaseMetadata, zoom: number): number {
-  // At zoom 0 one screen pixel is one metre, and each zoom step halves it. A level-L
-  // pixel is 2^L full-resolution pixels wide.
-  const level = Math.round(
-    Math.log2((SELECTION_CELL_PX * 2 ** -zoom) / metadata.pixel_size_m),
-  );
-  return Math.min(Math.max(level, 0), metadata.tiles.length - 1);
-}
 
 /** Return the number of columns and rows of a level's cells over the code raster. */
 function getGridSize(
@@ -625,4 +623,20 @@ export function drawSelectionMask(
     }
   }
   return values;
+}
+
+/** Select the highlighted pixels of a tile that aren't selected yet at the time of a similar selection, each a little later than the time so they rise one after the other. */
+export function addSimilarPixels(
+  selectedAt: Float32Array,
+  highlighted: Uint8Array,
+  time: number,
+): void {
+  for (let pixel = 0; pixel < selectedAt.length; pixel++) {
+    if (highlighted[pixel] === 1 && selectedAt[pixel] === 0) {
+      // A delay that looks random but is the same each time the tile's mask is drawn
+      // (Knuth's multiplicative hash of the pixel's place)
+      const delay = ((pixel * 2654435761) % 1000) / 1000;
+      selectedAt[pixel] = time + delay * SIMILAR_RISE_SPREAD_S;
+    }
+  }
 }

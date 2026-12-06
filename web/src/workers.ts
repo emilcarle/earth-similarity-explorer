@@ -1,12 +1,14 @@
 import type { SelectedPixels, SelectionShape } from "./points";
 import type { ReleaseMetadata } from "./release";
 import type { Bounds } from "./scene";
+import type { Cells, DrawnPolygon, SimilarSelection } from "./selection";
 import { MAX_WORKERS } from "./settings";
 import type { DecodedTile } from "./tiles";
 
-// Decoding a code tile and finding its selected pixels take tens of milliseconds each,
-// which would make the page stutter on its main thread. A small pool of workers (browser
-// threads without access to the page) does them instead, several tiles at once.
+// Decoding a code tile, drawing its selection mask and finding its selected pixels take
+// tens of milliseconds each, which would make the page stutter on its main thread. A small
+// pool of workers (browser threads without access to the page) does them instead, several
+// tiles at once.
 
 /** The tasks a worker carries out, each with what it is given and what it returns. */
 export type WorkerTasks = {
@@ -20,6 +22,18 @@ export type WorkerTasks = {
       metadata: ReleaseMetadata;
     };
     output: SelectedPixels;
+  };
+  drawMask: {
+    input: {
+      png: ArrayBuffer;
+      area: Uint8Array;
+      polygons: DrawnPolygon[];
+      cells: Cells;
+      similar: SimilarSelection | null;
+      bounds: Bounds;
+      metadata: ReleaseMetadata;
+    };
+    output: Float32Array;
   };
 };
 

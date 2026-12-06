@@ -2,11 +2,7 @@ import { luma } from "@luma.gl/core";
 import { webgl2Adapter } from "@luma.gl/webgl";
 import { encode } from "fast-png";
 import { expect, test } from "vitest";
-import {
-  buildMarginArea,
-  createTileTexture,
-  decodeCodeTile,
-} from "../src/tiles";
+import { createTileTexture, decodeCodeTile } from "../src/tiles";
 
 // HELPER FUNCTIONS
 
@@ -77,23 +73,4 @@ test("a decoded code tile marks the pixels of the area, whatever their alpha byt
 
   expect([...decoded.area]).toEqual([1, 1, 1, 0]);
   expect(decoded.rgba).toEqual(rgba);
-});
-
-test("a margin of one pixel takes the area of the loaded neighbours and is empty beside the others", () => {
-  // A 2 × 2 tile wholly in the area, and its right neighbour with the area in its top-right
-  // and bottom-left pixels. The other neighbours are not loaded.
-  const centre = new Uint8Array([1, 1, 1, 1]);
-  const right = new Uint8Array([0, 1, 1, 0]);
-  const neighbourAreas = [
-    [null, null, null],
-    [null, centre, right],
-    [null, null, null],
-  ];
-
-  const marginArea = buildMarginArea(2, 1, neighbourAreas);
-
-  // 4 × 4 pixels, the tile in the middle and the right neighbour's left column on the right
-  expect([...marginArea]).toEqual([
-    0, 0, 0, 0, 0, 1, 1, 0, 0, 1, 1, 1, 0, 0, 0, 0,
-  ]);
 });

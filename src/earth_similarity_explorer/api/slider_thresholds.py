@@ -365,3 +365,49 @@ def get_combination_similarities(
         stage1_scores[combinations.stage1_codes]
         + stage2_scores[combinations.stage2_codes]
     ) * combinations.inverse_lengths
+
+
+def get_highlighted_code_weights(
+    combinations: PixelCounts,
+    similarities: np.ndarray,
+    threshold: float,
+    stage1_count: int,
+    stage2_count: int,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return the weight of every code in the area's pixels that a threshold highlights.
+
+    The weight of a code is the sum of the inverse lengths of all highlighted pixels
+    that use this code, as in a selection.
+
+    Args:
+        combinations: The area's pixels counted per combination of codes and inverse
+            length (PixelCounts).
+        similarities: Similarity of each combination's pixels to the query (float64
+            array, combinations).
+        threshold: Similarity at or above which a pixel is highlighted.
+        stage1_count: Number of stage-1 codes (K1).
+        stage2_count: Number of stage-2 codes (K2).
+
+    Returns:
+        stage1_weights: Weight of each stage-1 code (float64 array, K1).
+        stage2_weights: Weight of each stage-2 code (float64 array, K2).
+    """
+    # Keep the combinations whose pixels the threshold highlights
+    is_highlighted: np.ndarray = similarities >= threshold
+    # Weigh each combination by its inverse length times its number of pixels
+    combination_weights: np.ndarray = (
+        combinations.inverse_lengths * combinations.pixel_counts
+    )[is_highlighted]
+    # Sum the weights per code of each stage (K1 and K2)
+    return (
+        np.bincount(
+            combinations.stage1_codes[is_highlighted],
+            weights=combination_weights,
+            minlength=stage1_count,
+        ),
+        np.bincount(
+            combinations.stage2_codes[is_highlighted],
+            weights=combination_weights,
+            minlength=stage2_count,
+        ),
+    )

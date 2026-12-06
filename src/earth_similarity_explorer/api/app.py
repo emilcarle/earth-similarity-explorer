@@ -1,9 +1,9 @@
-"""Search API that scores an area's codes against a click or a selection.
+"""Search API that scores an area's codes against a click, a selection or a highlight.
 
 At start-up the API loads the release of every area in the release folder. It answers a
-click on a pixel or a selection of polygons with the score of every code and the
-thresholds of the similarity slider. It answers a request for the cloud of a selection
-with the cloud position of every code.
+click on a pixel, a selection of polygons or the highlight of an earlier search with the
+score of every code and the thresholds of the similarity slider. It answers a request
+for the cloud of a selection with the cloud position of every code.
 
 Terms of the release are defined in shared, those of the search in api.search, those
 of the slider in api.slider_thresholds, those of the selection in api.selection and
@@ -22,7 +22,7 @@ from typing import Annotated
 import numpy as np
 import shapely
 from fastapi import FastAPI, HTTPException, Query, Response, status
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 from earth_similarity_explorer.api.cloud import (
     PCA,
@@ -48,6 +48,7 @@ from earth_similarity_explorer.api.slider_thresholds import (
     choose_slider_level,
     count_code_combinations,
     get_combination_similarities,
+    get_highlighted_code_weights,
     get_similarity_histogram,
     get_slider_breaks,
     get_slider_thresholds,
@@ -58,6 +59,7 @@ from earth_similarity_explorer.settings import (
     CODEBOOK_BIN_FILE,
     CODEBOOK_DTYPE,
     EMBEDDING_BANDS,
+    QUERY_HEADER,
     RELEASE_DIR,
     RELEASE_METADATA_FILE,
     SELECTION_LEVEL_HEADER,
@@ -91,6 +93,27 @@ class Health(BaseModel):
 
     status: str
     areas: dict[str, ReleaseSummary]
+
+
+# REQUEST MODELS
+class HighlightQuery(BaseModel):
+    """The query of an earlier search and the threshold at which the page highlights.
+
+    All values are finite.
+
+    Attributes:
+        query: Query of the search as its response's header QUERY_HEADER gives it (list
+            of 64 floats).
+        threshold: Similarity at or above which the page highlights a pixel.
+    """
+
+    # Reject NaN and infinite values, which JSON parsing in Python lets through
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    query: list[float] = Field(
+        min_length=len(EMBEDDING_BANDS), max_length=len(EMBEDDING_BANDS)
+    )
+    threshold: float
 
 
 # LOADING
@@ -264,6 +287,68 @@ def read_selection(
     return level, stage1_codes, stage2_codes, inverse_lengths
 
 
+def encode_code_scores(
+    loaded: LoadedArea, query_vector: np.ndarray
+) -> tuple[bytes, bytes]:
+    """Score every code against a query and encode the scores as the page receives them.
+
+    Args:
+        loaded: The area to search (LoadedArea).
+        query_vector: Query of any length (float array, 64).
+
+    Returns:
+        encoded_stage1_scores: Score level of each stage-1 code (bytes, one
+            little-endian uint16 per code).
+        encoded_stage2_scores: Score level of each stage-2 code (bytes, one
+            little-endian uint16 per code).
+    """
+    # Score every code against the query and encode each stage on its own bound
+    stage1_scores, stage2_scores = score_codes(
+        stage1_means=loaded.stage1_means,
+        stage2_codes=loaded.stage2_codes,
+        query_vector=query_vector,
+    )
+    return (
+        encode_scores(
+            scores=stage1_scores, score_bound=loaded.metadata.stage1_score_bound
+        ),
+        encode_scores(
+            scores=stage2_scores, score_bound=loaded.metadata.stage2_score_bound
+        ),
+    )
+
+
+def get_page_similarities(
+    loaded: LoadedArea, encoded_stage1_scores: bytes, encoded_stage2_scores: bytes
+) -> np.ndarray:
+    """Return the similarity of the area's pixels as the page finds it from the scores.
+
+    Args:
+        loaded: The searched area (LoadedArea).
+        encoded_stage1_scores: Score level of each stage-1 code (bytes, one
+            little-endian uint16 per code).
+        encoded_stage2_scores: Score level of each stage-2 code (bytes, one
+            little-endian uint16 per code).
+
+    Returns:
+        Similarity of each combination's pixels in loaded.combinations (float64 array,
+        combinations).
+    """
+    # Decode the score levels the way the page does, so a threshold highlights the same
+    # pixels here and on the page
+    return get_combination_similarities(
+        combinations=loaded.combinations,
+        stage1_scores=decode_scores(
+            encoded_scores=encoded_stage1_scores,
+            score_bound=loaded.metadata.stage1_score_bound,
+        ),
+        stage2_scores=decode_scores(
+            encoded_scores=encoded_stage2_scores,
+            score_bound=loaded.metadata.stage2_score_bound,
+        ),
+    )
+
+
 def build_score_response(loaded: LoadedArea, query_vector: np.ndarray) -> Response:
     """Score every code against a query and return the scores as a binary response.
 
@@ -282,42 +367,28 @@ def build_score_response(loaded: LoadedArea, query_vector: np.ndarray) -> Respon
               float32 each).
         The header SLIDER_BREAKS_HEADER lists the slider positions of the search's
         natural breaks, separated by commas. The header is empty for a search without
-        breaks.
+        breaks. The header QUERY_HEADER lists the 64 values of the query, separated by
+        commas, each written so that it reads back as exactly the same number.
     """
-    # Score every code against the query and encode the stage-1 scores and the stage-2
-    # scores, each on its own bound
-    stage1_scores, stage2_scores = score_codes(
-        stage1_means=loaded.stage1_means,
-        stage2_codes=loaded.stage2_codes,
-        query_vector=query_vector,
+    encoded_stage1_scores, encoded_stage2_scores = encode_code_scores(
+        loaded=loaded, query_vector=query_vector
     )
-    encoded_stage1_scores: bytes = encode_scores(
-        scores=stage1_scores, score_bound=loaded.metadata.stage1_score_bound
-    )
-    encoded_stage2_scores: bytes = encode_scores(
-        scores=stage2_scores, score_bound=loaded.metadata.stage2_score_bound
-    )
-    # Count the area's pixels by similarity from the scores as the page decodes them, so
-    # each threshold highlights on the page the share it was found for
+    # Count the area's pixels by similarity, so each threshold highlights on the page
+    # the share it was found for
     bin_pixels, bin_edges = get_similarity_histogram(
-        similarities=get_combination_similarities(
-            combinations=loaded.combinations,
-            stage1_scores=decode_scores(
-                encoded_scores=encoded_stage1_scores,
-                score_bound=loaded.metadata.stage1_score_bound,
-            ),
-            stage2_scores=decode_scores(
-                encoded_scores=encoded_stage2_scores,
-                score_bound=loaded.metadata.stage2_score_bound,
-            ),
+        similarities=get_page_similarities(
+            loaded=loaded,
+            encoded_stage1_scores=encoded_stage1_scores,
+            encoded_stage2_scores=encoded_stage2_scores,
         ),
         pixel_counts=loaded.combinations.pixel_counts,
     )
     thresholds, highlighted_shares = get_slider_thresholds(
         bin_pixels=bin_pixels, bin_edges=bin_edges
     )
-    # Send the scores, then the thresholds, then the shares, and the slider positions of
-    # the natural breaks in a header
+    # Send the scores, then the thresholds, then the shares, with the slider positions
+    # of the natural breaks and the query in headers. Python writes a float as the
+    # shortest text that reads back as the same number.
     return Response(
         content=encoded_stage1_scores
         + encoded_stage2_scores
@@ -327,7 +398,8 @@ def build_score_response(loaded: LoadedArea, query_vector: np.ndarray) -> Respon
         headers={
             SLIDER_BREAKS_HEADER: ",".join(
                 str(position) for position in get_slider_breaks(bin_pixels=bin_pixels)
-            )
+            ),
+            QUERY_HEADER: ",".join(str(float(value)) for value in query_vector),
         },
     )
 
@@ -444,6 +516,62 @@ def similar_to_selection(area: str, selection: Selection) -> Response:
     )
     response.headers[SELECTION_LEVEL_HEADER] = str(level)
     return response
+
+
+@app.post(path="/areas/{area}/similar/highlight")
+def similar_to_highlight(area: str, highlight: HighlightQuery) -> Response:
+    """Score every code of an area against the pixels that an earlier search highlights.
+
+    The query is the sum of the highlighted pixels' approximations. The pixels are
+    counted at the slider's pyramid level, like the shares of the slider.
+
+    \f
+
+    Args:
+        area: ID of a loaded area.
+        highlight: Query of the earlier search and the threshold of its highlight
+            (HighlightQuery).
+
+    Returns:
+        The binary response of build_score_response.
+
+    Raises:
+        HTTPException: 404 if the area isn't loaded and 422 if the threshold highlights
+            no pixel of the area.
+    """
+    loaded: LoadedArea = get_area(area=area)
+    # Find the similarity of the area's pixels to the earlier query as the page does
+    encoded_stage1_scores, encoded_stage2_scores = encode_code_scores(
+        loaded=loaded, query_vector=np.array(object=highlight.query)
+    )
+    stage1_weights, stage2_weights = get_highlighted_code_weights(
+        combinations=loaded.combinations,
+        similarities=get_page_similarities(
+            loaded=loaded,
+            encoded_stage1_scores=encoded_stage1_scores,
+            encoded_stage2_scores=encoded_stage2_scores,
+        ),
+        threshold=highlight.threshold,
+        stage1_count=loaded.metadata.stage1_codes,
+        stage2_count=loaded.metadata.stage2_codes,
+    )
+    # Refuse a threshold above every pixel's similarity, which leaves nothing to search
+    if not stage1_weights.any():
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="The threshold highlights no pixel of the area",
+        )
+
+    # Score every code against the sum of the highlighted pixels' unit approximations
+    return build_score_response(
+        loaded=loaded,
+        query_vector=get_selection_query(
+            stage1_means=loaded.stage1_means,
+            stage2_codes=loaded.stage2_codes,
+            stage1_weights=stage1_weights,
+            stage2_weights=stage2_weights,
+        ),
+    )
 
 
 @app.post(path="/areas/{area}/cloud", max_body_size=SELECTION_MAX_BODY_BYTES)
