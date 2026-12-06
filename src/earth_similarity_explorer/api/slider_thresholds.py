@@ -34,7 +34,7 @@ from scipy.signal import find_peaks
 
 from earth_similarity_explorer.api.tiles import (
     decode_inverse_lengths,
-    read_code_tile,
+    read_code_tiles,
     split_code_ids,
 )
 from earth_similarity_explorer.settings import (
@@ -112,10 +112,9 @@ def count_code_combinations(
         The combinations and their pixel counts (PixelCounts).
     """
     tile_keys: list[np.ndarray] = []
-    for col, row in metadata.tiles[level]:
-        packed_ids, inverse_length_bytes = read_code_tile(
-            release=release, level=level, col=col, row=row
-        )
+    for packed_ids, inverse_length_bytes in read_code_tiles(
+        release=release, level=level, tiles=metadata.tiles[level]
+    ):
         # Keep the pixels of the area
         is_in_area: np.ndarray = packed_ids != NO_CODE_ID
         # Join each pixel's packed ID and inverse length byte (8 bits) into one key,

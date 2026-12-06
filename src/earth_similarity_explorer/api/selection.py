@@ -27,7 +27,7 @@ from shapely.geometry.base import BaseGeometry
 
 from earth_similarity_explorer.api.tiles import (
     decode_inverse_lengths,
-    read_code_tile,
+    read_code_tiles,
     split_code_ids,
 )
 from earth_similarity_explorer.settings import (
@@ -212,12 +212,14 @@ def find_selected_pixels(
     # Start from an empty array, so a selection outside every tile gives no pixels
     selected_ids: list[np.ndarray] = [np.empty(shape=0, dtype=np.uint32)]
     selected_bytes: list[np.ndarray] = [np.empty(shape=0, dtype=np.uint8)]
-    for col, row in find_touched_tiles(
+    touched_tiles: list[tuple[int, int]] = find_touched_tiles(
         metadata=metadata, geometry=geometry, level=level
+    )
+    for (col, row), (packed_ids, inverse_length_bytes) in zip(
+        touched_tiles,
+        read_code_tiles(release=release, level=level, tiles=touched_tiles),
+        strict=True,
     ):
-        packed_ids, inverse_length_bytes = read_code_tile(
-            release=release, level=level, col=col, row=row
-        )
         # Mark the tile pixels whose centres lie inside the selection, on the tile's own
         # grid from its top-left corner
         is_inside: np.ndarray = geometry_mask(

@@ -156,6 +156,9 @@ SELECTION_MAX_BODY_BYTES: int = 1_000_000
 # read more coarsely instead of refused
 SELECTION_MAX_PIXELS: int = 1_000_000
 SELECTION_MAX_TILES: int = 30
+# The API reads at most this many code tiles side by side, since a tile in a bucket
+# waits tens of milliseconds for its first byte
+TILE_READ_WORKERS: int = 16
 # The PCA of a cloud is fitted to at most this many pixels of the selection, drawn with
 # a fixed seed so the same selection always gives the same cloud
 CLOUD_FIT_SAMPLE_SIZE: int = 50_000
