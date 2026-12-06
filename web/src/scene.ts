@@ -10,6 +10,7 @@ import {
   LineLayer,
   PathLayer,
   PolygonLayer,
+  ScatterplotLayer,
   SolidPolygonLayer,
   TextLayer,
 } from "@deck.gl/layers";
@@ -35,10 +36,12 @@ import {
   CLOUD_AXIS_FONT,
   CLOUD_AXIS_LABEL_COLOR,
   CLOUD_AXIS_LABEL_SIZE_PX,
-  LASSO_COLOR,
-  LASSO_FILL_OPACITY,
-  MAP_ROTATION_X,
+  HEATMAP_IMAGERY_BRIGHTNESS,
+  HOVER_OPACITY,
+  HOVER_RING_PX,
   MERCATOR_WORLD_WIDTH_M,
+  SELECTOR_COLOR,
+  SELECTOR_WIDTH_PX,
 } from "./settings";
 import { type CodeTile, getTileKey } from "./tiles";
 
@@ -54,10 +57,11 @@ export function sceneBounds(metadata: ReleaseMetadata): Bounds {
   return [-halfWidth, -halfHeight, halfWidth, halfHeight];
 }
 
-/** Return the camera's view of the whole area, tilted by rotationX (90 looks straight down). */
+/** Return the camera's view of the whole area, tilted by rotationX (90 looks straight down), with the tilts the camera allows. */
 export function areaViewState(
   bounds: Bounds,
   rotationX: number,
+  minRotationX = -90,
 ): OrbitViewState {
   // At zoom 0 one metre is one screen pixel, and each zoom step doubles the size.
   // Fit the area into 90 % of the window. The cloud is as wide as the area, so it fits too.
@@ -69,37 +73,73 @@ export function areaViewState(
         window.innerHeight / (top - bottom),
       ),
   );
-  return { target: [0, 0, 0], rotationX, rotationOrbit: 0, zoom };
+  return {
+    target: [0, 0, 0],
+    rotationX,
+    rotationOrbit: 0,
+    zoom,
+    minRotationX,
+    maxRotationX: 90,
+  };
 }
 
-/** What the scene reports about clicks and drags. A drag's info holds the pointer's position on the map plane as its coordinate. */
+/** Return the map's first camera, straight above the whole area, which can't tilt. */
+export function mapViewState(bounds: Bounds): OrbitViewState {
+  return areaViewState(bounds, 90, 90);
+}
+
+/** Return the camera a share t (0 to 1) of the way from one camera to another, turning the shorter way round. */
+export function interpolateCamera(
+  from: OrbitViewState,
+  to: OrbitViewState,
+  t: number,
+): OrbitViewState {
+  const mix = (a: number, b: number) => a + (b - a) * t;
+  const [fromX, fromY, fromZ] = from.target as number[];
+  const [toX, toY, toZ] = to.target as number[];
+  // The difference in orbit taken between −180 and 180 degrees
+  const fromOrbit = from.rotationOrbit ?? 0;
+  const turn =
+    (((((to.rotationOrbit ?? 0) - fromOrbit) % 360) + 540) % 360) - 180;
+  return {
+    ...to,
+    target: [mix(fromX, toX), mix(fromY, toY), mix(fromZ ?? 0, toZ ?? 0)],
+    rotationX: mix(from.rotationX ?? 0, to.rotationX ?? 0),
+    rotationOrbit: fromOrbit + turn * t,
+    // Zoom is a power of two already, so mixing it linearly zooms at an even pace
+    zoom: mix(from.zoom as number, to.zoom as number),
+    // The limits stay wide while the camera glides between them
+    minRotationX: -90,
+  };
+}
+
+/** What the scene reports about clicks on layers and the pointer moving over them. */
 export type PointerHandlers = {
   onClick: (info: PickingInfo) => void;
-  onDragStart: (info: PickingInfo) => void;
-  onDrag: (info: PickingInfo) => void;
-  onDragEnd: (info: PickingInfo) => void;
+  onHover: (info: PickingInfo) => void;
 };
 
-/** The 3D scene, and the camera that the page can read and move. */
+/** The 3D scene, the camera that the page can read and move, and the viewport a camera would have. */
 export type Scene = {
   deck: Deck<OrbitView>;
   getCamera: () => OrbitViewState;
   setCamera: (viewState: OrbitViewState) => void;
+  makeViewport: (viewState: OrbitViewState) => Viewport | null;
 };
 
-/** Create the 3D scene seen from straight above. Its layers are set later with setProps. */
+/** Create the 3D scene, seen straight from above on the map. Its layers are set later with setProps. */
 export function createScene(
   bounds: Bounds,
   onDeviceInitialized: (device: Device) => void,
   pointerHandlers: PointerHandlers,
   onViewportChange: (viewport: Viewport) => void,
 ): Scene {
-  // One 3D camera that orbits around the Z axis, for both the map and the cloud.
-  // On the map it looks straight down, and dragging pans instead of rotating.
+  // One 3D camera that orbits around the Z axis, for both the map and the cloud. On the
+  // map it looks straight down, and dragging pans instead of rotating.
   const view = new OrbitView({ orbitAxis: "Z", fovy: 30 });
   // The camera's latest view state. The viewports are built from it here, since deck.gl
   // updates its own only in its next frame (after a camera move or a resize).
-  let viewState = areaViewState(bounds, MAP_ROTATION_X);
+  let viewState = mapViewState(bounds);
   /** Hand the viewport of the latest view state on a canvas of this size to onViewportChange. */
   const reportViewport = (width: number, height: number) => {
     const viewport = view.makeViewport({ width, height, viewState });
@@ -110,7 +150,7 @@ export function createScene(
   const deck: Deck<OrbitView> = new Deck({
     views: view,
     initialViewState: viewState,
-    controller: { dragMode: "pan" },
+    controller: getController("pan"),
     onDeviceInitialized,
     ...pointerHandlers,
     // The first viewport, and a new one when the window changes its size
@@ -132,37 +172,77 @@ export function createScene(
       deck.setProps({ initialViewState: newViewState });
       reportViewport(deck.width, deck.height);
     },
+    makeViewport: (cameraViewState) =>
+      view.makeViewport({
+        width: deck.width,
+        height: deck.height,
+        viewState: cameraViewState,
+      }),
   };
 }
 
-/** Set what a drag does: pan the map, draw a lasso (the scroll wheel still zooms) or orbit the cloud. */
+/** What a drag does: pan the map, orbit the cloud, or nothing while the camera glides on its own. */
+export type DragMode = "pan" | "orbit" | "off";
+
+/** Return deck.gl's controller settings for a drag mode. */
+function getController(mode: DragMode) {
+  if (mode === "off") {
+    return false;
+  }
+  // A double click would hold back every click until it is sure no second one follows.
+  // The map neither tilts nor turns, by mouse, touch or keys.
+  return mode === "orbit"
+    ? { dragMode: "rotate" as const, doubleClickZoom: false }
+    : {
+        dragMode: "pan" as const,
+        dragRotate: false,
+        touchRotate: false,
+        keyboard: false,
+        doubleClickZoom: false,
+      };
+}
+
+/** Set what a drag does, and the pointer's cursor (a CSS cursor) when it isn't dragging. */
 export function setDragMode(
   deck: Deck<OrbitView>,
-  mode: "pan" | "draw" | "orbit",
+  mode: DragMode,
+  cursor: string,
 ): void {
   deck.setProps({
-    controller: {
-      dragMode: mode === "orbit" ? "rotate" : "pan",
-      dragPan: mode !== "draw",
-    },
-    getCursor: ({ isDragging }) => {
-      if (mode === "draw") {
-        return "crosshair";
-      }
-      return isDragging ? "grabbing" : "grab";
-    },
+    controller: getController(mode),
+    getCursor: ({ isDragging }) => (isDragging ? "grabbing" : cursor),
   });
 }
 
-/** Return the part of the map plane that a viewport sees from straight above, in scene coordinates. */
-export function visibleBounds(viewport: Viewport): Bounds {
-  // Project the four screen corners back onto the map plane (z 0)
-  const corners = [
+/** Return the point on the map plane (z 0) under a point on the screen, in scene coordinates. */
+export function getMapPoint(
+  viewport: Viewport,
+  x: number,
+  y: number,
+): [number, number] {
+  // OrbitView's unproject finds the point at the depth of the camera's target, which lies
+  // off the map plane when the camera is tilted. Two points at different screen depths
+  // give the line of sight instead, which is followed down to the plane.
+  const [nearX, nearY, nearZ] = viewport.unproject([x, y, -1]);
+  const [farX, farY, farZ] = viewport.unproject([x, y, 1]);
+  const t = nearZ / (nearZ - farZ);
+  return [nearX + t * (farX - nearX), nearY + t * (farY - nearY)];
+}
+
+/** Return where the four corners of a viewport's screen meet the map plane, as a ring in scene coordinates. */
+export function getViewCorners(viewport: Viewport): Ring {
+  // Follow the screen corners down onto the map plane, going round the screen
+  return [
     [0, 0],
     [viewport.width, 0],
-    [0, viewport.height],
     [viewport.width, viewport.height],
-  ].map((corner) => viewport.unproject(corner));
+    [0, viewport.height],
+  ].map(([x, y]) => getMapPoint(viewport, x, y));
+}
+
+/** Return the rectangle around the part of the map plane that a viewport sees, in scene coordinates. */
+export function visibleBounds(viewport: Viewport): Bounds {
+  const corners = getViewCorners(viewport);
   const xs = corners.map(([x]) => x);
   const ys = corners.map(([, y]) => y);
   return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
@@ -178,8 +258,6 @@ export function codeTileLayer(
     id: `codes-${getTileKey(tile.level, tile.col, tile.row)}`,
     image: tile.texture,
     bounds,
-    // Clicks report which pixel of the tile was hit
-    pickable: true,
     // Tiles lie in one plane, so the drawing order decides which one shows where a
     // coarser tile stands in under finer ones
     parameters: { depthCompare: "always" },
@@ -214,15 +292,24 @@ export function standInLayer(
   });
 }
 
-/** An imagery tile drawn as a quad between its four corners projected into the scene. */
+/** An imagery tile drawn as a quad between its four corners projected into the scene, without colour and darker under the heatmap. */
 export function imageryTileLayer(
   tile: ImageryTile,
   projection: Projection,
+  heatmap: boolean,
+  opacity: number,
 ): BitmapLayer {
+  // The tint multiplies each channel, so a grey tint darkens the imagery evenly
+  const brightness = Math.round(
+    255 * (heatmap ? HEATMAP_IMAGERY_BRIGHTNESS : 1),
+  );
   return new BitmapLayer({
     id: `imagery-${getImageryKey(tile.z, tile.x, tile.y)}`,
     image: tile.texture,
     bounds: getImageryCorners(projection, tile.z, tile.x, tile.y),
+    desaturate: heatmap ? 1 : 0,
+    tintColor: [brightness, brightness, brightness],
+    opacity,
     // Drawn in the order of the layers, under the code tiles
     parameters: { depthCompare: "always" },
   });
@@ -245,10 +332,12 @@ export function getFrameAround(raster: Bounds): Bounds[] {
 /** Rectangles in the page's background colour that cover the imagery outside the area (the frame and the empty squares of the tile grid). */
 export function backgroundLayer(
   rectangles: Bounds[],
+  opacity: number,
 ): SolidPolygonLayer<Bounds> {
   return new SolidPolygonLayer<Bounds>({
     id: "background",
     data: rectangles,
+    opacity,
     getPolygon: ([left, bottom, right, top]) => [
       [left, bottom],
       [left, top],
@@ -260,30 +349,111 @@ export function backgroundLayer(
   });
 }
 
-/** The drawn polygons, outlined and faintly filled over the code tiles. */
-export function drawnPolygonsLayer(rings: Ring[]): PolygonLayer<Ring> {
+/** The drawn polygons as thin outlines over the code tiles, which mark what was selected while the selected pixels show the selection. */
+export function drawnPolygonsLayer(
+  rings: Ring[],
+  opacity: number,
+): PolygonLayer<Ring> {
   return new PolygonLayer<Ring>({
     id: "drawn-polygons",
     data: rings,
+    opacity,
     getPolygon: (ring) => ring,
-    getFillColor: [...LASSO_COLOR, LASSO_FILL_OPACITY],
-    getLineColor: LASSO_COLOR,
+    filled: false,
+    getLineColor: SELECTOR_COLOR,
     // Outlines as wide on screen at every zoom
     lineWidthUnits: "pixels",
-    getLineWidth: 2,
+    getLineWidth: SELECTOR_WIDTH_PX,
     parameters: { depthCompare: "always" },
   });
 }
 
-/** The lasso while it is drawn, as an open line from the first pointer position to the latest. */
-export function lassoLayer(lasso: Ring): PathLayer<Ring> {
-  return new PathLayer<Ring>({
-    id: "lasso",
-    data: [lasso],
-    getPath: (ring) => ring,
-    getColor: LASSO_COLOR,
-    widthUnits: "pixels",
-    getWidth: 2,
+/** The polygon while its vertices are placed: its sides, a line on to the pointer, and its vertices as dots, the first one larger when a click there would close the polygon. */
+export function draftLayers(
+  draft: Ring,
+  pointer: [number, number] | null,
+  closable: boolean,
+): Layer[] {
+  const path = pointer ? [...draft, pointer] : draft;
+  return [
+    new PathLayer<Ring>({
+      id: "draft-sides",
+      data: [path],
+      getPath: (ring) => ring,
+      getColor: SELECTOR_COLOR,
+      widthUnits: "pixels",
+      getWidth: SELECTOR_WIDTH_PX,
+      parameters: { depthCompare: "always" },
+    }),
+    new ScatterplotLayer<[number, number]>({
+      id: "draft-vertices",
+      data: draft,
+      getPosition: (vertex) => vertex,
+      getRadius: (_, { index }) => (index === 0 && closable ? 7 : 4),
+      radiusUnits: "pixels",
+      getFillColor: (_, { index }) =>
+        index === 0 && closable ? [...SELECTOR_COLOR, 255] : [12, 16, 22, 255],
+      getLineColor: SELECTOR_COLOR,
+      lineWidthUnits: "pixels",
+      getLineWidth: 1.5,
+      stroked: true,
+      updateTriggers: { getRadius: closable, getFillColor: closable },
+      parameters: { depthCompare: "always" },
+    }),
+  ];
+}
+
+/** The pixel under the pointer, lit in white with a soft glow around it. */
+export function hoverCellLayers(cell: Bounds): Layer[] {
+  const [left, bottom, right, top] = cell;
+  const square = [
+    [left, bottom],
+    [left, top],
+    [right, top],
+    [right, bottom],
+  ];
+  const alpha = Math.round(255 * HOVER_OPACITY);
+  return [
+    // A wide faint outline as the glow, then the pixel's light and a thin bright edge
+    new PolygonLayer<number[][]>({
+      id: "hover-glow",
+      data: [square],
+      getPolygon: (polygon) => polygon,
+      filled: false,
+      getLineColor: [255, 255, 255, Math.round(alpha / 2)],
+      lineWidthUnits: "pixels",
+      getLineWidth: 6,
+      parameters: { depthCompare: "always" },
+    }),
+    new PolygonLayer<number[][]>({
+      id: "hover-cell",
+      data: [square],
+      getPolygon: (polygon) => polygon,
+      getFillColor: [255, 255, 255, alpha],
+      getLineColor: [255, 255, 255, 200],
+      lineWidthUnits: "pixels",
+      getLineWidth: 1,
+      parameters: { depthCompare: "always" },
+    }),
+  ];
+}
+
+/** A soft white ring around the cloud point under the pointer. */
+export function cloudHoverLayer(
+  place: [number, number, number],
+): ScatterplotLayer<[number, number, number]> {
+  return new ScatterplotLayer<[number, number, number]>({
+    id: "cloud-hover",
+    data: [place],
+    getPosition: (point) => point,
+    getRadius: HOVER_RING_PX,
+    radiusUnits: "pixels",
+    filled: true,
+    getFillColor: [255, 255, 255, Math.round(255 * HOVER_OPACITY)],
+    stroked: true,
+    getLineColor: [255, 255, 255, 230],
+    lineWidthUnits: "pixels",
+    getLineWidth: 1.5,
     parameters: { depthCompare: "always" },
   });
 }
@@ -308,20 +478,25 @@ export function buildCloudData(points: CloudPoints): CloudData {
       getCodes: { value: points.codes, size: 2 },
       getInverseLength: { value: points.inverseLengths, size: 1 },
       getStackOffset: { value: points.stackOffsets, size: 3 },
+      getSelected: { value: points.selected, size: 1 },
     },
   };
 }
 
-/** The selected pixels as squares placed and sized in the cloud by the cloud extension. */
+/** A selection's pixels as squares placed and sized by the cloud extension. */
 export function cloudLayer(
+  id: string,
   data: CloudData,
   props: CloudExtensionProps,
+  opacity: number,
+  pickable: boolean,
 ): SquarePointCloudLayer<CloudExtensionProps> {
   return new SquarePointCloudLayer<CloudExtensionProps>({
-    id: "cloud",
+    id,
     data,
-    // Clicks report which point was hit
-    pickable: true,
+    opacity,
+    // Clicks and the pointer report which point they are on
+    pickable,
     extensions: [new CloudExtension()],
     ...props,
   });
@@ -338,6 +513,7 @@ type CloudAxis = {
 export function cloudAxesLayers(
   halfWidth: number,
   explainedVariance: number[],
+  opacity: number,
 ): Layer[] {
   // The first, second and third principal component run along x, y and z
   const axes: CloudAxis[] = explainedVariance.map((share, i) => {
@@ -354,6 +530,7 @@ export function cloudAxesLayers(
     new LineLayer<CloudAxis>({
       id: "cloud-axes",
       data: axes,
+      opacity,
       getSourcePosition: (axis) => axis.from,
       getTargetPosition: (axis) => axis.to,
       getColor: CLOUD_AXIS_COLOR,
@@ -364,6 +541,7 @@ export function cloudAxesLayers(
     new TextLayer<CloudAxis>({
       id: "cloud-axis-labels",
       data: axes,
+      opacity,
       getPosition: (axis) => axis.to,
       getText: (axis) => axis.label,
       getColor: CLOUD_AXIS_LABEL_COLOR,

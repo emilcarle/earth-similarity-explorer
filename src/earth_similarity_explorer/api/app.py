@@ -1,9 +1,9 @@
-"""Search API that scores an area's codes against a click or a selection.
+"""Search API that scores an area's codes against a selection or a highlight.
 
 At start-up the API loads the release of every area in the release folder. It answers a
-click on a pixel or a selection of polygons with the score of every code and the
-thresholds of the similarity slider. It answers a request for the cloud of a selection
-with the cloud position of every code.
+selection of polygons or the highlight of an earlier search with the score of every code
+and the thresholds of the similarity slider. It answers a request for the cloud of a
+selection or a highlight with the cloud position of every code.
 
 Terms of the release are defined in shared, those of the search in api.search, those
 of the slider in api.slider_thresholds, those of the selection in api.selection and
@@ -17,12 +17,10 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated
 
 import numpy as np
-import shapely
-from fastapi import FastAPI, HTTPException, Query, Response, status
-from pydantic import BaseModel
+from fastapi import FastAPI, HTTPException, Response, status
+from pydantic import BaseModel, ConfigDict, Field
 
 from earth_similarity_explorer.api.cloud import (
     PCA,
@@ -47,6 +45,8 @@ from earth_similarity_explorer.api.slider_thresholds import (
     PixelCounts,
     choose_slider_level,
     count_code_combinations,
+    find_highlighted_combinations,
+    get_combination_code_weights,
     get_combination_similarities,
     get_similarity_histogram,
     get_slider_breaks,
@@ -58,6 +58,7 @@ from earth_similarity_explorer.settings import (
     CODEBOOK_BIN_FILE,
     CODEBOOK_DTYPE,
     EMBEDDING_BANDS,
+    QUERY_HEADER,
     RELEASE_DIR,
     RELEASE_METADATA_FILE,
     SELECTION_LEVEL_HEADER,
@@ -93,6 +94,27 @@ class Health(BaseModel):
     areas: dict[str, ReleaseSummary]
 
 
+# REQUEST MODELS
+class HighlightQuery(BaseModel):
+    """The query of an earlier search and the threshold at which the page highlights.
+
+    All values are finite.
+
+    Attributes:
+        query: Query of the search as its response's header QUERY_HEADER gives it (list
+            of 64 floats).
+        threshold: Similarity at or above which the page highlights a pixel.
+    """
+
+    # Reject NaN and infinite values, which JSON parsing in Python lets through
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    query: list[float] = Field(
+        min_length=len(EMBEDDING_BANDS), max_length=len(EMBEDDING_BANDS)
+    )
+    threshold: float
+
+
 # LOADING
 @dataclass(frozen=True)
 class LoadedArea:
@@ -119,8 +141,8 @@ class LoadedArea:
 def load_area(release_dir: Path) -> LoadedArea:
     """Load an area's release into memory.
 
-    The metadata and the codebook come from their files. The pixel counts for the slider
-    and the cloud axes of the whole area come from the code tiles.
+    The metadata and the codebook come from their files. The area's pixels are counted
+    from the code tiles. The cloud axes of the whole area are fitted to these counts.
 
     Args:
         release_dir: The area's release folder.
@@ -146,42 +168,30 @@ def load_area(release_dir: Path) -> LoadedArea:
     # Split the stage-1 means (first K1 rows) from the stage-2 codes (the rest)
     stage1_means: np.ndarray = codebook[: metadata.stage1_codes]
     stage2_codes: np.ndarray = codebook[metadata.stage1_codes :]
-    # Select the whole area as the rectangle of its raster and read it at the level the
-    # selection budgets allow, like any other selection
-    raster_box: shapely.Polygon = shapely.box(
-        xmin=metadata.west,
-        ymin=metadata.north - metadata.height * metadata.pixel_size_m,
-        xmax=metadata.west + metadata.width * metadata.pixel_size_m,
-        ymax=metadata.north,
-    )
-    area_stage1_codes, area_stage2_codes, _ = find_selected_pixels(
+    # Count the area's pixels for the slider at the finest level within its budget
+    combinations: PixelCounts = count_code_combinations(
         release_dir=release_dir,
         metadata=metadata,
-        geometry=raster_box,
-        level=choose_selection_level(metadata=metadata, geometry=raster_box),
+        level=choose_slider_level(metadata=metadata),
     )
-    # Fit the global axes without reference axes, so each axis points along its
-    # largest component
+    # Fit the global axes to all of the area's pixels without reference axes, so each
+    # axis points along its largest component
     global_pca: PCA = fit_pca(
         stage1_means=stage1_means,
         stage2_codes=stage2_codes,
         pairs=count_code_pairs(
-            stage1_codes=area_stage1_codes,
-            stage2_codes=area_stage2_codes,
+            stage1_codes=combinations.stage1_codes,
+            stage2_codes=combinations.stage2_codes,
+            pixel_counts=combinations.pixel_counts,
             stage2_count=metadata.stage2_codes,
         ),
     )
-    # Count the area's pixels for the slider at the finest level within its budget
     return LoadedArea(
         release_dir=release_dir,
         metadata=metadata,
         stage1_means=stage1_means,
         stage2_codes=stage2_codes,
-        combinations=count_code_combinations(
-            release_dir=release_dir,
-            metadata=metadata,
-            level=choose_slider_level(metadata=metadata),
-        ),
+        combinations=combinations,
         global_axes=global_pca.axes,
     )
 
@@ -264,6 +274,107 @@ def read_selection(
     return level, stage1_codes, stage2_codes, inverse_lengths
 
 
+def read_highlight(loaded: LoadedArea, highlight: HighlightQuery) -> PixelCounts:
+    """Find the area's pixels that an earlier search highlights at a threshold.
+
+    The pixels are those counted at the slider's pyramid level, like the shares of the
+    slider.
+
+    Args:
+        loaded: The searched area (LoadedArea).
+        highlight: Query of the earlier search and the threshold of its highlight
+            (HighlightQuery).
+
+    Returns:
+        The highlighted pixels counted per combination (PixelCounts).
+
+    Raises:
+        HTTPException: 422 if the threshold highlights no pixel of the area.
+    """
+    # Find the similarity of the area's pixels to the earlier query as the page does
+    encoded_stage1_scores, encoded_stage2_scores = encode_code_scores(
+        loaded=loaded, query_vector=np.array(object=highlight.query)
+    )
+    highlighted: PixelCounts = find_highlighted_combinations(
+        combinations=loaded.combinations,
+        similarities=get_page_similarities(
+            loaded=loaded,
+            encoded_stage1_scores=encoded_stage1_scores,
+            encoded_stage2_scores=encoded_stage2_scores,
+        ),
+        threshold=highlight.threshold,
+    )
+    # Refuse a threshold above every pixel's similarity, which leaves no pixel
+    if len(highlighted.pixel_counts) == 0:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="The threshold highlights no pixel of the area",
+        )
+    return highlighted
+
+
+def encode_code_scores(
+    loaded: LoadedArea, query_vector: np.ndarray
+) -> tuple[bytes, bytes]:
+    """Score every code against a query and encode the scores as the page receives them.
+
+    Args:
+        loaded: The area to search (LoadedArea).
+        query_vector: Query of any length (float array, 64).
+
+    Returns:
+        encoded_stage1_scores: Score level of each stage-1 code (bytes, one
+            little-endian uint16 per code).
+        encoded_stage2_scores: Score level of each stage-2 code (bytes, one
+            little-endian uint16 per code).
+    """
+    # Score every code against the query and encode each stage on its own bound
+    stage1_scores, stage2_scores = score_codes(
+        stage1_means=loaded.stage1_means,
+        stage2_codes=loaded.stage2_codes,
+        query_vector=query_vector,
+    )
+    return (
+        encode_scores(
+            scores=stage1_scores, score_bound=loaded.metadata.stage1_score_bound
+        ),
+        encode_scores(
+            scores=stage2_scores, score_bound=loaded.metadata.stage2_score_bound
+        ),
+    )
+
+
+def get_page_similarities(
+    loaded: LoadedArea, encoded_stage1_scores: bytes, encoded_stage2_scores: bytes
+) -> np.ndarray:
+    """Return the similarity of the area's pixels as the page finds it from the scores.
+
+    Args:
+        loaded: The searched area (LoadedArea).
+        encoded_stage1_scores: Score level of each stage-1 code (bytes, one
+            little-endian uint16 per code).
+        encoded_stage2_scores: Score level of each stage-2 code (bytes, one
+            little-endian uint16 per code).
+
+    Returns:
+        Similarity of each combination's pixels in loaded.combinations (float64 array,
+        combinations).
+    """
+    # Decode the score levels the way the page does, so a threshold highlights the same
+    # pixels here and on the page
+    return get_combination_similarities(
+        combinations=loaded.combinations,
+        stage1_scores=decode_scores(
+            encoded_scores=encoded_stage1_scores,
+            score_bound=loaded.metadata.stage1_score_bound,
+        ),
+        stage2_scores=decode_scores(
+            encoded_scores=encoded_stage2_scores,
+            score_bound=loaded.metadata.stage2_score_bound,
+        ),
+    )
+
+
 def build_score_response(loaded: LoadedArea, query_vector: np.ndarray) -> Response:
     """Score every code against a query and return the scores as a binary response.
 
@@ -282,42 +393,28 @@ def build_score_response(loaded: LoadedArea, query_vector: np.ndarray) -> Respon
               float32 each).
         The header SLIDER_BREAKS_HEADER lists the slider positions of the search's
         natural breaks, separated by commas. The header is empty for a search without
-        breaks.
+        breaks. The header QUERY_HEADER lists the 64 values of the query, separated by
+        commas, each written so that it reads back as exactly the same number.
     """
-    # Score every code against the query and encode the stage-1 scores and the stage-2
-    # scores, each on its own bound
-    stage1_scores, stage2_scores = score_codes(
-        stage1_means=loaded.stage1_means,
-        stage2_codes=loaded.stage2_codes,
-        query_vector=query_vector,
+    encoded_stage1_scores, encoded_stage2_scores = encode_code_scores(
+        loaded=loaded, query_vector=query_vector
     )
-    encoded_stage1_scores: bytes = encode_scores(
-        scores=stage1_scores, score_bound=loaded.metadata.stage1_score_bound
-    )
-    encoded_stage2_scores: bytes = encode_scores(
-        scores=stage2_scores, score_bound=loaded.metadata.stage2_score_bound
-    )
-    # Count the area's pixels by similarity from the scores as the page decodes them, so
-    # each threshold highlights on the page the share it was found for
+    # Count the area's pixels by similarity, so each threshold highlights on the page
+    # the share it was found for
     bin_pixels, bin_edges = get_similarity_histogram(
-        similarities=get_combination_similarities(
-            combinations=loaded.combinations,
-            stage1_scores=decode_scores(
-                encoded_scores=encoded_stage1_scores,
-                score_bound=loaded.metadata.stage1_score_bound,
-            ),
-            stage2_scores=decode_scores(
-                encoded_scores=encoded_stage2_scores,
-                score_bound=loaded.metadata.stage2_score_bound,
-            ),
+        similarities=get_page_similarities(
+            loaded=loaded,
+            encoded_stage1_scores=encoded_stage1_scores,
+            encoded_stage2_scores=encoded_stage2_scores,
         ),
         pixel_counts=loaded.combinations.pixel_counts,
     )
     thresholds, highlighted_shares = get_slider_thresholds(
         bin_pixels=bin_pixels, bin_edges=bin_edges
     )
-    # Send the scores, then the thresholds, then the shares, and the slider positions of
-    # the natural breaks in a header
+    # Send the scores, then the thresholds, then the shares, with the slider positions
+    # of the natural breaks and the query in headers. Python writes a float as the
+    # shortest text that reads back as the same number.
     return Response(
         content=encoded_stage1_scores
         + encoded_stage2_scores
@@ -327,7 +424,64 @@ def build_score_response(loaded: LoadedArea, query_vector: np.ndarray) -> Respon
         headers={
             SLIDER_BREAKS_HEADER: ",".join(
                 str(position) for position in get_slider_breaks(bin_pixels=bin_pixels)
-            )
+            ),
+            QUERY_HEADER: ",".join(str(float(value)) for value in query_vector),
+        },
+    )
+
+
+def build_cloud_response(loaded: LoadedArea, pairs: CodePairs, level: int) -> Response:
+    """Place every code in the cloud of selected pixels and return a binary response.
+
+    The cloud axes are the principal axes of the selected pixels. Each axis points the
+    same way as the area's own cloud axis of the same rank.
+
+    Args:
+        loaded: The area that the pixels lie in (LoadedArea).
+        pairs: The selected pixels' code pairs and their pixel counts (CodePairs).
+        level: Pyramid level at which the pixels were read.
+
+    Returns:
+        HTTP response of the type application/octet-stream. Its body holds the cloud
+        position of every stage-1 code and then of every stage-2 code (three
+        little-endian float16 values x, y and z per code). Its header
+        SELECTION_LEVEL_HEADER names the pyramid level at which the pixels were read.
+        Its header CLOUD_EXPLAINED_VARIANCE_HEADER lists the share of the pixels'
+        variance along each axis, separated by commas and rounded to four decimals.
+
+    Raises:
+        HTTPException: 422 if the pixels hold fewer than CLOUD_MIN_PAIRS different code
+            pairs.
+    """
+    # Refuse pixels with too few different pairs, whose axes are degenerate
+    if len(pairs.pixel_counts) < CLOUD_MIN_PAIRS:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"The selection holds fewer than {CLOUD_MIN_PAIRS} different code pairs",
+        )
+
+    # Fit the pixels' axes, pointing along the global axes so that the cloud of the
+    # same pixels always looks the same
+    pca: PCA = fit_pca(
+        stage1_means=loaded.stage1_means,
+        stage2_codes=loaded.stage2_codes,
+        pairs=pairs,
+        reference_axes=loaded.global_axes,
+    )
+    return Response(
+        content=get_cloud_positions(
+            pca=pca,
+            stage1_means=loaded.stage1_means,
+            stage2_codes=loaded.stage2_codes,
+            pairs=pairs,
+        ).tobytes(),
+        media_type="application/octet-stream",
+        headers={
+            SELECTION_LEVEL_HEADER: str(level),
+            # Four decimals, a hundredth of a percent
+            CLOUD_EXPLAINED_VARIANCE_HEADER: ",".join(
+                f"{share:.4f}" for share in pca.explained_variance
+            ),
         },
     )
 
@@ -351,49 +505,6 @@ def health() -> Health:
             )
             for area, loaded in app.state.areas.items()
         },
-    )
-
-
-@app.get(path="/areas/{area}/similar")
-def similar_to_pixel(
-    area: str,
-    stage1_code: Annotated[int, Query(ge=0)],
-    stage2_code: Annotated[int, Query(ge=0)],
-) -> Response:
-    """Score every code of an area against a clicked pixel's pair of codes.
-
-    The query is the clicked pixel's stage-1 mean plus its stage-2 code.
-
-    \f
-
-    Args:
-        area: ID of a loaded area.
-        stage1_code: Stage-1 code of the clicked pixel.
-        stage2_code: Stage-2 code of the clicked pixel.
-
-    Returns:
-        The binary response of build_score_response.
-
-    Raises:
-        HTTPException: 404 if the area isn't loaded or has no such pair of codes.
-    """
-    # Check that both codes exist in the area's codebook
-    loaded: LoadedArea = get_area(area=area)
-    if (
-        stage1_code >= loaded.metadata.stage1_codes
-        or stage2_code >= loaded.metadata.stage2_codes
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Area {area} has no code pair ({stage1_code}, {stage2_code})",
-        )
-
-    # Score every code against the clicked pixel's approximation (its stage-1 mean plus
-    # its stage-2 code)
-    return build_score_response(
-        loaded=loaded,
-        query_vector=loaded.stage1_means[stage1_code]
-        + loaded.stage2_codes[stage2_code],
     )
 
 
@@ -446,13 +557,56 @@ def similar_to_selection(area: str, selection: Selection) -> Response:
     return response
 
 
-@app.post(path="/areas/{area}/cloud", max_body_size=SELECTION_MAX_BODY_BYTES)
-def cloud(area: str, selection: Selection) -> Response:
-    """Place every code of an area in the point cloud of a selection.
+@app.post(path="/areas/{area}/similar/highlight")
+def similar_to_highlight(area: str, highlight: HighlightQuery) -> Response:
+    """Score every code of an area against the pixels that an earlier search highlights.
 
-    The cloud axes are the principal axes of the selected pixels. Each axis points the
-    same way as the area's own cloud axis of the same rank. The API refuses a request
-    body larger than SELECTION_MAX_BODY_BYTES with 413.
+    The query is the sum of the highlighted pixels' approximations. The pixels are
+    counted at the slider's pyramid level, like the shares of the slider.
+
+    \f
+
+    Args:
+        area: ID of a loaded area.
+        highlight: Query of the earlier search and the threshold of its highlight
+            (HighlightQuery).
+
+    Returns:
+        The binary response of build_score_response. Its header SELECTION_LEVEL_HEADER
+        names the pyramid level at which the pixels were counted.
+
+    Raises:
+        HTTPException: 404 if the area isn't loaded and 422 if the threshold highlights
+            no pixel of the area.
+    """
+    loaded: LoadedArea = get_area(area=area)
+    highlighted: PixelCounts = read_highlight(loaded=loaded, highlight=highlight)
+    stage1_weights, stage2_weights = get_combination_code_weights(
+        combinations=highlighted,
+        stage1_count=loaded.metadata.stage1_codes,
+        stage2_count=loaded.metadata.stage2_codes,
+    )
+    # Score every code against the sum of the highlighted pixels' unit approximations
+    response: Response = build_score_response(
+        loaded=loaded,
+        query_vector=get_selection_query(
+            stage1_means=loaded.stage1_means,
+            stage2_codes=loaded.stage2_codes,
+            stage1_weights=stage1_weights,
+            stage2_weights=stage2_weights,
+        ),
+    )
+    response.headers[SELECTION_LEVEL_HEADER] = str(
+        choose_slider_level(metadata=loaded.metadata)
+    )
+    return response
+
+
+@app.post(path="/areas/{area}/cloud", max_body_size=SELECTION_MAX_BODY_BYTES)
+def cloud_of_selection(area: str, selection: Selection) -> Response:
+    """Place every code of an area in the point cloud of the selected pixels.
+
+    The API refuses a request body larger than SELECTION_MAX_BODY_BYTES with 413.
 
     \f
 
@@ -461,12 +615,7 @@ def cloud(area: str, selection: Selection) -> Response:
         selection: Polygons that select pixels (Selection).
 
     Returns:
-        HTTP response of the type application/octet-stream. Its body holds the cloud
-        position of every stage-1 code and then of every stage-2 code (three
-        little-endian float16 values x, y and z per code). Its header
-        SELECTION_LEVEL_HEADER names the pyramid level at which the pixels were read.
-        Its header CLOUD_EXPLAINED_VARIANCE_HEADER lists the share of the selection's
-        variance along each axis, separated by commas and rounded to four decimals.
+        The binary response of build_cloud_response.
 
     Raises:
         HTTPException: 404 if the area isn't loaded and 422 if the selection holds no
@@ -476,39 +625,50 @@ def cloud(area: str, selection: Selection) -> Response:
     level, stage1_codes, stage2_codes, _ = read_selection(
         loaded=loaded, selection=selection
     )
-    pairs: CodePairs = count_code_pairs(
-        stage1_codes=stage1_codes,
-        stage2_codes=stage2_codes,
-        stage2_count=loaded.metadata.stage2_codes,
+    # Count the selected pixels of each code pair, one pixel per row
+    return build_cloud_response(
+        loaded=loaded,
+        pairs=count_code_pairs(
+            stage1_codes=stage1_codes,
+            stage2_codes=stage2_codes,
+            pixel_counts=np.ones(shape=len(stage1_codes), dtype=np.int64),
+            stage2_count=loaded.metadata.stage2_codes,
+        ),
+        level=level,
     )
-    # Refuse a selection with too few different pairs, whose axes are degenerate
-    if len(pairs.pixel_counts) < CLOUD_MIN_PAIRS:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=f"The selection holds fewer than {CLOUD_MIN_PAIRS} different code pairs",
-        )
 
-    # Fit the selection's axes, pointing along the global axes so that the cloud of
-    # the same selection always looks the same
-    pca: PCA = fit_pca(
-        stage1_means=loaded.stage1_means,
-        stage2_codes=loaded.stage2_codes,
-        pairs=pairs,
-        reference_axes=loaded.global_axes,
-    )
-    return Response(
-        content=get_cloud_positions(
-            pca=pca,
-            stage1_means=loaded.stage1_means,
-            stage2_codes=loaded.stage2_codes,
-            pairs=pairs,
-        ).tobytes(),
-        media_type="application/octet-stream",
-        headers={
-            SELECTION_LEVEL_HEADER: str(level),
-            # Four decimals, a hundredth of a percent
-            CLOUD_EXPLAINED_VARIANCE_HEADER: ",".join(
-                f"{share:.4f}" for share in pca.explained_variance
-            ),
-        },
+
+@app.post(path="/areas/{area}/cloud/highlight")
+def cloud_of_highlight(area: str, highlight: HighlightQuery) -> Response:
+    """Place every code of an area in the point cloud of an earlier search's highlight.
+
+    The pixels are counted at the slider's pyramid level, like the shares of the slider.
+
+    \f
+
+    Args:
+        area: ID of a loaded area.
+        highlight: Query of the earlier search and the threshold of its highlight
+            (HighlightQuery).
+
+    Returns:
+        The binary response of build_cloud_response.
+
+    Raises:
+        HTTPException: 404 if the area isn't loaded and 422 if the threshold highlights
+            no pixel of the area or fewer than CLOUD_MIN_PAIRS different code pairs.
+    """
+    loaded: LoadedArea = get_area(area=area)
+    highlighted: PixelCounts = read_highlight(loaded=loaded, highlight=highlight)
+    # Count the highlighted pixels of each code pair, which the combinations split by
+    # inverse length
+    return build_cloud_response(
+        loaded=loaded,
+        pairs=count_code_pairs(
+            stage1_codes=highlighted.stage1_codes,
+            stage2_codes=highlighted.stage2_codes,
+            pixel_counts=highlighted.pixel_counts,
+            stage2_count=loaded.metadata.stage2_codes,
+        ),
+        level=choose_slider_level(metadata=loaded.metadata),
     )

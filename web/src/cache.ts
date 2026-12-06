@@ -14,18 +14,21 @@ export class TileCache<T extends { texture: Texture }> {
   readonly #loading = new Map<string, AbortController>();
   #neededKeys = new Set<string>();
   readonly #maxTiles: number;
-  readonly #onLoad: () => void;
+  readonly #onLoad: (tile: T) => void;
   readonly #onError: (error: unknown) => void;
+  readonly #onFree: (texture: Texture) => void;
 
-  /** Keep at most maxTiles tiles, and call onLoad after each tile that arrives. */
+  /** Keep at most maxTiles tiles, call onLoad with each tile that arrives, and hand the texture of each tile let go to onFree, which frees it once no layer draws it. */
   constructor(
     maxTiles: number,
-    onLoad: () => void,
+    onLoad: (tile: T) => void,
     onError: (error: unknown) => void,
+    onFree: (texture: Texture) => void,
   ) {
     this.#maxTiles = maxTiles;
     this.#onLoad = onLoad;
     this.#onError = onError;
+    this.#onFree = onFree;
   }
 
   /** Return a loaded tile, or undefined if it isn't loaded. */
@@ -66,7 +69,7 @@ export class TileCache<T extends { texture: Texture }> {
           }
           this.#tiles.set(key, loaded);
           this.#evict();
-          this.#onLoad();
+          this.#onLoad(loaded);
         })
         .catch((error: unknown) => {
           // A stopped load is not an error
@@ -89,8 +92,9 @@ export class TileCache<T extends { texture: Texture }> {
       if (this.#tiles.size <= this.#maxTiles) {
         break;
       }
+      // The layers drawn last may still show the tile, so its texture isn't freed here
       if (!this.#neededKeys.has(key)) {
-        tile.texture.destroy();
+        this.#onFree(tile.texture);
         this.#tiles.delete(key);
       }
     }

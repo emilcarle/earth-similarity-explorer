@@ -2,13 +2,16 @@ import { encode } from "fast-png";
 import { expect, test } from "vitest";
 import type { Projection } from "../src/imagery";
 import {
+  chooseCloudLevel,
   colorPoints,
   drawStackOffsets,
   findSelectedPixels,
 } from "../src/points";
 import type { ReleaseMetadata } from "../src/release";
-import type { Ring } from "../src/selection";
+import type { Ring, SimilarSelection } from "../src/selection";
 import {
+  CLOUD_MAX_POINTS,
+  CLOUD_MAX_TILES,
   CLOUD_STACK_SPREAD,
   CLOUD_STACK_SPREAD_MAX,
   MERCATOR_WORLD_WIDTH_M,
@@ -40,6 +43,7 @@ test("a tile's selected pixels are those of the area with their centres inside a
     depth: 8,
   }).slice().buffer;
   const metadata = {
+    tile_size_px: 2,
     stage2_bits: 1,
     inverse_length_min: 0.9,
     inverse_length_max: 1.1,
@@ -60,7 +64,17 @@ test("a tile's selected pixels are those of the area with their centres inside a
     ],
   ];
 
-  const pixels = findSelectedPixels(png, rings, [0, 0, 20, 20], metadata);
+  const pixels = findSelectedPixels(
+    png,
+    {
+      polygons: rings.map((ring) => ({ ring, time: 1 })),
+      cells: new Map(),
+      similar: null,
+    },
+    null,
+    [0, 0, 20, 20],
+    metadata,
+  );
 
   // The top row's two pixels, while the bottom-left one lies outside the area and the
   // bottom-right one outside both polygons
@@ -72,6 +86,33 @@ test("a tile's selected pixels are those of the area with their centres inside a
     Math.fround(1.1),
   ]);
 });
+
+test.each([
+  // Twice the share whose pixels fit CLOUD_MAX_POINTS at full resolution, which fits
+  // from level 1 on, where its tiles also fit CLOUD_MAX_TILES
+  [(2 * CLOUD_MAX_POINTS) / (4 * 250_000), 1, 1],
+  // A share that fits at full resolution, whose tiles fit only from level 2 on
+  [0.0001, CLOUD_MAX_TILES + 1, 2],
+])(
+  "a similar selection of share %f with %i tiles at level 1 is read at level %i",
+  (share, level1Tiles, level) => {
+    // Tiles of 500 × 500 pixels of 10 m, 4 times as many at full resolution as at level 1,
+    // and one tile at the coarsest level 3
+    const metadata = {
+      pixel_size_m: 10,
+      tile_size_px: 500,
+      tiles: [4 * level1Tiles, level1Tiles, 1, 1].map((count) =>
+        Array.from({ length: count }, (_, i) => [i, 0]),
+      ),
+    } as ReleaseMetadata;
+    // Only the share matters for the level, so the rest stays empty
+    const similar = { share } as SimilarSelection;
+
+    expect(
+      chooseCloudLevel(metadata, { polygons: [], cells: new Map(), similar }),
+    ).toBe(level);
+  },
+);
 
 test("a point takes the colour of the imagery pixel under it, or NO_IMAGERY_COLOR without its imagery tile", () => {
   // Scene coordinates that are Web Mercator metres, and at zoom 1 one loaded tile of

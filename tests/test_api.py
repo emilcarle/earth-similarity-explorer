@@ -24,6 +24,7 @@ from earth_similarity_explorer.settings import (
     CODES_NODATA,
     EMBEDDING_BANDS,
     POSITION_DTYPE,
+    QUERY_HEADER,
     RELEASE_METADATA_FILE,
     SCORE_DTYPE,
     SELECTION_LEVEL_HEADER,
@@ -123,11 +124,15 @@ def test_health_lists_each_loaded_area_with_its_codebook_size(
 def test_similar_returns_the_stage1_then_the_stage2_scores_as_16_bit_integers(
     client: TestClient,
 ) -> None:
-    """A click returns one uint16 score per stage-1 code and then per stage-2 code."""
-    # The clicked pair (west plus a short east) points west, so the stage-1 means score
-    # −1, 0 and 1 (bound 1) and the stage-2 codes −0.1 and 0 (bound 0.1)
-    response: Response = client.get(
-        url="/areas/test/similar", params={"stage1_code": 2, "stage2_code": 0}
+    """A search returns one uint16 score per stage-1 code and then per stage-2 code."""
+    # The bottom-right pixel's pair (west plus a short east) points west, so the stage-1
+    # means score −1, 0 and 1 (bound 1) and the stage-2 codes −0.1 and 0 (bound 0.1)
+    response: Response = client.post(
+        url="/areas/test/similar",
+        json={
+            "type": "MultiPolygon",
+            "coordinates": [[[[10, 0], [20, 0], [20, 10], [10, 10], [10, 0]]]],
+        },
     )
 
     assert response.headers["content-type"] == "application/octet-stream"
@@ -141,11 +146,15 @@ def test_similar_ends_with_the_slider_thresholds_and_their_shares_of_the_area(
     client: TestClient,
 ) -> None:
     """The scores are followed by the float32 slider thresholds and their shares."""
-    # The same click as above. With the inverse length 0.9094 (byte 12) the area's three
+    # The same pixel as above. With the inverse length 0.9094 (byte 12) the area's three
     # pixels (0, 0), (1, 1) and (2, 0) have the similarities (−1 − 0.1) · 0.9094, 0 and
     # (1 − 0.1) · 0.9094, so a third of the area lies at the top.
-    response: Response = client.get(
-        url="/areas/test/similar", params={"stage1_code": 2, "stage2_code": 0}
+    response: Response = client.post(
+        url="/areas/test/similar",
+        json={
+            "type": "MultiPolygon",
+            "coordinates": [[[[10, 0], [20, 0], [20, 10], [10, 10], [10, 0]]]],
+        },
     )
 
     # The table follows the 5 scores of 2 bytes each
@@ -168,41 +177,24 @@ def test_similar_names_the_slider_positions_of_its_natural_breaks_in_a_header(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The slider positions of a search's natural breaks come in a header."""
-    # The same click as above. Its three pixels lie at three similarities with shallow
-    # valleys between them, which count as breaks at a lower depth. The valley below the
-    # top third is at position 48 (log10 of 3 times SLIDER_STEPS_PER_DECADE). The one
-    # below the top two thirds is left out because two thirds exceed
+    # The same pixel as above. The area's three pixels lie at three similarities with
+    # shallow valleys between them, which count as breaks at a lower depth. The valley
+    # below the top third is at position 48 (log10 of 3 times SLIDER_STEPS_PER_DECADE).
+    # The one below the top two thirds is left out because two thirds exceed
     # SLIDER_BREAK_MAX_SHARE.
     monkeypatch.setattr(
         target=slider_thresholds_module, name="SLIDER_VALLEY_MIN_DEPTH", value=0.01
     )
 
-    response: Response = client.get(
-        url="/areas/test/similar", params={"stage1_code": 2, "stage2_code": 0}
+    response: Response = client.post(
+        url="/areas/test/similar",
+        json={
+            "type": "MultiPolygon",
+            "coordinates": [[[[10, 0], [20, 0], [20, 10], [10, 10], [10, 0]]]],
+        },
     )
 
     assert response.headers[SLIDER_BREAKS_HEADER] == "48"
-
-
-@pytest.mark.parametrize(
-    argnames=("url", "status_code"),
-    argvalues=[
-        # An area without a release
-        ("/areas/nowhere/similar?stage1_code=0&stage2_code=0", 404),
-        # One past the last stage-1 code and one past the last stage-2 code
-        ("/areas/test/similar?stage1_code=3&stage2_code=0", 404),
-        ("/areas/test/similar?stage1_code=0&stage2_code=2", 404),
-        # Negative codes are rejected before the endpoint runs
-        ("/areas/test/similar?stage1_code=-1&stage2_code=0", 422),
-    ],
-)
-def test_similar_rejects_code_pairs_outside_the_codebook(
-    client: TestClient, url: str, status_code: int
-) -> None:
-    """Searches in an unknown area or for codes outside the codebook return an error."""
-    response: Response = client.get(url=url)
-
-    assert response.status_code == status_code
 
 
 def test_similar_to_selection_scores_the_codes_against_the_mean_of_its_pixels(
@@ -226,6 +218,57 @@ def test_similar_to_selection_scores_the_codes_against_the_mean_of_its_pixels(
         buffer=response.content, dtype=SCORE_DTYPE, count=5
     )
     assert levels.tolist() == [55938, 55938, 9597, 55938, 55938]
+
+
+def test_similar_to_highlight_scores_the_codes_against_the_mean_of_the_highlighted_pixels(
+    client: TestClient,
+) -> None:
+    """The highlight of a search is scored by the mean of its highlighted pixels."""
+    # The top row's search has the query north-east, which scores the top row's pixels
+    # (1.1, 0) and (0, 1.1) at about 0.78 and the bottom pixel (−0.9, 0) at about −0.64.
+    # The threshold 0 therefore highlights the top row, whose mean is scored as above.
+    search: Response = client.post(
+        url="/areas/test/similar",
+        json={
+            "type": "MultiPolygon",
+            "coordinates": [[[[0, 10], [20, 10], [20, 20], [0, 20], [0, 10]]]],
+        },
+    )
+    query: list[float] = [
+        float(value) for value in search.headers[QUERY_HEADER].split(",")
+    ]
+
+    response: Response = client.post(
+        url="/areas/test/similar/highlight", json={"query": query, "threshold": 0.0}
+    )
+
+    levels: np.ndarray = np.frombuffer(
+        buffer=response.content, dtype=SCORE_DTYPE, count=5
+    )
+    assert levels.tolist() == [55938, 55938, 9597, 55938, 55938]
+
+
+@pytest.mark.parametrize(
+    argnames=("url", "threshold", "status_code"),
+    argvalues=[
+        ("/areas/unknown/similar/highlight", 0.0, 404),
+        # Above the largest similarity of any pixel, about 1.1 times 1.1, for a search
+        # and for a cloud
+        ("/areas/test/similar/highlight", 2.0, 422),
+        ("/areas/test/cloud/highlight", 2.0, 422),
+    ],
+)
+def test_highlights_reject_unknown_areas_and_empty_highlights(
+    client: TestClient, url: str, threshold: float, status_code: int
+) -> None:
+    """A highlight in an unknown area or without any pixel returns an error."""
+    query: list[float] = [1.0, 1.0] + [0.0] * (len(EMBEDDING_BANDS) - 2)
+
+    response: Response = client.post(
+        url=url, json={"query": query, "threshold": threshold}
+    )
+
+    assert response.status_code == status_code
 
 
 @pytest.mark.parametrize(
@@ -335,6 +378,32 @@ def test_cloud_places_every_code_with_the_selected_pixels_filling_the_radius(
         actual=np.sort(pixel_positions[:, 0]), desired=[-1, 1], atol=1e-3
     )
     np.testing.assert_allclose(actual=pixel_positions[:, 1:], desired=0, atol=1e-3)
+
+
+def test_cloud_of_a_highlight_is_the_cloud_of_its_highlighted_pixels(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A highlight's cloud equals the cloud of a selection of the highlighted pixels."""
+    # The top row selects two pairs, below the minimum of real selections
+    monkeypatch.setattr(target=app_module, name="CLOUD_MIN_PAIRS", value=2)
+    top_row: dict = {
+        "type": "MultiPolygon",
+        "coordinates": [[[[0, 10], [20, 10], [20, 20], [0, 20], [0, 10]]]],
+    }
+    # The top row's search highlights the top row at the threshold 0, as in the test
+    # of the highlight's search
+    search: Response = client.post(url="/areas/test/similar", json=top_row)
+    query: list[float] = [
+        float(value) for value in search.headers[QUERY_HEADER].split(",")
+    ]
+
+    response: Response = client.post(
+        url="/areas/test/cloud/highlight", json={"query": query, "threshold": 0.0}
+    )
+
+    assert (
+        response.content == client.post(url="/areas/test/cloud", json=top_row).content
+    )
 
 
 def test_cloud_refuses_selections_with_fewer_code_pairs_than_the_minimum(

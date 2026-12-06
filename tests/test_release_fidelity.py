@@ -64,10 +64,14 @@ class AreaPixels:
         codes: Each pixel's codes and inverse length from the release's code tiles as
             one combination per pixel (PixelCounts).
         vectors: Unit vector of each pixel from the export (float32 array, pixels × 64).
+        rows: Row of each pixel in the code raster (int64 array, pixels).
+        cols: Column of each pixel in the code raster (int64 array, pixels).
     """
 
     codes: PixelCounts
     vectors: np.ndarray
+    rows: np.ndarray
+    cols: np.ndarray
 
 
 # HELPER FUNCTIONS
@@ -174,6 +178,8 @@ def pixels(loaded: LoadedArea) -> AreaPixels:
     tile_ids: list[np.ndarray] = []
     tile_bytes: list[np.ndarray] = []
     tile_vectors: list[np.ndarray] = []
+    tile_rows: list[np.ndarray] = []
+    tile_cols: list[np.ndarray] = []
     for tile_dir in list_tile_dirs(area_id=AREA_ID):
         stored, transform = read_tile(tile_dir=tile_dir)
         # Cut the export tile's window out of the code raster, from the tile's top-left
@@ -189,6 +195,10 @@ def pixels(loaded: LoadedArea) -> AreaPixels:
         tile_ids.append(packed_ids[window][is_inside])
         tile_bytes.append(inverse_length_bytes[window][is_inside])
         tile_vectors.append(decode_tile(stored=stored))
+        # Each pixel's place in the code raster, in the same order as its codes
+        inside_rows, inside_cols = np.nonzero(is_inside)
+        tile_rows.append(first_row + inside_rows)
+        tile_cols.append(first_col + inside_cols)
     area_ids: np.ndarray = np.concatenate(tile_ids)
     # The code tiles mark exactly the export's pixels as inside the area
     assert not np.any(area_ids == NO_CODE_ID)
@@ -207,6 +217,8 @@ def pixels(loaded: LoadedArea) -> AreaPixels:
             pixel_counts=np.ones_like(a=area_ids),
         ),
         vectors=np.concatenate(tile_vectors),
+        rows=np.concatenate(tile_rows),
+        cols=np.concatenate(tile_cols),
     )
 
 
@@ -273,14 +285,22 @@ def test_click_scores_follow_the_raw_similarity(
     clicked: np.ndarray = np.random.default_rng(seed=0).choice(
         a=len(pixels.vectors), size=10, replace=False
     )
+    # Each clicked pixel's square in UTM metres, as the web page sends a click
+    metadata: ReleaseMetadata = loaded.metadata
+    squares: np.ndarray = shapely.box(
+        xmin=metadata.west + pixels.cols[clicked] * metadata.pixel_size_m,
+        ymin=metadata.north - (pixels.rows[clicked] + 1) * metadata.pixel_size_m,
+        xmax=metadata.west + (pixels.cols[clicked] + 1) * metadata.pixel_size_m,
+        ymax=metadata.north - pixels.rows[clicked] * metadata.pixel_size_m,
+    )
 
     mean_differences: list[float] = []
-    for pixel in clicked:
-        response: Response = client.get(
+    for square, pixel in zip(squares, clicked, strict=True):
+        response: Response = client.post(
             url=f"/areas/{AREA_ID}/similar",
-            params={
-                "stage1_code": int(pixels.codes.stage1_codes[pixel]),
-                "stage2_code": int(pixels.codes.stage2_codes[pixel]),
+            json={
+                "type": "MultiPolygon",
+                "coordinates": [[list(square.exterior.coords)]],
             },
         )
         api_scores: np.ndarray = get_pixel_scores(

@@ -1,16 +1,33 @@
 import type { Device, Texture } from "@luma.gl/core";
 import { decode } from "fast-png";
+import type { Scores } from "./api";
 import type { ReleaseMetadata } from "./release";
 import type { Bounds } from "./scene";
-import { MAX_TILE_PIXEL_WIDTH_PX, NO_CODE_ID, RELEASE_URL } from "./settings";
+import {
+  MAX_TILE_PIXEL_WIDTH_PX,
+  NO_CODE_ID,
+  RELEASE_URL,
+  SCORE_LEVEL_MAX,
+} from "./settings";
+import { runInWorker } from "./workers";
 
-/** A code tile on the GPU, with its PNG kept to read the codes of a clicked pixel. */
+/** A code tile on the GPU, its PNG for the workers that draw its selection mask, which of its pixels belong to the area, and when it arrived (seconds on the page's clock). */
 export type CodeTile = {
   level: number;
   col: number;
   row: number;
   texture: Texture;
   png: ArrayBuffer;
+  area: Uint8Array;
+  loadedAt: number;
+};
+
+/** A code tile's pixels as stored in its PNG, and 1 for each pixel of the area (0 outside), row by row from the top-left pixel. */
+export type DecodedTile = {
+  width: number;
+  height: number;
+  rgba: Uint8Array;
+  area: Uint8Array;
 };
 
 /** Return the name of a tile in the release, e.g. 2/3_1, which also identifies it on the page. */
@@ -65,6 +82,16 @@ export function getAncestorKeys(
       Math.floor(row / 2 ** k),
     );
   });
+}
+
+/** Return the column and row of the four tiles one level finer that make up a tile, whether or not the release has them. */
+export function getChildTiles(col: number, row: number): [number, number][] {
+  return [
+    [2 * col, 2 * row],
+    [2 * col + 1, 2 * row],
+    [2 * col, 2 * row + 1],
+    [2 * col + 1, 2 * row + 1],
+  ];
 }
 
 /** Return whether a tile's square lies at least partly in view. */
@@ -134,7 +161,7 @@ export async function fetchCodeTile(
   return response.arrayBuffer();
 }
 
-/** Load a code tile from the release onto the GPU, keeping its PNG for clicks. */
+/** Load a code tile from the release onto the GPU, decoded in a worker, with the pixels that belong to the area. */
 export async function loadCodeTile(
   device: Device,
   area: string,
@@ -144,50 +171,89 @@ export async function loadCodeTile(
   signal: AbortSignal,
 ): Promise<CodeTile> {
   const png = await fetchCodeTile(area, level, col, row, signal);
-  const texture = await createTileTexture(device, png);
-  return { level, col, row, texture, png };
+  // The worker gets a copy, since the PNG it is handed moves there
+  const copy = png.slice(0);
+  const decoded = await runInWorker("decodeTile", { png: copy }, [copy]);
+  return {
+    level,
+    col,
+    row,
+    texture: createTileTexture(device, decoded),
+    png,
+    area: decoded.area,
+    loadedAt: performance.now() / 1000,
+  };
 }
 
-/** Decode a code tile's PNG into a GPU texture whose bytes are exactly the PNG's. */
-export async function createTileTexture(
-  device: Device,
-  png: ArrayBuffer,
-): Promise<Texture> {
-  // Decode off the main thread. The pixels are codes and not colours, so the browser
-  // must neither adjust their colours nor multiply them by alpha.
-  const bitmap = await createImageBitmap(new Blob([png]), {
-    premultiplyAlpha: "none",
-    colorSpaceConversion: "none",
-  });
+/** Decode a code tile's PNG, keeping every byte as stored, and mark the pixels that belong to the area. */
+export function decodeCodeTile(png: ArrayBuffer): DecodedTile {
+  // Decode the PNG in JavaScript. The pixels are codes and not colours, and a browser's
+  // decoder may adjust colours or multiply them by alpha, which would change the codes.
+  const image = decode(png);
+  const rgba = new Uint8Array(image.data);
+  const area = new Uint8Array(image.width * image.height);
+  for (let pixel = 0; pixel < area.length; pixel++) {
+    // The packed ID, with R holding the high byte as on the GPU
+    const id =
+      (rgba[4 * pixel] << 16) |
+      (rgba[4 * pixel + 1] << 8) |
+      rgba[4 * pixel + 2];
+    area[pixel] = id === NO_CODE_ID ? 0 : 1;
+  }
+  return { width: image.width, height: image.height, rgba, area };
+}
+
+/** Put a decoded code tile into a GPU texture whose bytes are exactly the PNG's. */
+export function createTileTexture(device: Device, tile: DecodedTile): Texture {
   // No mipmaps (an average of codes is meaningless) and no filtering
   const texture = device.createTexture({
     format: "rgba8unorm",
-    width: bitmap.width,
-    height: bitmap.height,
+    width: tile.width,
+    height: tile.height,
     mipLevels: 1,
     sampler: { minFilter: "nearest", magFilter: "nearest" },
   });
-  texture.copyExternalImage({ image: bitmap });
-  bitmap.close();
+  texture.writeData(tile.rgba);
   return texture;
 }
 
-/** Return the stage-1 and stage-2 code of a tile pixel, or null if it lies outside the area. */
-export function readCodePair(
+/** Return 1 for each pixel of a code tile that a search highlights at a threshold (0 for the others), row by row from the top-left pixel, by the same test the GPU makes. */
+export function findHighlightedPixels(
   png: ArrayBuffer,
-  x: number,
-  y: number,
-  stage2Bits: number,
-): [number, number] | null {
-  // Decode the PNG in JavaScript, which keeps every byte as stored. A 2D canvas would
-  // multiply R, G and B by the alpha byte and change the codes.
+  scores: Scores,
+  threshold: number,
+  metadata: ReleaseMetadata,
+): Uint8Array {
+  // Decode the PNG in JavaScript, which keeps every byte as stored
   const image = decode(png);
-  const i = (y * image.width + x) * image.channels;
-  // The same decoding as on the GPU, R holding the high byte
-  const id =
-    (image.data[i] << 16) | (image.data[i + 1] << 8) | image.data[i + 2];
-  if (id === NO_CODE_ID) {
-    return null;
+  // The score of a code, its level decoded onto minus to plus the stage's score bound
+  const toScore = (level: number, bound: number) =>
+    (level / SCORE_LEVEL_MAX) * 2 * bound - bound;
+  const highlighted = new Uint8Array(image.width * image.height);
+  for (let pixel = 0; pixel < highlighted.length; pixel++) {
+    const i = pixel * image.channels;
+    const id =
+      (image.data[i] << 16) | (image.data[i + 1] << 8) | image.data[i + 2];
+    if (id === NO_CODE_ID) {
+      continue;
+    }
+    // Add the pixel's two scores and multiply by its inverse length (the alpha byte on
+    // the release's range)
+    const inverseLength =
+      metadata.inverse_length_min +
+      (image.data[i + 3] / 255) *
+        (metadata.inverse_length_max - metadata.inverse_length_min);
+    const similarity =
+      (toScore(
+        scores.stage1[id >> metadata.stage2_bits],
+        metadata.stage1_score_bound,
+      ) +
+        toScore(
+          scores.stage2[id & ((1 << metadata.stage2_bits) - 1)],
+          metadata.stage2_score_bound,
+        )) *
+      inverseLength;
+    highlighted[pixel] = similarity >= threshold ? 1 : 0;
   }
-  return [id >> stage2Bits, id & ((1 << stage2Bits) - 1)];
+  return highlighted;
 }

@@ -2,7 +2,7 @@ import { luma } from "@luma.gl/core";
 import { webgl2Adapter } from "@luma.gl/webgl";
 import { encode } from "fast-png";
 import { expect, test } from "vitest";
-import { createTileTexture, readCodePair } from "../src/tiles";
+import { createTileTexture, decodeCodeTile } from "../src/tiles";
 
 // HELPER FUNCTIONS
 
@@ -40,9 +40,9 @@ test("a code tile reaches the GPU byte for byte, whatever its alpha byte", async
     createCanvasContext: true,
   });
 
-  const texture = await createTileTexture(
+  const texture = createTileTexture(
     device,
-    encodeTile(width, height, rgba),
+    decodeCodeTile(encodeTile(width, height, rgba)),
   );
 
   // Read the texture back from the GPU, row by row from the top as in the PNG
@@ -55,29 +55,22 @@ test("a code tile reaches the GPU byte for byte, whatever its alpha byte", async
   device.destroy();
 });
 
-test.each([
-  // Stage-1 code 293 and stage-2 code 21 with 5 stage-2 bits pack into 293 × 32 + 21
-  { x: 0, y: 0, expected: [293, 21] },
-  // The smallest and the largest pair below the outside marker
-  { x: 1, y: 0, expected: [0, 0] },
-  { x: 0, y: 1, expected: [524_287, 30] },
-  // The outside marker
-  { x: 1, y: 1, expected: null },
-])(
-  "the clicked pixel ($x, $y) gives its code pair, or null outside the area",
-  ({ x, y, expected }) => {
-    // A 2 × 2 tile whose packed IDs are big-endian in R, G and B, and alpha bytes that
-    // would change the codes if the decoding multiplied by them
-    const packedIds = [293 * 32 + 21, 0, 2 ** 24 - 2, 2 ** 24 - 1];
-    const rgba = new Uint8Array(
-      packedIds.flatMap((id, i) => [
-        id >> 16,
-        (id >> 8) & 255,
-        id & 255,
-        i === 3 ? 0 : 10,
-      ]),
-    );
+test("a decoded code tile marks the pixels of the area, whatever their alpha byte", () => {
+  // A 2 × 2 tile whose packed IDs are big-endian in R, G and B (the smallest, a middle
+  // and the largest ID below the outside marker, then the marker), with alpha bytes that
+  // would change the codes if the decoding multiplied by them
+  const packedIds = [0, 293 * 32 + 21, 2 ** 24 - 2, 2 ** 24 - 1];
+  const rgba = new Uint8Array(
+    packedIds.flatMap((id, i) => [
+      id >> 16,
+      (id >> 8) & 255,
+      id & 255,
+      i === 3 ? 0 : 10,
+    ]),
+  );
 
-    expect(readCodePair(encodeTile(2, 2, rgba), x, y, 5)).toEqual(expected);
-  },
-);
+  const decoded = decodeCodeTile(encodeTile(2, 2, rgba));
+
+  expect([...decoded.area]).toEqual([1, 1, 1, 0]);
+  expect(decoded.rgba).toEqual(rgba);
+});
