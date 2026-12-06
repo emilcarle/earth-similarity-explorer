@@ -1,15 +1,15 @@
 import type { ReleaseMetadata } from "./release";
 import type { Bounds } from "./scene";
 import {
-  BRUSH_CELL_PX,
+  SELECTION_CELL_PX,
   SELECTION_MAX_POLYGONS,
   SELECTION_MAX_VERTICES,
 } from "./settings";
 
-// A selection is made of polygons drawn vertex by vertex and of cells painted with the
-// brush. A cell is one pixel of a pyramid level, so its size follows the zoom it was
-// painted at. Every polygon and cell keeps the time it was selected (seconds since the
-// page loaded), which orders the selections for their labels and lets each selected
+// A selection is made of polygons drawn vertex by vertex and of cells selected by clicks.
+// A cell is one pixel of a pyramid level, so its size follows the zoom it was clicked
+// at. Every polygon and cell keeps the time it was selected (seconds since the page
+// loaded), which orders the selections for their labels and lets each selected
 // pixel rise from the map on its own.
 
 /** An outline in scene coordinates, [x, y] per vertex, not closed. */
@@ -30,7 +30,7 @@ export type DrawnPolygon = {
   time: number;
 };
 
-/** The painted cells by pyramid level, each cell's index (row × columns + column at its level) mapped to the time it was painted. No cell lies inside another. */
+/** The clicked cells by pyramid level, each cell's index (row × columns + column at its level) mapped to the time it was clicked. No cell lies inside another. */
 export type Cells = Map<number, Map<number, number>>;
 
 /** One selection as the labels count them (a drawn polygon or a group of touching cells), with the point its label points at, when it was first selected and its ground in square metres. */
@@ -48,12 +48,12 @@ export type BuiltSelection = {
 
 // CELLS
 
-/** Return the pyramid level whose pixels appear about BRUSH_CELL_PX screen pixels wide at this zoom, the coarseness of the brush. */
+/** Return the pyramid level whose pixels appear about SELECTION_CELL_PX screen pixels wide at this zoom, the size of the cell a click selects. */
 export function getCellLevel(metadata: ReleaseMetadata, zoom: number): number {
   // At zoom 0 one screen pixel is one metre, and each zoom step halves it. A level-L
   // pixel is 2^L full-resolution pixels wide.
   const level = Math.round(
-    Math.log2((BRUSH_CELL_PX * 2 ** -zoom) / metadata.pixel_size_m),
+    Math.log2((SELECTION_CELL_PX * 2 ** -zoom) / metadata.pixel_size_m),
   );
   return Math.min(Math.max(level, 0), metadata.tiles.length - 1);
 }
@@ -106,32 +106,6 @@ export function getCellBounds(
   return [left, top - size, left + size, top];
 }
 
-/** Return the cells of a level that a straight stroke from one point to another passes, so a fast drag leaves no gaps. */
-export function findCellsOnLine(
-  metadata: ReleaseMetadata,
-  level: number,
-  from: [number, number],
-  to: [number, number],
-): number[] {
-  // Sample the stroke every quarter cell, which can't step over a cell
-  const size = metadata.pixel_size_m * 2 ** level;
-  const steps = Math.ceil(
-    Math.hypot(to[0] - from[0], to[1] - from[1]) / (size / 4),
-  );
-  const indices = new Set<number>();
-  for (let step = 0; step <= steps; step++) {
-    const share = steps === 0 ? 1 : step / steps;
-    const index = findCell(metadata, level, [
-      from[0] + (to[0] - from[0]) * share,
-      from[1] + (to[1] - from[1]) * share,
-    ]);
-    if (index !== null) {
-      indices.add(index);
-    }
-  }
-  return [...indices];
-}
-
 /** Return the index of the cell at a coarser level that contains a cell. */
 function getAncestor(
   metadata: ReleaseMetadata,
@@ -150,36 +124,13 @@ function getAncestor(
   );
 }
 
-/** Return the four cells one level finer that make up a cell, those inside the code raster. */
-function getChildren(
-  metadata: ReleaseMetadata,
-  level: number,
-  index: number,
-): number[] {
-  const [cols] = getGridSize(metadata, level);
-  const [childCols, childRows] = getGridSize(metadata, level - 1);
-  const col = index % cols;
-  const row = Math.floor(index / cols);
-  return [
-    [2 * col, 2 * row],
-    [2 * col + 1, 2 * row],
-    [2 * col, 2 * row + 1],
-    [2 * col + 1, 2 * row + 1],
-  ]
-    .filter(
-      ([childCol, childRow]) => childCol < childCols && childRow < childRows,
-    )
-    .map(([childCol, childRow]) => childRow * childCols + childCol);
-}
-
-/** Remove the painted cells of finer levels that lie inside a cell, and return how many went. */
+/** Remove the selected cells of finer levels that lie inside a cell. */
 function removeDescendants(
   cells: Cells,
   metadata: ReleaseMetadata,
   level: number,
   index: number,
-): number {
-  let removed = 0;
+): void {
   for (const [finerLevel, finerCells] of cells) {
     if (finerLevel >= level) {
       continue;
@@ -187,14 +138,12 @@ function removeDescendants(
     for (const finerIndex of finerCells.keys()) {
       if (getAncestor(metadata, finerLevel, finerIndex, level) === index) {
         finerCells.delete(finerIndex);
-        removed++;
       }
     }
   }
-  return removed;
 }
 
-/** Paint a cell at a time, unless it or a coarser cell around it is painted already, and return whether it was added. A painted coarser cell replaces the finer cells inside it. */
+/** Select a cell at a time, unless it or a coarser cell around it is selected already, and return whether it was added. A selected coarser cell replaces the finer cells inside it. */
 export function addCell(
   cells: Cells,
   metadata: ReleaseMetadata,
@@ -202,11 +151,11 @@ export function addCell(
   index: number,
   time: number,
 ): boolean {
-  // Skip a cell that is painted already, at its own level or as part of a coarser cell
-  for (const [paintedLevel, paintedCells] of cells) {
+  // Skip a cell that is selected already, at its own level or as part of a coarser cell
+  for (const [selectedLevel, selectedCells] of cells) {
     if (
-      paintedLevel >= level &&
-      paintedCells.has(getAncestor(metadata, level, index, paintedLevel))
+      selectedLevel >= level &&
+      selectedCells.has(getAncestor(metadata, level, index, selectedLevel))
     ) {
       return false;
     }
@@ -219,42 +168,40 @@ export function addCell(
   return true;
 }
 
-/** Erase a cell from the painting and return whether anything was erased. A painted coarser cell around it is split, so only the erased cell goes. */
-export function removeCell(
+/** Return the selected cell under a point, at whichever level it was clicked, or null if no selected cell lies there. */
+export function findClickedCell(
   cells: Cells,
   metadata: ReleaseMetadata,
-  level: number,
-  index: number,
-): boolean {
-  let split = false;
-  // Split each painted coarser cell around the erased cell into its four finer cells,
-  // from the coarsest down, until the erased cell is painted on its own
-  for (
-    let ancestorLevel = metadata.tiles.length - 1;
-    ancestorLevel > level;
-    ancestorLevel--
-  ) {
-    const ancestor = getAncestor(metadata, level, index, ancestorLevel);
-    const time = cells.get(ancestorLevel)?.get(ancestor);
-    if (time === undefined) {
-      continue;
-    }
-    cells.get(ancestorLevel)?.delete(ancestor);
-    split = true;
-    if (!cells.has(ancestorLevel - 1)) {
-      cells.set(ancestorLevel - 1, new Map());
-    }
-    for (const child of getChildren(metadata, ancestorLevel, ancestor)) {
-      cells.get(ancestorLevel - 1)?.set(child, time);
+  point: [number, number],
+): { level: number; index: number } | null {
+  for (const [level, levelCells] of cells) {
+    const index = findCell(metadata, level, point);
+    if (index !== null && levelCells.has(index)) {
+      return { level, index };
     }
   }
-  const deleted = cells.get(level)?.delete(index) ?? false;
-  const removed = removeDescendants(cells, metadata, level, index);
-  return split || deleted || removed > 0;
+  return null;
 }
 
-/** Return the number of full-resolution pixels the painted cells cover. */
-export function countPaintedPixels(cells: Cells): number {
+/** Return the index of the last drawn polygon that contains a point, or -1 if none does. */
+export function findPolygonAt(rings: Ring[], point: [number, number]): number {
+  const [x, y] = point;
+  return rings.findLastIndex((ring) => {
+    // A ray from the point to the east crosses the ring's edges an odd number of times
+    // when the point lies inside (even-odd rule)
+    let inside = false;
+    ring.forEach(([x1, y1], i) => {
+      const [x2, y2] = ring[(i + 1) % ring.length];
+      if (y1 > y !== y2 > y && x < x1 + ((y - y1) / (y2 - y1)) * (x2 - x1)) {
+        inside = !inside;
+      }
+    });
+    return inside;
+  });
+}
+
+/** Return the number of full-resolution pixels the selected cells cover. */
+export function countCellPixels(cells: Cells): number {
   // A level-L cell covers 2^L × 2^L full-resolution pixels
   return [...cells].reduce(
     (sum, [level, levelCells]) => sum + levelCells.size * 4 ** level,
@@ -295,9 +242,8 @@ export function findSelectionParts(
       if (visited.has(start)) {
         continue;
       }
-      // Walk from the cell to every painted cell that shares a side or a corner with the
-      // group (breadth first), keeping the earliest time and the topmost cell. A brush
-      // stroke drawn at a slant makes cells that meet only at their corners.
+      // Walk from the cell to every selected cell that shares a side or a corner with the
+      // group (breadth first), keeping the earliest time and the topmost cell
       visited.add(start);
       const queue = [start];
       let time = Number.POSITIVE_INFINITY;
@@ -339,7 +285,7 @@ export function findSelectionParts(
 
 // OUTLINES
 
-/** Return the outlines of a level's painted cells as polygons with holes, in scene coordinates. */
+/** Return the outlines of a level's selected cells as polygons with holes, in scene coordinates. */
 export function traceCellPolygons(
   metadata: ReleaseMetadata,
   level: number,
@@ -349,10 +295,10 @@ export function traceCellPolygons(
   // Cell corners are numbered like cells, on a grid one column wider
   const cornerCols = cols + 1;
   const toCorner = (col: number, row: number) => row * cornerCols + col;
-  const isPainted = (col: number, row: number) =>
+  const isSelected = (col: number, row: number) =>
     col >= 0 && col < cols && row >= 0 && levelCells.has(row * cols + col);
-  // Every side between a painted and an unpainted cell, as a step from one corner to the
-  // next with the painted cell on its right (looking along rows that count downwards)
+  // Every side between a selected and an unselected cell, as a step from one corner to
+  // the next with the selected cell on its right (looking along rows that count downwards)
   const steps = new Map<number, number[]>();
   const addStep = (from: number, to: number) => {
     const next = steps.get(from);
@@ -365,16 +311,16 @@ export function traceCellPolygons(
   for (const index of levelCells.keys()) {
     const col = index % cols;
     const row = Math.floor(index / cols);
-    if (!isPainted(col, row - 1)) {
+    if (!isSelected(col, row - 1)) {
       addStep(toCorner(col, row), toCorner(col + 1, row));
     }
-    if (!isPainted(col + 1, row)) {
+    if (!isSelected(col + 1, row)) {
       addStep(toCorner(col + 1, row), toCorner(col + 1, row + 1));
     }
-    if (!isPainted(col, row + 1)) {
+    if (!isSelected(col, row + 1)) {
       addStep(toCorner(col + 1, row + 1), toCorner(col, row + 1));
     }
-    if (!isPainted(col - 1, row)) {
+    if (!isSelected(col - 1, row)) {
       addStep(toCorner(col, row + 1), toCorner(col, row));
     }
   }
@@ -406,7 +352,7 @@ export function traceCellPolygons(
       rings.push(gridRing);
     }
   }
-  // The painted cells lie on the right of every step, so in grid coordinates (columns,
+  // The selected cells lie on the right of every step, so in grid coordinates (columns,
   // rows) outer rings get a positive shoelace area and holes a negative one
   const outers = rings.filter((ring) => getRingArea(ring) > 0);
   const holes = rings.filter((ring) => getRingArea(ring) < 0);
@@ -458,7 +404,7 @@ function isInsideRing([x, y]: [number, number], ring: Ring): boolean {
   return inside;
 }
 
-/** Return the drawn polygons and the outlines of the painted cells as the selection the API reads, in the area's UTM metres. Groups of cells beyond the API's caps are dropped, the smallest first. */
+/** Return the drawn polygons and the outlines of the selected cells as the selection the API reads, in the area's UTM metres. Groups of cells beyond the API's caps are dropped, the smallest first. */
 export function buildSelection(
   rings: Ring[],
   cellPolygons: Polygon[],
@@ -564,7 +510,7 @@ export function getRingBounds(rings: Ring[]): Bounds {
   return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
 }
 
-/** Return the rectangle around the drawn polygons and the painted cells. */
+/** Return the rectangle around the drawn polygons and the selected cells. */
 export function getSelectionBounds(
   rings: Ring[],
   cells: Cells,
@@ -618,7 +564,7 @@ export function fillRectangle(
   }
 }
 
-/** Return for each pixel of a tile the time it was selected (0 for a pixel outside the selection), row by row from the top-left pixel. A pixel is selected when its centre lies inside a drawn polygon or a painted cell. */
+/** Return for each pixel of a tile the time it was selected (0 for a pixel outside the selection), row by row from the top-left pixel. A pixel is selected when its centre lies inside a drawn polygon or a selected cell. */
 export function drawSelectionMask(
   polygons: DrawnPolygon[],
   cells: Cells,

@@ -21,7 +21,7 @@
   --radius: 6px;
   --edge: 24px;
   --panel-height: 56px;
-  --dock-height: 72px;
+  --dock-height: 84px;
   --dock-bottom: 30px;
   --dock-width: min(1240px, 100% - 2 * var(--edge));
   --icon-size: 44px;
@@ -58,9 +58,9 @@ body {
   #about,
   #search,
   #search-empty,
-  #cloud-source,
+  #cloud-info,
   #edit,
-  #tool-brush,
+  #tool-pixel,
   #tool-polygon,
   #search-button,
   #select-similar
@@ -101,11 +101,11 @@ a {
   backdrop-filter: blur(var(--panel-blur)) saturate(1.2);
 }
 
-:is(#legend, #hint, #toast, #about, #search, #cloud-source) {
+:is(#legend, #hint, #toast, #about, #search, #cloud-info) {
   animation: fade-in var(--medium) var(--ease-out) both;
 }
 
-:is(#legend, #hint, #toast, #about, #search, #cloud-source).leaving {
+:is(#legend, #hint, #toast, #about, #search, #cloud-info).leaving {
   animation: fade-out 0.3s ease both;
   pointer-events: none;
 }
@@ -136,12 +136,12 @@ a {
   color: var(--text-muted);
 }
 
-/* The view switch, as wide as the heatmap's legend and the cloud's source switch below it */
+/* The view switch, as wide as the name of the view it shows. The heatmap's legend and the
+   cloud's info below it take its width, which the page sets in --views-width. */
 #views,
 #legend,
-#cloud-source {
+#cloud-info {
   right: var(--edge);
-  width: 300px;
   height: var(--panel-height);
 }
 
@@ -155,15 +155,21 @@ a {
   gap: 4px;
 }
 
+/* The name glides to its new width, which the page sets from the name's text */
 #view-name {
-  flex: 1;
+  flex: none;
+  overflow: hidden;
+  margin-right: 10px;
   color: var(--accent);
   white-space: nowrap;
+  transition: width var(--medium) var(--ease-out);
 }
 
 #legend,
-#cloud-source {
+#cloud-info {
   top: calc(var(--edge) + var(--panel-height) + 12px);
+  width: var(--views-width, 300px);
+  transition: width var(--medium) var(--ease-out);
 }
 
 #legend {
@@ -186,56 +192,13 @@ a {
   justify-content: space-between;
 }
 
-/* A segmented switch between the selection and the view */
-#cloud-source {
-  margin: 0;
-  padding: 0 8px 0 16px;
+#cloud-info {
+  padding: 0 16px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
   color: var(--text-muted);
   font-size: 10px;
-}
-
-#cloud-source .segments {
-  display: flex;
-  padding: 3px;
-  border: 1px solid var(--panel-line);
-  border-radius: 5px;
-  background: rgb(0 0 0 / 25%);
-}
-
-#cloud-source button {
-  position: relative;
-  overflow: hidden;
-  height: 30px;
-  padding: 0 12px;
-  border-radius: 3px;
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--text-muted);
-  transition:
-    background var(--fast),
-    color var(--fast),
-    transform var(--fast) var(--ease-spring);
-}
-
-#cloud-source button[aria-pressed="true"] {
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
-  box-shadow: 0 0 14px -6px var(--accent);
-}
-
-#cloud-source button:disabled {
-  opacity: 0.35;
-  cursor: not-allowed;
-}
-
-#cloud-source button:not(:disabled):active {
-  transform: scale(0.94);
+  white-space: nowrap;
 }
 
 /* ICON BUTTONS
@@ -263,7 +226,7 @@ a {
   background: rgb(255 255 255 / 8%);
 }
 
-.icon:not(:disabled):active {
+.icon:not(:disabled, [aria-disabled="true"]):active {
   transform: scale(0.9);
 }
 
@@ -279,6 +242,20 @@ a {
 }
 
 .icon:disabled:hover {
+  background: transparent;
+}
+
+/* A button that can't act yet stays in reach, dimmed, so its tooltip can say why */
+.icon[aria-disabled="true"] {
+  cursor: not-allowed;
+}
+
+/* :where() keeps this as specific as .icon svg, so later svg rules still apply */
+.icon:where([aria-disabled="true"]) svg {
+  opacity: 0.35;
+}
+
+.icon[aria-disabled="true"]:hover {
   background: transparent;
 }
 
@@ -504,24 +481,19 @@ a {
   background: rgb(255 255 255 / 12%);
 }
 
-/* Before the first search the brush pulses and the slider is dimmed */
-#dock[data-searched="false"] #tool-brush[aria-pressed="true"] {
+/* Before the first search the pixel tool pulses and the slider is dimmed */
+#dock[data-searched="false"] #tool-pixel[aria-pressed="true"] {
   animation: beat 1.6s ease-in-out infinite;
 }
 
+/* The share on top, its unit below it and the threshold at the bottom */
 #readout {
   flex: none;
-  width: 168px;
+  width: 150px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 5px;
   font-variant-numeric: tabular-nums;
-}
-
-.share-line {
-  display: flex;
-  align-items: baseline;
-  gap: 7px;
   white-space: nowrap;
 }
 
@@ -537,11 +509,13 @@ a {
 #share-unit {
   color: var(--text-muted);
   font-size: 9.5px;
+  line-height: 1;
   letter-spacing: 0.08em;
 }
 
 #share-threshold {
-  color: var(--text-muted);
+  margin-top: 2px;
+  color: var(--text-faint);
   font-size: 10px;
   line-height: 1;
   letter-spacing: 0.06em;
@@ -793,7 +767,8 @@ a {
   gap: 12px;
 }
 
-/* The hint lines up with the dock's left edge, and its pointer points at the brush */
+/* The hint lines up with the dock's left edge, and its pointer glides to the button it
+   explains, which the page sets in --pointer-x */
 #hint {
   left: calc(50% - var(--dock-width) / 2);
 }
@@ -811,8 +786,10 @@ a {
 #hint::after {
   content: "";
   position: absolute;
-  left: 252px;
+  left: var(--pointer-x, 252px);
   bottom: -6px;
+  margin-left: -5px;
+  transition: left var(--medium) var(--ease-out);
   width: 10px;
   height: 10px;
   transform: rotate(45deg);
@@ -836,6 +813,16 @@ a {
   transform: translateX(-50%);
   border-color: color-mix(in srgb, var(--accent) 55%, transparent);
   white-space: nowrap;
+}
+
+/* A toast while the hint shows sits above the hint, so the two never cover each other */
+#hint:not([hidden]) ~ #toast {
+  bottom: calc(
+    var(--dock-bottom) +
+    var(--dock-height) +
+    var(--panel-height) +
+    24px
+  );
 }
 
 /* The search field floats centred above the dock */
@@ -1060,7 +1047,10 @@ a {
   .tip,
   #slider,
   #share-bubble,
-  #cloud-source button,
+  #view-name,
+  #legend,
+  #cloud-info,
+  #hint::after,
   #search-results button {
     transition: none;
   }
@@ -1075,9 +1065,9 @@ a {
   #share-breaks .ring.pinged,
   #share-breaks > div.popped,
   #slider.flashed #share-track,
-  #dock[data-searched="false"] #tool-brush[aria-pressed="true"],
-  :is(#legend, #hint, #toast, #about, #search, #cloud-source),
-  :is(#legend, #hint, #toast, #about, #search, #cloud-source).leaving {
+  #dock[data-searched="false"] #tool-pixel[aria-pressed="true"],
+  :is(#legend, #hint, #toast, #about, #search, #cloud-info),
+  :is(#legend, #hint, #toast, #about, #search, #cloud-info).leaving {
     animation: none;
   }
 }

@@ -86,19 +86,6 @@ export async function readSearchResult(
   };
 }
 
-/** Search an area for the codes similar to a clicked code pair. */
-export async function fetchPixelSearch(
-  area: string,
-  stage1Code: number,
-  stage2Code: number,
-  release: ReleaseMetadata,
-): Promise<SearchResult> {
-  const response = await request(
-    `/areas/${area}/similar?stage1_code=${stage1Code}&stage2_code=${stage2Code}`,
-  );
-  return readSearchResult(response, release);
-}
-
 /** Search an area for the codes similar to the mean of a selection's pixels, and return the pyramid level the API read them at. */
 export async function fetchSelectionSearch(
   area: string,

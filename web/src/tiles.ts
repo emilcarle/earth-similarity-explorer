@@ -9,14 +9,24 @@ import {
   RELEASE_URL,
   SCORE_LEVEL_MAX,
 } from "./settings";
+import { runInWorker } from "./workers";
 
-/** A code tile on the GPU, with its PNG kept to read the codes of a clicked pixel. */
+/** A code tile on the GPU, which of its pixels belong to the area, and when it arrived (seconds on the page's clock). */
 export type CodeTile = {
   level: number;
   col: number;
   row: number;
   texture: Texture;
-  png: ArrayBuffer;
+  area: Uint8Array;
+  loadedAt: number;
+};
+
+/** A code tile's pixels as stored in its PNG, and 1 for each pixel of the area (0 outside), row by row from the top-left pixel. */
+export type DecodedTile = {
+  width: number;
+  height: number;
+  rgba: Uint8Array;
+  area: Uint8Array;
 };
 
 /** Return the name of a tile in the release, e.g. 2/3_1, which also identifies it on the page. */
@@ -150,7 +160,7 @@ export async function fetchCodeTile(
   return response.arrayBuffer();
 }
 
-/** Load a code tile from the release onto the GPU, keeping its PNG for clicks. */
+/** Load a code tile from the release onto the GPU, decoded in a worker, with the pixels that belong to the area. */
 export async function loadCodeTile(
   device: Device,
   area: string,
@@ -160,52 +170,71 @@ export async function loadCodeTile(
   signal: AbortSignal,
 ): Promise<CodeTile> {
   const png = await fetchCodeTile(area, level, col, row, signal);
-  const texture = await createTileTexture(device, png);
-  return { level, col, row, texture, png };
+  const decoded = await runInWorker("decodeTile", { png }, [png]);
+  return {
+    level,
+    col,
+    row,
+    texture: createTileTexture(device, decoded),
+    area: decoded.area,
+    loadedAt: performance.now() / 1000,
+  };
 }
 
-/** Decode a code tile's PNG into a GPU texture whose bytes are exactly the PNG's. */
-export async function createTileTexture(
-  device: Device,
-  png: ArrayBuffer,
-): Promise<Texture> {
-  // Decode off the main thread. The pixels are codes and not colours, so the browser
-  // must neither adjust their colours nor multiply them by alpha.
-  const bitmap = await createImageBitmap(new Blob([png]), {
-    premultiplyAlpha: "none",
-    colorSpaceConversion: "none",
-  });
+/** Decode a code tile's PNG, keeping every byte as stored, and mark the pixels that belong to the area. */
+export function decodeCodeTile(png: ArrayBuffer): DecodedTile {
+  // Decode the PNG in JavaScript. The pixels are codes and not colours, and a browser's
+  // decoder may adjust colours or multiply them by alpha, which would change the codes.
+  const image = decode(png);
+  const rgba = new Uint8Array(image.data);
+  const area = new Uint8Array(image.width * image.height);
+  for (let pixel = 0; pixel < area.length; pixel++) {
+    // The packed ID, with R holding the high byte as on the GPU
+    const id =
+      (rgba[4 * pixel] << 16) |
+      (rgba[4 * pixel + 1] << 8) |
+      rgba[4 * pixel + 2];
+    area[pixel] = id === NO_CODE_ID ? 0 : 1;
+  }
+  return { width: image.width, height: image.height, rgba, area };
+}
+
+/** Put a decoded code tile into a GPU texture whose bytes are exactly the PNG's. */
+export function createTileTexture(device: Device, tile: DecodedTile): Texture {
   // No mipmaps (an average of codes is meaningless) and no filtering
   const texture = device.createTexture({
     format: "rgba8unorm",
-    width: bitmap.width,
-    height: bitmap.height,
+    width: tile.width,
+    height: tile.height,
     mipLevels: 1,
     sampler: { minFilter: "nearest", magFilter: "nearest" },
   });
-  texture.copyExternalImage({ image: bitmap });
-  bitmap.close();
+  texture.writeData(tile.rgba);
   return texture;
 }
 
-/** Return the stage-1 and stage-2 code of a tile pixel, or null if it lies outside the area. */
-export function readCodePair(
-  png: ArrayBuffer,
-  x: number,
-  y: number,
-  stage2Bits: number,
-): [number, number] | null {
-  // Decode the PNG in JavaScript, which keeps every byte as stored. A 2D canvas would
-  // multiply R, G and B by the alpha byte and change the codes.
-  const image = decode(png);
-  const i = (y * image.width + x) * image.channels;
-  // The same decoding as on the GPU, R holding the high byte
-  const id =
-    (image.data[i] << 16) | (image.data[i + 1] << 8) | image.data[i + 2];
-  if (id === NO_CODE_ID) {
-    return null;
+/** Return for each pixel of a tile and of a margin around it whether it belongs to the area, from the tile and its eight neighbours (null for a neighbour not loaded or without area). */
+export function buildMarginArea(
+  size: number,
+  margin: number,
+  neighbourAreas: (Uint8Array | null)[][],
+): Uint8Array {
+  // neighbourAreas[1 + dy][1 + dx] holds the tile dx columns and dy rows away, each a
+  // square of size × size pixels
+  const width = size + 2 * margin;
+  const marginArea = new Uint8Array(width * width);
+  for (let row = 0; row < width; row++) {
+    // The row within the tile it falls on, and which tile that is
+    const dy = Math.floor((row - margin) / size);
+    const tileRow = row - margin - dy * size;
+    for (let col = 0; col < width; col++) {
+      const dx = Math.floor((col - margin) / size);
+      const tileCol = col - margin - dx * size;
+      const area = neighbourAreas[1 + dy][1 + dx];
+      marginArea[row * width + col] = area ? area[tileRow * size + tileCol] : 0;
+    }
   }
-  return [id >> stage2Bits, id & ((1 << stage2Bits) - 1)];
+  return marginArea;
 }
 
 /** Return the column and row within a code tile of each pixel of the area that a search highlights at a threshold, the same test the GPU makes. */

@@ -4,14 +4,15 @@ import {
   addCell,
   buildSelection,
   type Cells,
-  countPaintedPixels,
+  countCellPixels,
+  findClickedCell,
+  findPolygonAt,
   findPolygonProblem,
   findSelectionParts,
   getRingArea,
   getViewRing,
   type Polygon,
   type Ring,
-  removeCell,
   traceCellPolygons,
 } from "../src/selection";
 import {
@@ -92,7 +93,7 @@ test("drawn polygons reach the API closed and in UTM metres", () => {
   });
 });
 
-test("groups of painted cells beyond the API's polygon cap are dropped, the smallest first", () => {
+test("groups of selected cells beyond the API's polygon cap are dropped, the smallest first", () => {
   const triangle: Ring = [
     [0, 0],
     [1, 0],
@@ -128,7 +129,7 @@ test("groups of painted cells beyond the API's polygon cap are dropped, the smal
   expect(droppedParts).toBe(1);
 });
 
-test("painted cells around an unpainted one trace one polygon with a hole, with a vertex only where the outline turns", () => {
+test("selected cells around an unselected one trace one polygon with a hole, with a vertex only where the outline turns", () => {
   // The 3 × 3 cells in the top-left corner without the middle one (cell 5)
   const levelCells = new Map(
     [0, 1, 2, 4, 6, 8, 9, 10].map((index) => [index, 1]),
@@ -143,29 +144,60 @@ test("painted cells around an unpainted one trace one polygon with a hole, with 
   expect([hole.length, Math.abs(getRingArea(hole))]).toEqual([4, 100]);
 });
 
-test("a painted coarser cell replaces the finer cells inside it, and erasing one of them splits it", () => {
+test("a selected coarser cell replaces the finer cells inside it", () => {
   const metadata = createMetadata();
   const cells: Cells = new Map();
 
   // A finer cell, then the coarser cell around it (cells 0, 1, 4 and 5), which takes
-  // its place, so painting a finer cell inside it again changes nothing
+  // its place, so selecting a finer cell inside it again changes nothing
   addCell(cells, metadata, 0, 0, 1);
   const coarserAdded = addCell(cells, metadata, 1, 0, 2);
   const finerAdded = addCell(cells, metadata, 0, 1, 3);
+
   expect([coarserAdded, finerAdded]).toEqual([true, false]);
-  expect(countPaintedPixels(cells)).toBe(4);
-
-  // Erasing cell 0 leaves the coarser cell's other three, painted at its time
-  const erased = removeCell(cells, metadata, 0, 0);
-
-  expect(erased).toBe(true);
-  expect(cells.get(1)?.size).toBe(0);
-  expect([...(cells.get(0) ?? [])].sort(([a], [b]) => a - b)).toEqual([
-    [1, 2],
-    [4, 2],
-    [5, 2],
-  ]);
+  expect(cells.get(0)?.size).toBe(0);
+  expect(countCellPixels(cells)).toBe(4);
 });
+
+test.each([
+  // The coarser cell 0 covers the top-left quarter, from −20 to 0 m east and 0 to 20 m north
+  { point: [-5, 5], expected: { level: 1, index: 0 } },
+  // The finer cell 15 is the bottom-right pixel
+  { point: [15, -15], expected: { level: 0, index: 15 } },
+  { point: [5, 5], expected: null },
+] as {
+  point: [number, number];
+  expected: { level: number; index: number } | null;
+}[])(
+  "a click finds the selected cell under it at the level it was selected at, or nothing ($point)",
+  ({ point, expected }) => {
+    const cells: Cells = new Map([
+      [0, new Map([[15, 1]])],
+      [1, new Map([[0, 2]])],
+    ]);
+
+    expect(findClickedCell(cells, createMetadata(), point)).toEqual(expected);
+  },
+);
+
+test.each([
+  // Inside both squares the later one counts, inside the first only the first
+  { point: [3, 3], expected: 1 },
+  { point: [1, 1], expected: 0 },
+  { point: [9, 9], expected: -1 },
+] as { point: [number, number]; expected: number }[])(
+  "a click finds the last drawn polygon that contains it, or none ($point)",
+  ({ point, expected }) => {
+    const square = (low: number, high: number): Ring => [
+      [low, low],
+      [high, low],
+      [high, high],
+      [low, high],
+    ];
+
+    expect(findPolygonAt([square(0, 4), square(2, 6)], point)).toBe(expected);
+  },
+);
 
 test("cells that touch at a side or a corner count as one selection, and the selections are ordered by when they were made", () => {
   // Cells 0 and 5 meet at a corner, cell 15 lies apart, and a polygon came first

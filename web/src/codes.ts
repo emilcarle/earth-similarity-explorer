@@ -17,7 +17,9 @@ import {
   SELECTED_OPACITY,
   SELECTED_SHADOW_OPACITY,
   SELECTED_SHADOW_PX,
+  SELECTION_LIFT_MAX_PX,
   SELECTION_LIFT_PX,
+  SELECTION_MASK_MARGIN,
   SELECTION_RISE_S,
   SELECTION_SIDE_BRIGHTNESS,
 } from "./settings";
@@ -49,7 +51,9 @@ export type CodeExtensionProps = {
   // How far the latest highlight has faded in over the previous one (0 to 1)
   fade: number;
   // The time each pixel of this layer's texture was selected, from createSelectionMask, or
-  // null without a selection. A negative time is when the pixel was deselected.
+  // null without a selection. A negative time is when the pixel was deselected, and 0
+  // marks a pixel that isn't selected or lies outside the area. The mask reaches
+  // SELECTION_MASK_MARGIN pixels beyond the texture's edges on every side.
   selectionMask: Texture | null;
   // A texture of one empty pixel, bound in place of a missing selection mask, since the
   // GPU needs a texture in every slot
@@ -92,6 +96,7 @@ type CodeUniforms = {
   previousSearched: number;
   heatmap: number;
   masked: number;
+  maskMargin: number;
 };
 type CodeBindings = {
   codes_tileTexture: Texture;
@@ -107,10 +112,6 @@ const rampGlsl = `vec3[${HEATMAP_RAMP.length}](${HEATMAP_RAMP.map(
   (rgb) =>
     `vec3(${rgb.map((channel) => (channel / 255).toFixed(4)).join(", ")})`,
 ).join(", ")})`;
-
-// A raised pixel's column can reach this many screen pixels up, its lift with the rise's
-// overshoot
-const LIFT_STEPS = Math.ceil(SELECTION_LIFT_PX * 1.15);
 
 // GPU code (GLSL) shared by the whole fragment shader. The order of the values in the
 // uniform block must match uniformTypes below.
@@ -135,6 +136,7 @@ layout(std140) uniform codesUniforms {
   int previousSearched;
   int heatmap;
   int masked;
+  int maskMargin;
 } codes;
 
 uniform sampler2D codes_tileTexture;
@@ -179,14 +181,21 @@ float codes_similarity(ivec2 pixel, int id, highp usampler2D stage1Scores, highp
   ) * inverseLength;
 }
 
-// How many screen pixels a tile pixel stands above the map, or -1 for a pixel that is
-// neither selected nor still sinking. A pixel beyond the tile's edge is not selected.
-float codes_lift(ivec2 pixel, ivec2 size) {
-  if (any(lessThan(pixel, ivec2(0))) || any(greaterThanEqual(pixel, size))) {
-    return -1.0;
+// The time a tile pixel was selected, read from the mask, which reaches maskMargin pixels
+// beyond the tile's edges. A pixel beyond the margin is not selected (0).
+float codes_selectedAt(ivec2 pixel, ivec2 size) {
+  ivec2 inMask = pixel + codes.maskMargin;
+  if (any(lessThan(inMask, ivec2(0))) || any(greaterThanEqual(inMask, size + 2 * codes.maskMargin))) {
+    return 0.0;
   }
-  float selectedAt = texelFetch(codes_selectionMask, pixel, 0).r;
-  if (selectedAt == 0.0 || codes_id(pixel) == ${NO_CODE_ID}) {
+  return texelFetch(codes_selectionMask, inMask, 0).r;
+}
+
+// How many screen pixels a tile pixel stands above the map, or -1 for a pixel that is
+// neither selected nor still sinking
+float codes_lift(ivec2 pixel, ivec2 size) {
+  float selectedAt = codes_selectedAt(pixel, size);
+  if (selectedAt == 0.0) {
     return -1.0;
   }
   float progress = clamp((codes.now - abs(selectedAt)) / ${SELECTION_RISE_S.toFixed(3)}, 0.0, 1.0);
@@ -287,7 +296,7 @@ const codesModule = {
           }
           shown = max(shown, codes_AREA);
           previousShown = max(previousShown, codes_AREA);
-          if (codes.masked == 1 && texelFetch(codes_selectionMask, pixel, 0).r > 0.0) {
+          if (codes.masked == 1 && codes_selectedAt(pixel, size) > 0.0) {
             selectedInside = true;
           }
           if (codes.searched == 1) {
@@ -319,7 +328,7 @@ const codesModule = {
         // others, so the search starts there.
         bool raised = false;
         bool top = false;
-        for (int step = ${LIFT_STEPS}; step >= 0; step--) {
+        for (int step = ${SELECTION_LIFT_MAX_PX}; step >= 0; step--) {
           float lift = codes_lift(ivec2(floor(position - screenUp * float(step))), size);
           if (lift >= 0.0 && lift >= float(step) - 0.5) {
             raised = true;
@@ -390,6 +399,7 @@ const codesModule = {
     previousSearched: "i32",
     heatmap: "i32",
     masked: "i32",
+    maskMargin: "i32",
   },
   getUniforms: (props?: Partial<CodeUniforms & CodeBindings>) => props ?? {},
 } as const satisfies ShaderModule<
@@ -487,6 +497,7 @@ export class CodeExtension extends LayerExtension {
         previousSearched: previousSearched ? 1 : 0,
         heatmap: heatmap ? 1 : 0,
         masked: selectionMask ? 1 : 0,
+        maskMargin: SELECTION_MASK_MARGIN,
         backgroundColor: toVec4(BACKGROUND_COLOR),
         accentColor: toVec4(accentColor),
         textureOffset: textureOffset ?? [0, 0],
@@ -496,7 +507,7 @@ export class CodeExtension extends LayerExtension {
   }
 }
 
-/** Put the time each pixel of a tile was selected (row by row from the top-left pixel) into a texture that the GPU reads pixel by pixel. */
+/** Put the time each pixel of a tile and of its margin was selected (row by row from the top-left pixel) into a texture that the GPU reads pixel by pixel. */
 export function createSelectionMask(
   device: Device,
   selectedAt: Float32Array,

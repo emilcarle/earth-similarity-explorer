@@ -41,9 +41,11 @@ export const MAX_TILE_PIXEL_WIDTH_PX = 0.5;
 export const MAX_TILE_PIXELS_PER_AXIS = 4;
 // Loaded code tiles kept on the GPU (about 1 MB each). The least recently needed go first.
 export const MAX_CACHED_TILES = 48;
-// The page loads the tiles in view this long after the camera last moved, so a pan
-// doesn't load every tile it passes
-export const TILE_LOAD_DELAY_MS = 100;
+// While the camera moves, the page loads the tiles in view at most this often, so a pan
+// doesn't load every tile it passes but a zoom loads the levels on its way
+export const TILE_LOAD_INTERVAL_MS = 120;
+// A tile that arrives fades in over its stand-in within this time
+export const TILE_FADE_S = 0.25;
 // The score and position textures hold one texel per code in rows of this many codes
 export const CODE_TEXTURE_WIDTH = 4096;
 
@@ -83,10 +85,11 @@ export const SLIDER_GLIDE_MS = 300;
 export const BREAK_FLASH_STAGGER_MS = 90;
 
 // TOOLS AND SELECTION
-// The brush paints pixels of the pyramid level that appear about this many screen pixels
-// wide, so the brush is coarser when zoomed out
-export const BRUSH_CELL_PX = 8;
-// A press that moves less than this many screen pixels before it ends is a click
+// A click selects a pixel of the pyramid level whose pixels appear about this many screen
+// pixels wide, so a click selects more ground when zoomed out
+export const SELECTION_CELL_PX = 8;
+// A press that moves less than this many screen pixels before it ends is a click, and a
+// longer one pans the map
 export const CLICK_MAX_MOVE_PX = 5;
 // A click this close to the first vertex (in screen pixels) closes the polygon
 export const POLYGON_CLOSE_PX = 12;
@@ -96,6 +99,9 @@ export const SELECTION_LIFT_PX = 6;
 export const SELECTION_RISE_S = 0.42;
 // The sides of a raised pixel take the accent darkened to this share of its brightness
 export const SELECTION_SIDE_BRIGHTNESS = 0.45;
+// A raised pixel stands at most this many screen pixels high, its lift with the rise's
+// overshoot
+export const SELECTION_LIFT_MAX_PX = Math.ceil(SELECTION_LIFT_PX * 1.15);
 // At most this many selections get a label on the map, the largest ones
 export const SELECTION_LABEL_MAX = 12;
 // A label is left out when a larger selection's label lies closer than this, its
@@ -117,7 +123,7 @@ export const SEARCH_CATEGORIES = [
 // ANIMATION
 // A new highlight fades in over the old one within this time
 export const HIGHLIGHT_FADE_S = 0.45;
-// A switch between the map and the cloud. The camera glides to its new place within
+// A switch from the map to a cloud. The camera glides to its new place within
 // TRANSITION_CAMERA_S. The pixels burst from where they are by about
 // TRANSITION_BURST_PX screen pixels and drift in swirls of about TRANSITION_SWIRL_PX
 // while the cloud is on its way, for at least TRANSITION_MIN_FLOAT_S. Then they settle
@@ -126,15 +132,18 @@ export const TRANSITION_CAMERA_S = 1.3;
 export const TRANSITION_BURST_PX = 46;
 export const TRANSITION_SWIRL_PX = 34;
 export const TRANSITION_MIN_FLOAT_S = 0.35;
-export const TRANSITION_SETTLE_S = 1.35;
+export const TRANSITION_SETTLE_S = 1.2;
 export const MAP_FADE_S = 0.45;
+// A switch from a cloud back to the map, where the camera and the points share one
+// motion of this length, so the points land on their pixels as the camera arrives
+export const TRANSITION_RETURN_S = 1.5;
+// The first-visit hint and the hint after the first search point at their buttons, and
+// the hint after the first search stays this long unless its buttons are used first
+export const SEARCH_HINT_S = 9;
 
 // CAMERA AND CLOUD
-// Camera tilt (rotationX in degrees, 90 looks straight down) when the page opens, and the
-// strongest tilt the map allows, so it can't be turned over
-export const MAP_ROTATION_X = 62;
-export const MAP_MIN_ROTATION_X = 40;
-// Camera tilt when the cloud is shown, which looks at it from the side and above
+// Camera tilt when the cloud is shown, which looks at it from the side and above (in
+// degrees, where 90 looks straight down like the map)
 export const CLOUD_ROTATION_X = 30;
 // The API scales a cloud so that nearly all its points lie within ±1 on each axis. The
 // page draws ±1 as this share of the code raster's half-width, so the cloud is about as
@@ -161,8 +170,10 @@ export const CLOUD_MIN_BRIGHTNESS = 0.15;
 export const CLOUD_SATURATION = 1.2;
 // The cloud draws the pixels of the finest pyramid level at which its selection has at
 // most CLOUD_MAX_POINTS pixels in at most CLOUD_MAX_TILES code tiles
-export const CLOUD_MAX_POINTS = 600_000;
-export const CLOUD_MAX_TILES = 30;
+export const CLOUD_MAX_POINTS = 300_000;
+export const CLOUD_MAX_TILES = 24;
+// Workers that decode code tiles off the page's main thread, at most one per spare core
+export const MAX_WORKERS = 4;
 // Colour of the cloud's axes, the colour of their labels, the labels' size in screen
 // pixels and their font (the page's font for numbers)
 export const CLOUD_AXIS_COLOR: [number, number, number] = [120, 130, 140];
@@ -171,18 +182,21 @@ export const CLOUD_AXIS_LABEL_SIZE_PX = 12;
 export const CLOUD_AXIS_FONT = '"JetBrains Mono", monospace';
 
 // COLOURS (red, green, blue from 0 to 255)
-// The page's three views. Each has its own accent colour, which the highlight, the
-// selected pixels, the slider and the pressed buttons take on.
-export type ViewName = "imagery" | "heatmap" | "cloud";
+// The page's four views, two of the map and two clouds (of the ground in view and of the
+// selection). Each has its own accent colour, which the highlight, the selected pixels,
+// the slider and the pressed buttons take on.
+export type ViewName = "imagery" | "heatmap" | "viewCloud" | "selectionCloud";
 export const VIEW_LABELS: Record<ViewName, string> = {
   imagery: "True Colour Imagery",
   heatmap: "Similarity Heatmap",
-  cloud: "3D Point Cloud",
+  viewCloud: "View Cloud",
+  selectionCloud: "Selection Cloud",
 };
 export const VIEW_ACCENTS: Record<ViewName, [number, number, number]> = {
   imagery: [255, 95, 162],
   heatmap: [70, 217, 255],
-  cloud: [255, 194, 74],
+  viewCloud: [255, 194, 74],
+  selectionCloud: [172, 140, 255],
 };
 // Opacity (0 to 1) of the accent over the imagery for highlighted pixels and for the
 // selected pixels (the clicked code pair or the pixels inside the drawn polygons)
@@ -196,6 +210,14 @@ export const SELECTED_SHADOW_PX = 10;
 // pixels
 export const SELECTED_GLOW_OPACITY = 0.6;
 export const SELECTED_SHADOW_OPACITY = 0.7;
+// Each tile's selection mask holds the pixels this many tile pixels beyond the tile's
+// edges, as far as a raised pixel's glow or shadow reaches (tile pixels can be as small as
+// half of MAX_TILE_PIXEL_WIDTH_PX). A raised pixel next to a tile's edge then also shows
+// on the tile beside it.
+export const SELECTION_MASK_MARGIN = Math.ceil(
+  Math.max(SELECTED_SHADOW_PX, SELECTED_GLOW_PX + SELECTION_LIFT_MAX_PX) /
+    (MAX_TILE_PIXEL_WIDTH_PX / 2),
+);
 // The cloud's highlighted points mix their true colour with this much of the accent (0 to
 // 1). The cloud has no imagery under its points, so its highlight is a tint.
 export const CLOUD_HIGHLIGHT_MIX = 0.7;
@@ -230,15 +252,11 @@ export const BACKGROUND_COLOR: [number, number, number] = [5, 7, 10];
 
 // CURSORS
 // The pointer's look for each tool, small SVGs with their hotspot in the middle: a ring for
-// the brush, a dashed ring for erasing and cross hairs for placing vertices
+// selecting pixels and cross hairs for placing vertices
 const toCursor = (svg: string, fallback: string) =>
   `url("data:image/svg+xml,${encodeURIComponent(svg)}") 12 12, ${fallback}`;
-export const BRUSH_CURSOR = toCursor(
+export const PIXEL_CURSOR = toCursor(
   '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><circle cx="12" cy="12" r="7" fill="none" stroke="#000" stroke-opacity=".5" stroke-width="3"/><circle cx="12" cy="12" r="7" fill="#fff" fill-opacity=".12" stroke="#fff" stroke-width="1.5"/><circle cx="12" cy="12" r="1.4" fill="#fff"/></svg>',
-  "crosshair",
-);
-export const ERASER_CURSOR = toCursor(
-  '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><circle cx="12" cy="12" r="7" fill="none" stroke="#000" stroke-opacity=".5" stroke-width="3"/><circle cx="12" cy="12" r="7" fill="none" stroke="#fff" stroke-width="1.5" stroke-dasharray="3 2.5"/><path d="M9 12h6" stroke="#fff" stroke-width="1.5"/></svg>',
   "crosshair",
 );
 export const POLYGON_CURSOR = toCursor(

@@ -39,8 +39,6 @@ import {
   HEATMAP_IMAGERY_BRIGHTNESS,
   HOVER_OPACITY,
   HOVER_RING_PX,
-  MAP_MIN_ROTATION_X,
-  MAP_ROTATION_X,
   MERCATOR_WORLD_WIDTH_M,
   SELECTOR_COLOR,
   SELECTOR_WIDTH_PX,
@@ -85,9 +83,9 @@ export function areaViewState(
   };
 }
 
-/** Return the map's first camera, slightly tilted over the whole area, which can't tilt beyond MAP_MIN_ROTATION_X. */
+/** Return the map's first camera, straight above the whole area, which can't tilt. */
 export function mapViewState(bounds: Bounds): OrbitViewState {
-  return areaViewState(bounds, MAP_ROTATION_X, MAP_MIN_ROTATION_X);
+  return areaViewState(bounds, 90, 90);
 }
 
 /** Return the camera a share t (0 to 1) of the way from one camera to another, turning the shorter way round. */
@@ -129,7 +127,7 @@ export type Scene = {
   makeViewport: (viewState: OrbitViewState) => Viewport | null;
 };
 
-/** Create the 3D scene seen slightly tilted from above. Its layers are set later with setProps. */
+/** Create the 3D scene, seen straight from above on the map. Its layers are set later with setProps. */
 export function createScene(
   bounds: Bounds,
   onDeviceInitialized: (device: Device) => void,
@@ -137,7 +135,7 @@ export function createScene(
   onViewportChange: (viewport: Viewport) => void,
 ): Scene {
   // One 3D camera that orbits around the Z axis, for both the map and the cloud. On the
-  // map it looks down with a slight tilt, and dragging pans instead of rotating.
+  // map it looks straight down, and dragging pans instead of rotating.
   const view = new OrbitView({ orbitAxis: "Z", fovy: 30 });
   // The camera's latest view state. The viewports are built from it here, since deck.gl
   // updates its own only in its next frame (after a camera move or a resize).
@@ -152,8 +150,7 @@ export function createScene(
   const deck: Deck<OrbitView> = new Deck({
     views: view,
     initialViewState: viewState,
-    // A double click would hold back every click until it is sure no second one follows
-    controller: { dragMode: "pan", doubleClickZoom: false },
+    controller: getController("pan"),
     onDeviceInitialized,
     ...pointerHandlers,
     // The first viewport, and a new one when the window changes its size
@@ -184,8 +181,26 @@ export function createScene(
   };
 }
 
-/** What a drag does: paint (a right drag tilts and the scroll wheel zooms), pan the map, orbit the cloud, or nothing while the camera glides on its own. */
-export type DragMode = "paint" | "pan" | "orbit" | "off";
+/** What a drag does: pan the map, orbit the cloud, or nothing while the camera glides on its own. */
+export type DragMode = "pan" | "orbit" | "off";
+
+/** Return deck.gl's controller settings for a drag mode. */
+function getController(mode: DragMode) {
+  if (mode === "off") {
+    return false;
+  }
+  // A double click would hold back every click until it is sure no second one follows.
+  // The map neither tilts nor turns, by mouse, touch or keys.
+  return mode === "orbit"
+    ? { dragMode: "rotate" as const, doubleClickZoom: false }
+    : {
+        dragMode: "pan" as const,
+        dragRotate: false,
+        touchRotate: false,
+        keyboard: false,
+        doubleClickZoom: false,
+      };
+}
 
 /** Set what a drag does, and the pointer's cursor (a CSS cursor) when it isn't dragging. */
 export function setDragMode(
@@ -194,16 +209,8 @@ export function setDragMode(
   cursor: string,
 ): void {
   deck.setProps({
-    controller:
-      mode === "off"
-        ? false
-        : {
-            dragMode: mode === "orbit" ? "rotate" : "pan",
-            dragPan: mode !== "paint",
-            doubleClickZoom: false,
-          },
-    getCursor: ({ isDragging }) =>
-      isDragging && mode !== "paint" ? "grabbing" : cursor,
+    controller: getController(mode),
+    getCursor: ({ isDragging }) => (isDragging ? "grabbing" : cursor),
   });
 }
 

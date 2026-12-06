@@ -28,11 +28,11 @@ export type MapLabel = {
   text: string;
 };
 
-/** The tools that act on the map: the brush selects by clicking and painting, the polygon tool by placing vertices. */
-export type Tool = "brush" | "polygon";
+/** The tools that act on the map: the pixel tool selects and deselects pixels by clicks, the polygon tool selects by placing vertices. */
+export type Tool = "pixel" | "polygon";
 
-/** Where the cloud's points come from. */
-export type CloudSource = "selection" | "view";
+/** The hints above the dock: how to start, and what to do after the first search. */
+export type Hint = "start" | "search";
 
 /** Return the element with this id, which index.html must contain. */
 function getElement<T extends HTMLElement>(id: string): T {
@@ -85,9 +85,13 @@ function showPanel(panel: HTMLElement, shown: boolean): void {
 export function initPressFeedback(): void {
   document.addEventListener("pointerdown", (event) => {
     const button = (event.target as HTMLElement).closest<HTMLButtonElement>(
-      "button.icon, #cloud-source button",
+      "button.icon",
     );
-    if (!button || button.disabled) {
+    if (
+      !button ||
+      button.disabled ||
+      button.getAttribute("aria-disabled") === "true"
+    ) {
       return;
     }
     const bounds = button.getBoundingClientRect();
@@ -104,19 +108,18 @@ export function initPressFeedback(): void {
 
 // VIEWS
 
-/** Set up the view switch, which reports the view a visitor picks and when the pointer reaches the cloud's button, and draw the heatmap's legend. */
+/** Set up the view switch, which reports the view a visitor picks and when the pointer reaches a cloud's button, and draw the heatmap's legend. */
 export function initViewSwitch(
   onSelect: (view: ViewName) => void,
-  onCloudHover: () => void,
+  onCloudHover: (view: ViewName) => void,
 ): void {
   for (const button of document.querySelectorAll<HTMLButtonElement>(
     "#views button",
   )) {
-    button.addEventListener("click", () =>
-      onSelect(button.dataset.view as ViewName),
-    );
-    if (button.dataset.view === "cloud") {
-      button.addEventListener("pointerenter", onCloudHover);
+    const view = button.dataset.view as ViewName;
+    button.addEventListener("click", () => onSelect(view));
+    if (view === "viewCloud" || view === "selectionCloud") {
+      button.addEventListener("pointerenter", () => onCloudHover(view));
     }
   }
   // The legend shows the heatmap's colours from settings.ts, evenly spaced
@@ -124,14 +127,30 @@ export function initViewSwitch(
     `linear-gradient(90deg, ${HEATMAP_RAMP.map(toCssColor).join(", ")})`;
 }
 
-/** Show which view is on, in the view switch and in the page's accent colour, with the heatmap's legend in the heatmap. */
+/** Show which view is on, in the view switch and in the page's accent colour, with the heatmap's legend in the heatmap. The switch grows or shrinks to the view's name. */
 export function showView(view: ViewName): void {
   for (const button of document.querySelectorAll<HTMLButtonElement>(
     "#views button",
   )) {
     button.setAttribute("aria-pressed", String(button.dataset.view === view));
   }
-  getElement("view-name").textContent = VIEW_LABELS[view];
+  // Measure the name's new width, then let it glide there from its old width. Reading
+  // the layout between the two widths makes the change a transition.
+  const name = getElement("view-name");
+  const views = getElement("views");
+  const oldWidth = name.getBoundingClientRect().width;
+  name.textContent = VIEW_LABELS[view];
+  name.style.width = "auto";
+  const newWidth = name.getBoundingClientRect().width;
+  const viewsWidth = views.getBoundingClientRect().width;
+  name.style.width = `${oldWidth}px`;
+  void name.offsetWidth;
+  name.style.width = `${newWidth}px`;
+  // The panels below the switch take its width
+  document.documentElement.style.setProperty(
+    "--views-width",
+    `${viewsWidth}px`,
+  );
   showPanel(getElement("legend"), view === "heatmap");
   document.documentElement.style.setProperty(
     "--accent",
@@ -139,33 +158,22 @@ export function showView(view: ViewName): void {
   );
 }
 
-/** Set up the switch between a cloud of the selection and a cloud of the view. */
-export function initCloudSource(onSelect: (source: CloudSource) => void): void {
-  for (const button of document.querySelectorAll<HTMLButtonElement>(
-    "#cloud-source button",
-  )) {
-    button.addEventListener("click", () =>
-      onSelect(button.dataset.source as CloudSource),
-    );
+/** Show whether the cloud of the selection can be shown, which needs a selection. Its button stays in reach, dimmed, so its tooltip can say why. */
+export function showSelectionCloudAvailable(available: boolean): void {
+  const button = getElement("view-selection-cloud");
+  button.setAttribute("aria-disabled", String(!available));
+  const tip = button.querySelector(".tip");
+  if (tip) {
+    tip.textContent = available
+      ? "Selection Cloud"
+      : "Selection Cloud · select something first";
   }
 }
 
-/** Show the cloud's source switch while the cloud is shown, with the source it shows. The selection can be picked only when there is one. */
-export function showCloudSource(
-  shown: boolean,
-  source: CloudSource,
-  hasSelection: boolean,
-): void {
-  showPanel(getElement("cloud-source"), shown);
-  for (const button of document.querySelectorAll<HTMLButtonElement>(
-    "#cloud-source button",
-  )) {
-    button.setAttribute(
-      "aria-pressed",
-      String(button.dataset.source === source),
-    );
-    button.disabled = button.dataset.source === "selection" && !hasSelection;
-  }
+/** Show under the view switch how many points the cloud has and how much of their variance its three axes explain, or that its points are being read. */
+export function showCloudInfo(shown: boolean, text: string): void {
+  showPanel(getElement("cloud-info"), shown);
+  getElement("cloud-info-text").textContent = text;
 }
 
 // SLIDER
@@ -278,10 +286,34 @@ export function showQuery(label: string, value: string): void {
   getElement("query-value").textContent = value;
 }
 
-/** Show whether a search has highlighted pixels, which wakes the slider, and whether to show the first-visit hint. */
-export function showSearchState(searched: boolean, showHint: boolean): void {
+/** Show whether a search has highlighted pixels, which wakes the slider. */
+export function showSearchState(searched: boolean): void {
   getElement("dock").dataset.searched = String(searched);
-  showPanel(getElement("hint"), showHint);
+}
+
+let shownHint: Hint | null = null;
+
+/** Show a hint above the dock, with its pointer at the button it explains, or hide it. */
+export function showHint(hint: Hint | null): void {
+  const panel = getElement("hint");
+  showPanel(panel, hint !== null);
+  if (hint === null || hint === shownHint) {
+    shownHint = hint;
+    return;
+  }
+  shownHint = hint;
+  for (const text of panel.querySelectorAll<HTMLElement>("[data-hint]")) {
+    text.hidden = text.dataset.hint !== hint;
+  }
+  // Point at the button's middle once the hint has its new width
+  const target = getElement(hint === "start" ? "tool-pixel" : "select-similar");
+  requestAnimationFrame(() => {
+    const button = target.getBoundingClientRect();
+    panel.style.setProperty(
+      "--pointer-x",
+      `${button.left + button.width / 2 - panel.getBoundingClientRect().left}px`,
+    );
+  });
 }
 
 /** Show or hide the bar that sweeps along the dock while a search or a cloud is on its way. */
@@ -314,7 +346,7 @@ export type ToolHandlers = {
   onEdit: () => void;
 };
 
-/** Set up the tool buttons: the brush and the polygon tool, the button that selects what is highlighted, the clear button and the cloud's edit button. */
+/** Set up the tool buttons: the pixel and the polygon tool, the button that selects similar pixels, the clear button and the cloud's edit button. */
 export function initTools(handlers: ToolHandlers): void {
   for (const button of document.querySelectorAll<HTMLButtonElement>(
     "#tools [data-tool]",
@@ -348,7 +380,7 @@ export function showSelectSimilar(enabled: boolean): void {
 /** Show the map's tools on the map and the edit button in the cloud, which has no map to draw on. */
 export function showCloudTools(cloudShown: boolean): void {
   for (const id of [
-    "tool-brush",
+    "tool-pixel",
     "tool-polygon",
     "search-button",
     "select-similar",

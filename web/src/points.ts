@@ -27,15 +27,16 @@ import {
   NO_IMAGERY_COLOR,
 } from "./settings";
 import { fetchCodeTile, findVisibleTiles, getTileBounds } from "./tiles";
+import { runInWorker } from "./workers";
 
-// The cloud's points are the pixels of a selection (drawn polygons and painted cells, or
+// The cloud's points are the pixels of a selection (drawn polygons and clicked cells, or
 // the ground in view), read from the code tiles of the finest level within the page's
 // budget of points. Each point keeps its map position, its two codes and its inverse
 // length, so the GPU can place it in the cloud and highlight it like the map, an offset
 // that spreads the points sharing a code pair, and whether it belongs to the visitor's
 // selection when the cloud shows the view.
 
-/** The ground a cloud's points come from, or the selection its points are marked by, as polygons and painted cells. */
+/** The ground a cloud's points come from, or the selection its points are marked by, as polygons and clicked cells. */
 export type SelectionShape = {
   polygons: DrawnPolygon[];
   cells: Cells;
@@ -266,24 +267,42 @@ export async function buildCloudPoints(
   if (!selectionBounds) {
     throw new Error("The selection is empty");
   }
-  const tiles = findVisibleTiles(metadata, level, selectionBounds);
-  const pngs = await Promise.all(
-    tiles.map(([col, row]) => fetchCodeTile(area, level, col, row)),
+  // The imagery at the coarsest EOX zoom whose pixels are at most a code pixel wide (one
+  // screen pixel per code pixel), over the selection. It loads while the code tiles are
+  // read. A tile that fails leaves its points in NO_IMAGERY_COLOR instead of failing the
+  // cloud.
+  const z = chooseImageryZoom(
+    projection,
+    -Math.log2(metadata.pixel_size_m * 2 ** level),
   );
-  const parts: SelectedPixels[] = [];
-  for (const [i, png] of pngs.entries()) {
-    parts.push(
-      findSelectedPixels(
-        png,
-        shape,
-        marks,
-        getTileBounds(metadata, level, tiles[i][0], tiles[i][1]),
-        metadata,
-      ),
-    );
-    // Give the browser a moment between tiles, so the animation keeps its pace
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  }
+  const imageryTiles = findImageryTiles(
+    projection,
+    rasterBounds,
+    selectionBounds,
+    z,
+  );
+  const imageryLoads = Promise.allSettled(
+    imageryTiles.map(([x, y]) => loadImageryPixels(z, x, y)),
+  );
+
+  // Each tile is read in a worker as soon as it arrives, several at once
+  const tiles = findVisibleTiles(metadata, level, selectionBounds);
+  const parts = await Promise.all(
+    tiles.map(async ([col, row]) => {
+      const png = await fetchCodeTile(area, level, col, row);
+      return runInWorker(
+        "selectPixels",
+        {
+          png,
+          shape,
+          marks,
+          bounds: getTileBounds(metadata, level, col, row),
+          metadata,
+        },
+        [png],
+      );
+    }),
+  );
   // Join the tiles' pixels into one array per value
   const count = parts.reduce((sum, part) => sum + part.count, 0);
   const positions = new Float32Array(3 * count);
@@ -299,22 +318,7 @@ export async function buildCloudPoints(
     offset += part.count;
   }
 
-  // The imagery at the coarsest EOX zoom whose pixels are at most a code pixel wide (one
-  // screen pixel per code pixel), over the selection. A tile that fails leaves its points
-  // in NO_IMAGERY_COLOR instead of failing the cloud.
-  const z = chooseImageryZoom(
-    projection,
-    -Math.log2(metadata.pixel_size_m * 2 ** level),
-  );
-  const imageryTiles = findImageryTiles(
-    projection,
-    rasterBounds,
-    selectionBounds,
-    z,
-  );
-  const loaded = await Promise.allSettled(
-    imageryTiles.map(([x, y]) => loadImageryPixels(z, x, y)),
-  );
+  const loaded = await imageryLoads;
   const imagery = new Map<string, ImageData>();
   loaded.forEach((result, i) => {
     if (result.status === "fulfilled") {
