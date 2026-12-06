@@ -86,3 +86,42 @@ export function getRingBounds(rings: Ring[]): Bounds {
   const ys = rings.flatMap((ring) => ring.map(([, y]) => y));
   return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
 }
+
+/** Return for each pixel of a tile whether its centre lies inside the drawn polygons, as 255 inside and 0 outside, row by row from the top-left pixel. */
+export function findPixelsInRings(
+  rings: Ring[],
+  bounds: Bounds,
+  width: number,
+  height: number,
+): Uint8Array {
+  const [left, , right, top] = bounds;
+  const pixelSize = (right - left) / width;
+  // Fill the polygons on a canvas of the tile's pixels, with scene coordinates turned into
+  // pixel columns (east from the left edge) and rows (south from the top edge)
+  const context = new OffscreenCanvas(width, height).getContext("2d");
+  if (!context) {
+    throw new Error("The browser has no 2D canvas");
+  }
+  context.setTransform(
+    1 / pixelSize,
+    0,
+    0,
+    -1 / pixelSize,
+    -left / pixelSize,
+    top / pixelSize,
+  );
+  // One fill per polygon, so overlapping polygons count once and none cuts a hole
+  for (const ring of rings) {
+    context.beginPath();
+    for (const [x, y] of ring) {
+      context.lineTo(x, y);
+    }
+    context.fill();
+  }
+  // The canvas smooths the polygons' edges, so a pixel counts as inside when at least half
+  // of it is covered, about where its centre lies
+  const coverage = context.getImageData(0, 0, width, height).data;
+  return Uint8Array.from({ length: width * height }, (_, pixel) =>
+    coverage[4 * pixel + 3] >= 128 ? 255 : 0,
+  );
+}

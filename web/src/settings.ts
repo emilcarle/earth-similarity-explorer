@@ -110,23 +110,61 @@ export const CLOUD_MIN_BRIGHTNESS = 0.15;
 // Saturation of the cloud's true colours, as a multiple of the imagery's
 export const CLOUD_SATURATION = 1.3;
 // Colour of the cloud's axes, the colour of their labels, the labels' size in screen
-// pixels and their font (the page's own)
+// pixels and their font (the page's font for numbers)
 export const CLOUD_AXIS_COLOR: [number, number, number] = [120, 130, 140];
 export const CLOUD_AXIS_LABEL_COLOR: [number, number, number] = [210, 215, 220];
 export const CLOUD_AXIS_LABEL_SIZE_PX = 12;
-export const CLOUD_AXIS_FONT = "system-ui, sans-serif";
+export const CLOUD_AXIS_FONT = '"JetBrains Mono", monospace';
 
 // COLOURS (red, green, blue from 0 to 255)
-// Colours of highlighted pixels and of the pixels with the clicked code pair. Other pixels
-// of the area show the imagery.
-export const HIGHLIGHT_COLOR: [number, number, number] = [224, 103, 157];
-export const QUERY_COLOR: [number, number, number] = [255, 255, 255];
+// The page's three views. Each has its own accent colour, which the highlight, the
+// selected pixels, the slider and the pressed buttons take on.
+export type ViewName = "imagery" | "heatmap" | "cloud";
+export const VIEW_ACCENTS: Record<ViewName, [number, number, number]> = {
+  imagery: [255, 95, 162],
+  heatmap: [70, 217, 255],
+  cloud: [255, 194, 74],
+};
+// Opacity (0 to 1) of the accent over the imagery for highlighted pixels and for the
+// selected pixels (the clicked code pair or the pixels inside the drawn polygons)
+export const HIGHLIGHT_OPACITY = 0.5;
+export const SELECTED_OPACITY = 0.8;
+// The selected pixels seem to float above the map. A glow in the accent reaches this many
+// screen pixels around them, and a shadow this many screen pixels below them.
+export const SELECTED_GLOW_PX = 6;
+export const SELECTED_SHADOW_PX = 10;
+// Strongest opacity (0 to 1) of the glow and of the shadow, right next to the selected
+// pixels
+export const SELECTED_GLOW_OPACITY = 0.6;
+export const SELECTED_SHADOW_OPACITY = 0.7;
+// The cloud's highlighted points mix their true colour with this much of the accent (0 to
+// 1). The cloud has no imagery under its points, so its highlight is a tint.
+export const CLOUD_HIGHLIGHT_MIX = 0.7;
+// The heatmap colours the highlighted pixels on this ramp, from the threshold (first
+// colour) to the similarity of the most similar SLIDER_MIN_SHARE of the area (last
+// colour). The colours are stops of the magma colour map, evenly spaced.
+export const HEATMAP_RAMP: [number, number, number][] = [
+  [59, 15, 112],
+  [140, 41, 129],
+  [222, 73, 104],
+  [254, 159, 109],
+  [252, 253, 191],
+];
+// Opacity (0 to 1) of the heatmap's colours over the imagery
+export const HEATMAP_OPACITY = 0.95;
+// The heatmap shows the imagery without colour and darkened by this factor (0 to 1), so
+// the ramp's colours stand out
+export const HEATMAP_IMAGERY_BRIGHTNESS = 0.55;
+// Colour of the drawn polygons and of the lasso while it is drawn. The polygons only mark
+// what was selected, so they are thin outlines without a fill.
+export const SELECTOR_COLOR: [number, number, number] = [255, 255, 255];
+export const SELECTOR_WIDTH_PX = 1.5;
 // Colour of the cloud's points whose imagery tile couldn't be loaded
 export const NO_IMAGERY_COLOR: [number, number, number] = [62, 68, 74];
-// Colour of the drawn polygons and of the lasso while it is drawn, and the opacity of the
-// polygons' fill (0 to 255)
-export const LASSO_COLOR: [number, number, number] = [255, 196, 64];
-export const LASSO_FILL_OPACITY = 40;
 // Colour of the page around the area (the same as the background in style.css), which
 // also covers the imagery outside the area
 export const BACKGROUND_COLOR: [number, number, number] = [5, 7, 10];
+
+// PAGE ELEMENTS
+// An error message stays this long above the dock, then fades
+export const TOAST_DURATION_MS = 5000;

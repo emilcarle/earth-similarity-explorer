@@ -6,32 +6,102 @@
     <title>Earth Similarity Explorer</title>
   </head>
   <body>
-    <div id="panel">
-      <p id="status">Loading…</p>
-      <!-- The slider sets the share of the area to highlight, the most similar first -->
-      <label for="share">Highlight <output id="share-label"></output></label>
-      <!-- Marks at the latest search's natural breaks, which move the slider there -->
-      <div id="share-breaks"></div>
-      <input id="share" type="range" />
-      <div id="share-ticks" aria-hidden="true"></div>
-      <!-- Drawing polygons searches on the mean of their pixels -->
-      <div id="draw-controls">
-        <button id="draw" type="button" aria-pressed="false">Draw polygons</button>
-        <button id="clear" type="button">Clear</button>
-      </div>
-      <!-- The cloud places the drawn polygons' pixels, or else those in view, by a PCA -->
-      <button id="cloud" type="button" aria-pressed="false">Show cloud</button>
-      <!-- The sources whose licenses require naming them wherever their data is shown -->
-      <p id="attribution">
-        Imagery: <a href="https://cloudless.eox.at">EOxCloudless</a> by EOX IT
-        Services GmbH (Contains modified Copernicus Sentinel data 2024)<br />
-        Embeddings: The AlphaEarth Foundations Satellite Embedding dataset is
-        produced by Google and Google DeepMind.<br />
-        Boundary: ©
-        <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>
-        contributors
-      </p>
+    <!-- Labels and click ripples over the map, placed by the page in screen pixels -->
+    <div id="map-overlay" aria-hidden="true"></div>
+
+    <header id="title" class="panel">
+      <h1>Earth Similarity Explorer</h1>
+      <p class="mono">Upper Bavaria · AlphaEarth 2024</p>
+    </header>
+
+    <!-- The three views, each with its own accent colour -->
+    <nav id="views" class="panel" aria-label="View">
+      <span id="view-name" class="mono">Imagery</span>
+      <button class="icon has-tip" type="button" data-view="imagery" aria-pressed="true" aria-label="Imagery">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7l6-3 6 3 6-3v13l-6 3-6-3-6 3z M9 4v13M15 7v13" /></svg>
+        <span class="tip">Imagery view</span>
+      </button>
+      <button class="icon has-tip" type="button" data-view="heatmap" aria-pressed="false" aria-label="Heatmap">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke-opacity=".4" /><circle cx="12" cy="12" r="5.5" stroke-opacity=".7" /><circle cx="12" cy="12" r="2" fill="currentColor" /></svg>
+        <span class="tip">Similarity heatmap</span>
+      </button>
+      <button class="icon has-tip" type="button" data-view="cloud" aria-pressed="false" aria-label="Cloud">
+        <svg viewBox="0 0 24 24" aria-hidden="true" class="filled"><circle cx="6" cy="14" r="1.6" /><circle cx="11" cy="8" r="1.6" /><circle cx="17" cy="11" r="1.6" /><circle cx="13" cy="16" r="1.6" /><circle cx="18" cy="5" r="1.2" /><circle cx="8" cy="19" r="1.2" /></svg>
+        <span class="tip">3D point cloud</span>
+      </button>
+    </nav>
+
+    <!-- The heatmap's colours, from the threshold to the most similar -->
+    <div id="legend" class="panel mono" hidden>
+      <span id="legend-ramp"></span>
+      <div><span>Less similar</span><span>More similar</span></div>
     </div>
+
+    <!-- Shown until the first search, pointing at the draw button -->
+    <div id="hint" class="panel">
+      <span class="beat"></span>
+      <span><strong>Click anywhere on the map</strong> to find places like it, or <strong>draw a polygon</strong> around an area.</span>
+    </div>
+
+    <!-- Errors, shown for a few seconds -->
+    <div id="toast" class="panel" role="status" aria-live="polite" hidden></div>
+
+    <section id="about" class="panel" aria-labelledby="about-heading" hidden>
+      <h2 id="about-heading">About this map</h2>
+      <p>Every 10 m pixel of Upper Bavaria carries 64 numbers that describe its surface through the year, from Google's AlphaEarth satellite embeddings of 2024. Click a place or draw polygons, and the map highlights the places whose numbers are most alike.</p>
+      <p>The slider sets how much of the area to highlight, the most similar places first. Marks above it point out natural breaks between levels of similarity. The heatmap colours the highlighted places by how similar they are.</p>
+      <p>The cloud places the pixels of your polygons, or of the view, by the three directions in which they differ most (a principal component analysis). Points close together in the cloud are often similar, but not always, since three directions keep only part of the 64 numbers.</p>
+      <p class="sources">Imagery <a href="https://cloudless.eox.at">EOxCloudless</a> by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2024). Embeddings from the AlphaEarth Foundations Satellite Embedding dataset, produced by Google and Google DeepMind. Boundary © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors.</p>
+    </section>
+
+    <div id="dock" class="panel" data-searched="false">
+      <div id="loading" aria-hidden="true"></div>
+      <!-- What the search or the cloud is based on -->
+      <div id="query" aria-live="polite">
+        <span id="query-label" class="mono">Searching from</span>
+        <span id="query-value">Nothing yet</span>
+      </div>
+      <div id="tools">
+        <button id="draw" class="icon has-tip" type="button" aria-pressed="false" aria-label="Draw polygons">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6l10-2 5 8-6 8-9-3z" /></svg>
+          <span class="tip up">Draw polygons</span>
+        </button>
+        <button id="edit" class="icon has-tip" type="button" aria-label="Edit the selection on the map" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7l6-3 6 3 6-3v6M3 7v13l6-3 3 1.5M9 4v13" /><path d="M14 20l1-3 5-5 2 2-5 5z" /></svg>
+          <span class="tip up">Edit the selection on the map</span>
+        </button>
+        <button id="clear" class="icon has-tip" type="button" aria-label="Clear the selection">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+          <span class="tip up">Clear the selection</span>
+        </button>
+      </div>
+      <span class="divider"></span>
+      <!-- The share the slider highlights and its similarity threshold -->
+      <div id="readout" class="mono">
+        <output id="share-value" for="share"></output>
+        <span id="share-threshold"></span>
+      </div>
+      <div id="slider">
+        <!-- Marks at the latest search's natural breaks, which move the slider there -->
+        <div id="share-breaks"></div>
+        <input id="share" type="range" aria-label="Share of the area to highlight" />
+        <div id="share-ticks" class="mono" aria-hidden="true"></div>
+      </div>
+      <span class="divider"></span>
+      <button id="about-button" class="icon has-tip" type="button" aria-expanded="false" aria-controls="about" aria-label="About this map">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 11v6M12 7.5v.5" /></svg>
+        <span class="tip up">About</span>
+      </button>
+    </div>
+
+    <!-- The sources whose licenses require naming them wherever their data is shown -->
+    <p id="attribution">
+      Imagery: <a href="https://cloudless.eox.at">EOxCloudless</a> by EOX IT
+      Services GmbH (contains modified Copernicus Sentinel data 2024) ·
+      Embeddings: AlphaEarth Foundations, Google and Google DeepMind ·
+      Boundary: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>
+      contributors
+    </p>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

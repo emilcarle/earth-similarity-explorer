@@ -35,10 +35,11 @@ import {
   CLOUD_AXIS_FONT,
   CLOUD_AXIS_LABEL_COLOR,
   CLOUD_AXIS_LABEL_SIZE_PX,
-  LASSO_COLOR,
-  LASSO_FILL_OPACITY,
+  HEATMAP_IMAGERY_BRIGHTNESS,
   MAP_ROTATION_X,
   MERCATOR_WORLD_WIDTH_M,
+  SELECTOR_COLOR,
+  SELECTOR_WIDTH_PX,
 } from "./settings";
 import { type CodeTile, getTileKey } from "./tiles";
 
@@ -214,15 +215,22 @@ export function standInLayer(
   });
 }
 
-/** An imagery tile drawn as a quad between its four corners projected into the scene. */
+/** An imagery tile drawn as a quad between its four corners projected into the scene, without colour and darker under the heatmap. */
 export function imageryTileLayer(
   tile: ImageryTile,
   projection: Projection,
+  heatmap: boolean,
 ): BitmapLayer {
+  // The tint multiplies each channel, so a grey tint darkens the imagery evenly
+  const brightness = Math.round(
+    255 * (heatmap ? HEATMAP_IMAGERY_BRIGHTNESS : 1),
+  );
   return new BitmapLayer({
     id: `imagery-${getImageryKey(tile.z, tile.x, tile.y)}`,
     image: tile.texture,
     bounds: getImageryCorners(projection, tile.z, tile.x, tile.y),
+    desaturate: heatmap ? 1 : 0,
+    tintColor: [brightness, brightness, brightness],
     // Drawn in the order of the layers, under the code tiles
     parameters: { depthCompare: "always" },
   });
@@ -260,17 +268,17 @@ export function backgroundLayer(
   });
 }
 
-/** The drawn polygons, outlined and faintly filled over the code tiles. */
+/** The drawn polygons as thin outlines over the code tiles, which mark what was selected while the selected pixels show the selection. */
 export function drawnPolygonsLayer(rings: Ring[]): PolygonLayer<Ring> {
   return new PolygonLayer<Ring>({
     id: "drawn-polygons",
     data: rings,
     getPolygon: (ring) => ring,
-    getFillColor: [...LASSO_COLOR, LASSO_FILL_OPACITY],
-    getLineColor: LASSO_COLOR,
+    filled: false,
+    getLineColor: SELECTOR_COLOR,
     // Outlines as wide on screen at every zoom
     lineWidthUnits: "pixels",
-    getLineWidth: 2,
+    getLineWidth: SELECTOR_WIDTH_PX,
     parameters: { depthCompare: "always" },
   });
 }
@@ -281,9 +289,9 @@ export function lassoLayer(lasso: Ring): PathLayer<Ring> {
     id: "lasso",
     data: [lasso],
     getPath: (ring) => ring,
-    getColor: LASSO_COLOR,
+    getColor: SELECTOR_COLOR,
     widthUnits: "pixels",
-    getWidth: 2,
+    getWidth: SELECTOR_WIDTH_PX,
     parameters: { depthCompare: "always" },
   });
 }

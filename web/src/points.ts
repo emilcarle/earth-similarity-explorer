@@ -9,7 +9,7 @@ import {
 } from "./imagery";
 import type { ReleaseMetadata } from "./release";
 import type { Bounds } from "./scene";
-import { getRingBounds, type Ring } from "./selection";
+import { findPixelsInRings, getRingBounds, type Ring } from "./selection";
 import {
   CLOUD_STACK_SEED,
   CLOUD_STACK_SPREAD,
@@ -55,31 +55,8 @@ export function findSelectedPixels(
   const { width, height } = image;
   const [left, , right, top] = bounds;
   const pixelSize = (right - left) / width;
-  // Fill the polygons on a canvas of the tile's pixels, with scene coordinates turned into
-  // pixel columns (east from the left edge) and rows (south from the top edge)
-  const context = new OffscreenCanvas(width, height).getContext("2d");
-  if (!context) {
-    throw new Error("The browser has no 2D canvas");
-  }
-  context.setTransform(
-    1 / pixelSize,
-    0,
-    0,
-    -1 / pixelSize,
-    -left / pixelSize,
-    top / pixelSize,
-  );
-  // One fill per polygon, so overlapping polygons count once and none cuts a hole
-  for (const ring of rings) {
-    context.beginPath();
-    for (const [x, y] of ring) {
-      context.lineTo(x, y);
-    }
-    context.fill();
-  }
-  // The canvas smooths the polygons' edges, so a pixel counts as inside when at least half
-  // of it is covered, about where its centre lies
-  const coverage = context.getImageData(0, 0, width, height).data;
+  // The tile's pixels whose centres lie inside the polygons
+  const inside = findPixelsInRings(rings, bounds, width, height);
 
   // Room for every pixel of the tile, trimmed to the selected ones at the end
   const positions = new Float32Array(3 * width * height);
@@ -89,7 +66,7 @@ export function findSelectedPixels(
   for (let row = 0; row < height; row++) {
     for (let col = 0; col < width; col++) {
       const pixel = row * width + col;
-      if (coverage[4 * pixel + 3] < 128) {
+      if (inside[pixel] === 0) {
         continue;
       }
       // Decode the packed ID (R holds the high byte and B the low byte), and skip pixels

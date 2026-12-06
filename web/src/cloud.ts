@@ -6,20 +6,19 @@ import { Geometry, Model } from "@luma.gl/engine";
 import type { ShaderModule } from "@luma.gl/shadertools";
 import type { ReleaseMetadata } from "./release";
 import {
+  CLOUD_HIGHLIGHT_MIX,
   CLOUD_MIN_BRIGHTNESS,
   CLOUD_MIN_POINT_PX,
   CLOUD_SATURATION,
   CODE_TEXTURE_WIDTH,
-  HIGHLIGHT_COLOR,
-  QUERY_COLOR,
   SCORE_LEVEL_MAX,
 } from "./settings";
 
 // This extension adds GPU code to a SquarePointCloudLayer of a selection's pixels. It
 // places each point at the sum of its stage-1 and its stage-2 code's cloud position plus
 // its offset within the pixels of its code pair, draws it as a square of its pixel's
-// ground size, and colours it by the latest search like the map, the clicked code pair
-// and the highlight over the point's true colour.
+// ground size, and colours it by the latest search like the map, the clicked code pair in
+// the view's accent and the highlight as a tint of the point's true colour.
 
 /** The extra props a layer with this extension takes. */
 export type CloudExtensionProps = {
@@ -36,6 +35,8 @@ export type CloudExtensionProps = {
   searched: boolean;
   // The clicked stage-1 and stage-2 code, or null when no pixel was clicked
   queryCodes: [number, number] | null;
+  // The view's accent colour (red, green, blue from 0 to 255)
+  accentColor: [number, number, number];
   // Scene metres that a cloud position of 1 stands for
   halfWidth: number;
   // Side of a point's square in scene metres, its pixel's width on the map
@@ -45,8 +46,7 @@ export type CloudExtensionProps = {
 type Vec4 = [number, number, number, number];
 // Values the GPU code reads. Uniforms are single values, bindings are textures.
 type CloudUniforms = {
-  highlightColor: Vec4;
-  queryColor: Vec4;
+  accentColor: Vec4;
   threshold: number;
   halfWidth: number;
   pixelSize: number;
@@ -67,8 +67,7 @@ type CloudBindings = {
 // uniform block must match uniformTypes below.
 const vs = /* glsl */ `\
 layout(std140) uniform cloudUniforms {
-  vec4 highlightColor;
-  vec4 queryColor;
+  vec4 accentColor;
   float threshold;
   float halfWidth;
   float pixelSize;
@@ -164,22 +163,22 @@ const cloudModule = {
       int pointStage1Code = int(instanceCodes.x);
       int pointStage2Code = int(instanceCodes.y);
       if (pointStage1Code == cloud.queryStage1Code && pointStage2Code == cloud.queryStage2Code) {
-        color = cloud.queryColor;
+        color = cloud.accentColor;
       } else if (cloud.searched == 1) {
         // Add the point's two scores and multiply by its inverse length to get its similarity
         float similarity = (
           cloud_score(cloud_stage1Scores, pointStage1Code, cloud.stage1ScoreBound)
           + cloud_score(cloud_stage2Scores, pointStage2Code, cloud.stage2ScoreBound)
         ) * instanceInverseLengths;
+        // Tint a highlighted point with the accent, so it keeps a trace of its true colour
         if (similarity >= cloud.threshold) {
-          color = cloud.highlightColor;
+          color.rgb = mix(color.rgb, cloud.accentColor.rgb, ${CLOUD_HIGHLIGHT_MIX.toFixed(3)});
         }
       }
     `,
   },
   uniformTypes: {
-    highlightColor: "vec4<f32>",
-    queryColor: "vec4<f32>",
+    accentColor: "vec4<f32>",
     threshold: "f32",
     halfWidth: "f32",
     pixelSize: "f32",
@@ -213,6 +212,7 @@ export class CloudExtension extends LayerExtension {
     threshold: Number.POSITIVE_INFINITY,
     searched: false,
     queryCodes: null,
+    accentColor: [255, 255, 255],
     halfWidth: 1,
     pixelSize: 1,
   };
@@ -243,6 +243,7 @@ export class CloudExtension extends LayerExtension {
       threshold,
       searched,
       queryCodes,
+      accentColor,
       halfWidth,
       pixelSize,
     } = this.props;
@@ -273,8 +274,7 @@ export class CloudExtension extends LayerExtension {
         // −1 matches no code, so without a clicked pixel no point gets the query colour
         queryStage1Code: queryCodes?.[0] ?? -1,
         queryStage2Code: queryCodes?.[1] ?? -1,
-        highlightColor: toVec4(HIGHLIGHT_COLOR),
-        queryColor: toVec4(QUERY_COLOR),
+        accentColor: toVec4(accentColor),
       },
     });
   }

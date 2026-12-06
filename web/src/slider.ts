@@ -102,6 +102,30 @@ export function describePosition(
   return `${formatShare(table.shares[position])} of the area · similarity\u00a0≥\u00a0${similarity}`;
 }
 
+/** Return the share of the area a slider position highlights as a percentage, the share it actually highlights once a search has found it. */
+export function describeShare(
+  position: number,
+  table: SliderTable | null,
+): string {
+  if (position >= SLIDER_SHARE_POSITIONS) {
+    return "0 %";
+  }
+  return formatShare(
+    table ? table.shares[position] : getPositionShare(position),
+  );
+}
+
+/** Return the similarity at or above which a slider position highlights, with four decimals, or null before a search and at the position for nothing. */
+export function describeThreshold(
+  position: number,
+  table: SliderTable | null,
+): string | null {
+  if (!table || position >= SLIDER_SHARE_POSITIONS) {
+    return null;
+  }
+  return table.thresholds[position].toFixed(4);
+}
+
 /** Return a mark for each natural break of the latest search, and none before a search. */
 export function listSliderBreaks(table: SliderTable | null): SliderBreak[] {
   return (table?.breaks ?? []).map((position) => ({
