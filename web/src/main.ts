@@ -11,6 +11,7 @@ import type { Device, Texture } from "@luma.gl/core";
 import {
   type CloudResult,
   fetchCloud,
+  fetchHighlightCloud,
   fetchHighlightSearch,
   fetchSelectionSearch,
   type Scores,
@@ -146,6 +147,7 @@ import {
 import {
   describeShare,
   describeThreshold,
+  formatShare,
   getThreshold,
   listSliderBreaks,
   type SliderTable,
@@ -315,8 +317,6 @@ async function main(): Promise<void> {
   let polygons: DrawnPolygon[] = [];
   let cells: Cells = new Map();
   let similar: SimilarSelection | null = null;
-  // How the query card names a similar selection, the share it highlighted
-  let similarShare = "";
   let parts: SelectionPart[] = [];
   let draft: Ring | null = null;
   let selectionVersion = 0;
@@ -415,7 +415,7 @@ async function main(): Promise<void> {
   /** Return how the query card names the selection, as polygons and pixels, or as the share of a similar selection. */
   function describeSelection(): string {
     if (similar) {
-      return `Similar pixels · ${similarShare}`;
+      return `Similar pixels · ${formatShare(similar.share)}`;
     }
     const pixelCount = countCellPixels(cells);
     const named = [
@@ -448,12 +448,8 @@ async function main(): Promise<void> {
     if (cloud || transition) {
       return "back to a map view first";
     }
-    if (cloudView === "selectionCloud") {
-      return similar
-        ? "not yet for Select similar"
-        : hasShapes()
-          ? null
-          : "select something first";
+    if (cloudView === "selectionCloud" && !hasSelection()) {
+      return "select something first";
     }
     return null;
   }
@@ -686,9 +682,7 @@ async function main(): Promise<void> {
       // Only a similar selection needs the tile's codes, and the worker gets a copy
       png: similar ? tile.png : new ArrayBuffer(0),
       area: tile.area,
-      polygons,
-      cells,
-      similar,
+      shape: { polygons, cells, similar },
       bounds: mask.bounds,
       metadata,
     })
@@ -1488,7 +1482,7 @@ async function main(): Promise<void> {
       searchHint = "done";
     }
     const threshold = getThreshold(sliderPosition, current.table);
-    const share = describeShare(sliderPosition, current.table);
+    const share = current.table.shares[sliderPosition];
     const searchNumber = ++latestSearch;
     loading = "search";
     showControls();
@@ -1504,8 +1498,12 @@ async function main(): Promise<void> {
       }
       // The highlight as it looked when the button was pressed replaces the polygons and
       // cells
-      similar = { scores: current.scores, threshold };
-      similarShare = share;
+      similar = {
+        scores: current.scores,
+        threshold,
+        query: current.query,
+        share,
+      };
       polygons = [];
       cells = new Map();
       draft = null;
@@ -1574,9 +1572,9 @@ async function main(): Promise<void> {
     key: string;
   } | null {
     if (cloudView === "selectionCloud") {
-      return hasShapes()
+      return hasSelection()
         ? {
-            shape: { polygons, cells },
+            shape: { polygons, cells, similar },
             marks: null,
             key: `selection:${selectionVersion}`,
           }
@@ -1589,8 +1587,12 @@ async function main(): Promise<void> {
       return null;
     }
     return {
-      shape: { polygons: [{ ring: viewRing, time: 1 }], cells: new Map() },
-      marks: hasShapes() ? { polygons, cells } : null,
+      shape: {
+        polygons: [{ ring: viewRing, time: 1 }],
+        cells: new Map(),
+        similar: null,
+      },
+      marks: hasSelection() ? { polygons, cells, similar } : null,
       key: `view:${JSON.stringify(viewRing)}:${selectionVersion}`,
     };
   }
@@ -1663,14 +1665,28 @@ async function main(): Promise<void> {
       return;
     }
     const cloudShape = getCloudShape(cloudView);
-    const built =
-      cloudView === "viewCloud" && cloudShape
-        ? buildSelection([cloudShape.shape.polygons[0].ring], [], metadata)
-        : buildSelection(
-            polygons.map(({ ring }) => ring),
-            traceAllCells(),
-            metadata,
-          );
+    // The API finds the pixels of a similar selection from its search, and reads the
+    // pixels of the view or of the polygons and cells from the code tiles
+    const cloudSimilar = cloudView === "selectionCloud" ? similar : null;
+    const positionsRequest = cloudSimilar
+      ? fetchHighlightCloud(
+          AREA_ID,
+          cloudSimilar.query,
+          cloudSimilar.threshold,
+          metadata,
+        )
+      : fetchCloud(
+          AREA_ID,
+          cloudView === "viewCloud" && cloudShape
+            ? buildSelection([cloudShape.shape.polygons[0].ring], [], metadata)
+                .selection
+            : buildSelection(
+                polygons.map(({ ring }) => ring),
+                traceAllCells(),
+                metadata,
+              ).selection,
+          metadata,
+        );
     const request = ++latestCloud;
     const now = clock();
     mapCamera = scene.getCamera();
@@ -1738,7 +1754,7 @@ async function main(): Promise<void> {
             2 **
               chooseCloudLevel(
                 metadata,
-                cloudShape?.shape ?? { polygons, cells },
+                cloudShape?.shape ?? { polygons, cells, similar },
               ),
           view: cloudView,
           positions: null,
@@ -1751,7 +1767,7 @@ async function main(): Promise<void> {
         animate();
       })
       .catch((error: unknown) => failCloud(request, started, error));
-    fetchCloud(AREA_ID, built.selection, metadata)
+    positionsRequest
       .then((result) => {
         if (request !== latestCloud) {
           return;

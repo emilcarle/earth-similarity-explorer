@@ -68,29 +68,38 @@ class PCA:
 
 # CODE PAIRS
 def count_code_pairs(
-    stage1_codes: np.ndarray, stage2_codes: np.ndarray, stage2_count: int
+    stage1_codes: np.ndarray,
+    stage2_codes: np.ndarray,
+    pixel_counts: np.ndarray,
+    stage2_count: int,
 ) -> CodePairs:
     """Count the selected pixels of each different pair of stage-1 and stage-2 code.
 
+    Each row stands for one or more selected pixels that share both codes. A row can be
+    a single pixel or a group of counted pixels.
+
     Args:
-        stage1_codes: Stage-1 code of each selected pixel (uint32 array, pixels).
-        stage2_codes: Stage-2 code of each selected pixel (uint32 array, pixels).
+        stage1_codes: Stage-1 code of each row (uint32 array, rows).
+        stage2_codes: Stage-2 code of each row (uint32 array, rows).
+        pixel_counts: Number of selected pixels in each row (int64 array, rows).
         stage2_count: Number of stage-2 codes (K2).
 
     Returns:
         The different code pairs and their pixel counts (CodePairs).
     """
-    # Number each pair as one integer (stage-1 code × K2 + stage-2 code), since counting
-    # single numbers is much faster than counting rows of two
-    pair_ids, pixel_counts = np.unique(
+    # Number each pair as one integer (stage-1 code × K2 + stage-2 code), since finding
+    # single numbers is much faster than finding rows of two
+    pair_ids, pair_of_row = np.unique(
         ar=stage1_codes.astype(dtype=np.int64) * stage2_count + stage2_codes,
-        return_counts=True,
+        return_inverse=True,
     )
+    # Sum the pixels of the rows of each pair (float64 sums, exact for whole numbers)
+    pair_pixel_counts: np.ndarray = np.bincount(pair_of_row, weights=pixel_counts)
     # Split each number back into its two codes
     return CodePairs(
         stage1_codes=pair_ids // stage2_count,
         stage2_codes=pair_ids % stage2_count,
-        pixel_counts=pixel_counts,
+        pixel_counts=pair_pixel_counts.astype(dtype=np.int64),
     )
 
 

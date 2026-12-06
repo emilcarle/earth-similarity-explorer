@@ -13,6 +13,10 @@ import { SELECTION_MAX_POLYGONS, SELECTION_MAX_VERTICES } from "./settings";
 export type SimilarSelection = {
   scores: Scores;
   threshold: number;
+  // The search's query, which the API needs to find the same pixels
+  query: number[];
+  // Share of the area's pixels that the threshold highlights (0 to 1)
+  share: number;
 };
 
 /** An outline in scene coordinates, [x, y] per vertex, not closed. */

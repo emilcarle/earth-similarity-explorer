@@ -15,6 +15,7 @@ import {
   drawSelectionMask,
   getRingArea,
   getSelectionBounds,
+  type SimilarSelection,
 } from "./selection";
 import {
   CLOUD_MAX_POINTS,
@@ -26,21 +27,54 @@ import {
   NO_CODE_ID,
   NO_IMAGERY_COLOR,
 } from "./settings";
-import { fetchCodeTile, findVisibleTiles, getTileBounds } from "./tiles";
+import {
+  fetchCodeTile,
+  findHighlightedPixels,
+  findVisibleTiles,
+  getTileBounds,
+} from "./tiles";
 import { runInWorker } from "./workers";
 
-// The cloud's points are the pixels of a selection (drawn polygons and clicked cells, or
-// the ground in view), read from the code tiles of the finest level within the page's
+// The cloud's points are the pixels of a selection (drawn polygons and clicked cells, the
+// pixels of Select similar, or the ground in view), read from the code tiles of the finest
+// level within the page's
 // budget of points. Each point keeps its map position, its two codes and its inverse
 // length, so the GPU can place it in the cloud and highlight it like the map, an offset
 // that spreads the points sharing a code pair, and whether it belongs to the visitor's
 // selection when the cloud shows the view.
 
-/** The ground a cloud's points come from, or the selection its points are marked by, as polygons and clicked cells. */
+/** The ground a cloud's points come from, or the selection its points are marked by, as polygons and clicked cells or as the pixels of Select similar. */
 export type SelectionShape = {
   polygons: DrawnPolygon[];
   cells: Cells;
+  // The pixels of Select similar, which stand in place of the polygons and cells
+  similar: SimilarSelection | null;
 };
+
+/** Return 1 for each pixel of a code tile in a shape (0 for the others), row by row from the top-left pixel. A similar selection holds the pixels its search highlights, the other shapes the pixels whose centres lie inside their polygons and cells. */
+export function drawShapeMask(
+  png: ArrayBuffer,
+  shape: SelectionShape,
+  bounds: Bounds,
+  metadata: ReleaseMetadata,
+): Uint8Array {
+  const size = metadata.tile_size_px;
+  return shape.similar
+    ? findHighlightedPixels(
+        png,
+        shape.similar.scores,
+        shape.similar.threshold,
+        metadata,
+      )
+    : drawSelectionMask(
+        shape.polygons,
+        shape.cells,
+        metadata,
+        bounds,
+        size,
+        size,
+      );
+}
 
 /** The pixels of a selection as the cloud's points, each value in point order. */
 export type CloudPoints = {
@@ -62,7 +96,7 @@ export type CloudPoints = {
 /** The selected pixels of one code tile, the points without their colours and offsets. */
 export type SelectedPixels = Omit<CloudPoints, "colors" | "stackOffsets">;
 
-/** Return the pixels of a code tile that belong to the area and whose centres lie inside a shape, each marked when it also lies inside a second shape. */
+/** Return the pixels of a code tile that belong to the area and lie in a shape, each marked when it also lies in a second shape. */
 export function findSelectedPixels(
   png: ArrayBuffer,
   shape: SelectionShape,
@@ -75,25 +109,10 @@ export function findSelectedPixels(
   const { width, height } = image;
   const [left, , right, top] = bounds;
   const pixelSize = (right - left) / width;
-  // The tile's pixels whose centres lie inside the shape, and those inside the marks
-  const inside = drawSelectionMask(
-    shape.polygons,
-    shape.cells,
-    metadata,
-    bounds,
-    width,
-    height,
-  );
-  const marked = marks
-    ? drawSelectionMask(
-        marks.polygons,
-        marks.cells,
-        metadata,
-        bounds,
-        width,
-        height,
-      )
-    : null;
+  // The tile's pixels in the shape, and those in the marks. A similar selection decodes
+  // the PNG once more for each mask, which costs a few milliseconds per tile.
+  const inside = drawShapeMask(png, shape, bounds, metadata);
+  const marked = marks ? drawShapeMask(png, marks, bounds, metadata) : null;
 
   // Room for every pixel of the tile, trimmed to the selected ones at the end
   const positions = new Float32Array(3 * width * height);
@@ -148,6 +167,22 @@ export function chooseCloudLevel(
   metadata: ReleaseMetadata,
   shape: SelectionShape,
 ): number {
+  const coarsest = metadata.tiles.length - 1;
+  // A similar selection may lie in every tile of a level. Its ground is its share of the
+  // full-resolution tiles' ground, which is a little more than the area's.
+  const { similar } = shape;
+  if (similar) {
+    const tileGround = (metadata.tile_size_px * metadata.pixel_size_m) ** 2;
+    const area = similar.share * metadata.tiles[0].length * tileGround;
+    for (let level = 0; level < coarsest; level++) {
+      const pixelCount = area / (metadata.pixel_size_m * 2 ** level) ** 2;
+      const tileCount = metadata.tiles[level].length;
+      if (pixelCount <= CLOUD_MAX_POINTS && tileCount <= CLOUD_MAX_TILES) {
+        return level;
+      }
+    }
+    return coarsest;
+  }
   // The shape's ground in square metres, the polygons' areas and the cells' squares
   const area =
     shape.polygons.reduce(
@@ -164,7 +199,6 @@ export function chooseCloudLevel(
     shape.cells,
     metadata,
   );
-  const coarsest = metadata.tiles.length - 1;
   if (!bounds) {
     return coarsest;
   }
@@ -258,12 +292,15 @@ export async function buildCloudPoints(
   marks: SelectionShape | null,
   level: number,
 ): Promise<CloudPoints> {
-  // The code tiles the shape reaches into, and their selected pixels
-  const selectionBounds = getSelectionBounds(
-    shape.polygons.map(({ ring }) => ring),
-    shape.cells,
-    metadata,
-  );
+  // The code tiles the shape reaches into, and their selected pixels. A similar
+  // selection may lie anywhere in the area.
+  const selectionBounds = shape.similar
+    ? rasterBounds
+    : getSelectionBounds(
+        shape.polygons.map(({ ring }) => ring),
+        shape.cells,
+        metadata,
+      );
   if (!selectionBounds) {
     throw new Error("The selection is empty");
   }

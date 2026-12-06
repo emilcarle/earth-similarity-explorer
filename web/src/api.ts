@@ -145,6 +145,21 @@ export async function readCloudResult(
   };
 }
 
+/** Ask the API for the cloud of the pixels that an earlier search highlights at a threshold, across the whole area. */
+export async function fetchHighlightCloud(
+  area: string,
+  query: number[],
+  threshold: number,
+  release: ReleaseMetadata,
+): Promise<CloudResult> {
+  const response = await request(`/areas/${area}/cloud/highlight`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ query, threshold }),
+  });
+  return readCloudResult(response, release);
+}
+
 /** Ask the API for the cloud of a selection, the position of every code from a PCA of the selected pixels. */
 export async function fetchCloud(
   area: string,

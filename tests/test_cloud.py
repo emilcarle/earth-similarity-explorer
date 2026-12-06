@@ -73,17 +73,19 @@ def build_random_selection() -> tuple[np.ndarray, np.ndarray, CodePairs]:
 
 
 # TESTS
-def test_pixels_with_the_same_code_pair_count_as_one_pair() -> None:
-    """Each pair of stage-1 and stage-2 code appears once and counts its pixels."""
+def test_rows_with_the_same_code_pair_count_as_one_pair() -> None:
+    """Each pair of stage-1 and stage-2 code appears once and sums its rows' pixels."""
+    # The pair (5, 2) appears in a single pixel and in a row of 3 counted pixels
     pairs: CodePairs = count_code_pairs(
         stage1_codes=np.array(object=[5, 5, 9, 5]),
         stage2_codes=np.array(object=[2, 7, 2, 2]),
+        pixel_counts=np.array(object=[1, 1, 1, 3]),
         stage2_count=8,
     )
 
     assert pairs.stage1_codes.tolist() == [5, 5, 9]
     assert pairs.stage2_codes.tolist() == [2, 7, 2]
-    assert pairs.pixel_counts.tolist() == [2, 1, 1]
+    assert pairs.pixel_counts.tolist() == [4, 1, 1]
 
 
 def test_axes_follow_the_pairs_with_the_most_pixels() -> None:

@@ -79,7 +79,7 @@ export function getThreshold(
 }
 
 /** Write a share of the area as a percentage with three significant digits. */
-function formatShare(share: number): string {
+export function formatShare(share: number): string {
   return `${(share * 100).toPrecision(3)} %`;
 }
 

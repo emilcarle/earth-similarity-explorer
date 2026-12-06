@@ -1,6 +1,5 @@
-import { findSelectedPixels } from "./points";
-import { drawSelectionMask } from "./selection";
-import { decodeCodeTile, findHighlightedPixels } from "./tiles";
+import { drawShapeMask, findSelectedPixels } from "./points";
+import { decodeCodeTile } from "./tiles";
 import type { WorkerRequest, WorkerResponse } from "./workers";
 
 // A worker of the pool in workers.ts. It decodes code tiles, draws their selection masks
@@ -19,14 +18,9 @@ function runTask(request: WorkerRequest): {
     };
   }
   if (request.task === "drawMask") {
-    // A similar selection holds the pixels its search highlights, the others the pixels
-    // inside the drawn polygons and clicked cells
-    const { png, area, polygons, cells, similar, bounds, metadata } =
-      request.input;
-    const size = metadata.tile_size_px;
-    const output = similar
-      ? findHighlightedPixels(png, similar.scores, similar.threshold, metadata)
-      : drawSelectionMask(polygons, cells, metadata, bounds, size, size);
+    // The tile's pixels in the selection
+    const { png, area, shape, bounds, metadata } = request.input;
+    const output = drawShapeMask(png, shape, bounds, metadata);
     // Keep only the pixels of the area
     for (let pixel = 0; pixel < output.length; pixel++) {
       if (area[pixel] === 0) {

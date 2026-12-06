@@ -1,7 +1,6 @@
 import type { SelectedPixels, SelectionShape } from "./points";
 import type { ReleaseMetadata } from "./release";
 import type { Bounds } from "./scene";
-import type { Cells, DrawnPolygon, SimilarSelection } from "./selection";
 import { MAX_WORKERS } from "./settings";
 import type { DecodedTile } from "./tiles";
 
@@ -27,9 +26,7 @@ export type WorkerTasks = {
     input: {
       png: ArrayBuffer;
       area: Uint8Array;
-      polygons: DrawnPolygon[];
-      cells: Cells;
-      similar: SimilarSelection | null;
+      shape: SelectionShape;
       bounds: Bounds;
       metadata: ReleaseMetadata;
     };

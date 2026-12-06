@@ -12,9 +12,10 @@ from earth_similarity_explorer.api.slider_thresholds import (
     choose_slider_level,
     count_code_combinations,
     find_bend_breaks,
+    find_highlighted_combinations,
     find_valley_breaks,
+    get_combination_code_weights,
     get_combination_similarities,
-    get_highlighted_code_weights,
     get_similarity_histogram,
     get_slider_thresholds,
     space_slider_breaks,
@@ -259,12 +260,8 @@ def test_combination_similarity_is_its_two_scores_times_its_inverse_length() -> 
     np.testing.assert_allclose(actual=similarities, desired=[1.001, 0.432])
 
 
-def test_highlighted_code_weights_sum_the_inverse_lengths_of_highlighted_pixels() -> (
-    None
-):
-    """Each code weighs the inverse lengths of the highlighted pixels that use it."""
-    # 4 pixels of (1, 0, 1.1), 2 pixels of (0, 1, 0.9) and 3 pixels of (2, 0, 1.0), of
-    # which the threshold 0.4 highlights the first two combinations
+def test_a_threshold_highlights_the_combinations_at_or_above_it() -> None:
+    """A threshold keeps the combinations whose similarity is at least the threshold."""
     combinations: PixelCounts = PixelCounts(
         stage1_codes=np.array(object=[1, 0, 2]),
         stage2_codes=np.array(object=[0, 1, 0]),
@@ -272,12 +269,28 @@ def test_highlighted_code_weights_sum_the_inverse_lengths_of_highlighted_pixels(
         pixel_counts=np.array(object=[4, 2, 3]),
     )
 
-    stage1_weights, stage2_weights = get_highlighted_code_weights(
+    highlighted: PixelCounts = find_highlighted_combinations(
         combinations=combinations,
         similarities=np.array(object=[1.0, 0.4, 0.2]),
         threshold=0.4,
-        stage1_count=3,
-        stage2_count=2,
+    )
+
+    assert highlighted.stage1_codes.tolist() == [1, 0]
+    assert highlighted.pixel_counts.tolist() == [4, 2]
+
+
+def test_code_weights_sum_the_inverse_lengths_of_the_counted_pixels() -> None:
+    """Each code weighs the inverse lengths of all counted pixels that use it."""
+    # 4 pixels of (1, 0, 1.1) and 2 pixels of (0, 1, 0.9)
+    combinations: PixelCounts = PixelCounts(
+        stage1_codes=np.array(object=[1, 0]),
+        stage2_codes=np.array(object=[0, 1]),
+        inverse_lengths=np.array(object=[1.1, 0.9]),
+        pixel_counts=np.array(object=[4, 2]),
+    )
+
+    stage1_weights, stage2_weights = get_combination_code_weights(
+        combinations=combinations, stage1_count=3, stage2_count=2
     )
 
     # 4 · 1.1 for codes (1, 0) and 2 · 0.9 for codes (0, 1), nothing for stage-1 code 2
