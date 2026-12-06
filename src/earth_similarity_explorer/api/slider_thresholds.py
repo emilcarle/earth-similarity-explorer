@@ -26,9 +26,9 @@ Terms of the release are defined in shared and those of the search in api.search
 """
 
 from dataclasses import dataclass
-from pathlib import Path
 
 import numpy as np
+from obstore.store import ObjectStore
 from scipy.ndimage import gaussian_filter1d
 from scipy.signal import find_peaks
 
@@ -99,12 +99,12 @@ def choose_slider_level(metadata: ReleaseMetadata) -> int:
 
 
 def count_code_combinations(
-    release_dir: Path, metadata: ReleaseMetadata, level: int
+    release: ObjectStore, metadata: ReleaseMetadata, level: int
 ) -> PixelCounts:
     """Count the area's pixels in each combination of codes and inverse length.
 
     Args:
-        release_dir: Release folder of the area.
+        release: Storage of the area's release folder (obstore ObjectStore).
         metadata: Metadata of the release (ReleaseMetadata).
         level: Pyramid level whose code tiles are read.
 
@@ -114,7 +114,7 @@ def count_code_combinations(
     tile_keys: list[np.ndarray] = []
     for col, row in metadata.tiles[level]:
         packed_ids, inverse_length_bytes = read_code_tile(
-            release_dir=release_dir, level=level, col=col, row=row
+            release=release, level=level, col=col, row=row
         )
         # Keep the pixels of the area
         is_in_area: np.ndarray = packed_ids != NO_CODE_ID

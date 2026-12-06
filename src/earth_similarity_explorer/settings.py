@@ -246,3 +246,22 @@ class Settings(BaseSettings):
 
     ee_project: str
     training_workers: int = 3
+
+
+class ApiSettings(BaseSettings):
+    """Machine-specific values that the search API reads from .env.
+
+    Field names match the keys of .env case-insensitively. An empty key counts as unset.
+    The pipeline's keys are in Settings.
+
+    Attributes:
+        release_url: Address of the folder that holds one release folder per area. It is
+            a file:// URL for a local folder or an s3:// URL for a bucket and prefix.
+    """
+
+    # Ignoring extra keys during development
+    model_config = SettingsConfigDict(
+        env_file=".env", extra="ignore", frozen=True, env_ignore_empty=True
+    )
+
+    release_url: str = RELEASE_DIR.resolve().as_uri()

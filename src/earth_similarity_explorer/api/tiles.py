@@ -8,9 +8,10 @@ Terms of the release are defined in shared.
 """
 
 from io import BytesIO
-from pathlib import Path
 
 import numpy as np
+import obstore
+from obstore.store import ObjectStore
 from PIL import Image
 
 from earth_similarity_explorer.settings import CODE_TILES_DIR, INVERSE_LENGTH_BYTE_MAX
@@ -18,12 +19,12 @@ from earth_similarity_explorer.shared import ReleaseMetadata
 
 
 def read_code_tile(
-    release_dir: Path, level: int, col: int, row: int
+    release: ObjectStore, level: int, col: int, row: int
 ) -> tuple[np.ndarray, np.ndarray]:
     """Read each pixel's packed ID and inverse length byte from one code tile.
 
     Args:
-        release_dir: Release folder of the area.
+        release: Storage of the area's release folder (obstore ObjectStore).
         level: Pyramid level of the tile.
         col: Column of the tile counted from the code raster's west edge.
         row: Row of the tile counted from the code raster's north edge.
@@ -33,11 +34,8 @@ def read_code_tile(
         inverse_length_bytes: Inverse length byte of each tile pixel as decode_code_tile
             returns it.
     """
-    return decode_code_tile(
-        png=(
-            release_dir / CODE_TILES_DIR / str(level) / f"{col}_{row}.png"
-        ).read_bytes()
-    )
+    path: str = f"{CODE_TILES_DIR}/{level}/{col}_{row}.png"
+    return decode_code_tile(png=bytes(obstore.get(store=release, path=path).bytes()))
 
 
 def decode_code_tile(png: bytes) -> tuple[np.ndarray, np.ndarray]:

@@ -5,6 +5,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from obstore.store import LocalStore
 
 from earth_similarity_explorer.api import slider_thresholds as slider_thresholds_module
 from earth_similarity_explorer.api.slider_thresholds import (
@@ -118,7 +119,7 @@ def test_combinations_count_the_area_pixels_with_each_codes_and_inverse_length(
         )
 
     combinations: PixelCounts = count_code_combinations(
-        release_dir=tmp_path,
+        release=LocalStore(prefix=tmp_path),
         metadata=build_metadata(tiles=[[(0, 0), (1, 0)]]),
         level=0,
     )
