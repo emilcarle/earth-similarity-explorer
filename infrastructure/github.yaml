@@ -33,11 +33,13 @@ Resources:
             Principal:
               Federated: !Ref GitHubOidcProvider
             Action: sts:AssumeRoleWithWebIdentity
-            # Only tokens issued for AWS to runs on the main branch of this repository
+            # Only tokens issued for AWS to runs on the main branch of this repository.
+            # GitHub names the owner and the repository together with their IDs, so a
+            # new repository under the same name is refused.
             Condition:
               StringEquals:
                 token.actions.githubusercontent.com:aud: sts.amazonaws.com
-                token.actions.githubusercontent.com:sub: repo:emilcarle/earth-similarity-explorer:ref:refs/heads/main
+                token.actions.githubusercontent.com:sub: repo:emilcarle@78595931/earth-similarity-explorer@1466373494:ref:refs/heads/main
       Policies:
         - PolicyName: deploy
           PolicyDocument:
@@ -112,6 +114,11 @@ Resources:
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
+              # Expand the app's template with the SAM transform, which CloudFormation
+              # does with this role while it makes the change set
+              - Effect: Allow
+                Action: cloudformation:CreateChangeSet
+                Resource: !Sub arn:aws:cloudformation:${AWS::Region}:aws:transform/Serverless-2016-10-31
               # Manage the services that the app's stack uses
               - Effect: Allow
                 Action:
