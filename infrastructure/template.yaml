@@ -77,6 +77,9 @@ Resources:
       Environment:
         Variables:
           RELEASE_URL: !Sub "s3://${ReleaseBucket}"
+          # CloudFront sends the API's requests under /api, which the Lambda Web Adapter
+          # removes before it passes a request to the API
+          AWS_LWA_REMOVE_BASE_PATH: /api
       # The function's role may read the release bucket and write its own logs
       Policies:
         - S3ReadPolicy:
@@ -93,6 +96,131 @@ Resources:
     Properties:
       RetentionInDays: 14
 
+  # CLOUDFRONT
+
+  # The single public address of the search API and the release files. CloudFront keeps
+  # copies of the release files at its edge locations and passes API requests on.
+  Distribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: Search API and release files of the Earth Similarity Explorer
+        HttpVersion: http2and3
+        IPV6Enabled: true
+        # Edge locations in Europe and North America only, the cheapest beyond the free tier
+        PriceClass: PriceClass_100
+        Origins:
+          - Id: release
+            DomainName: !GetAtt ReleaseBucket.RegionalDomainName
+            OriginAccessControlId: !Ref ReleaseOriginAccessControl
+            # Left empty because origin access control replaces the older access identity
+            S3OriginConfig:
+              OriginAccessIdentity: ""
+          - Id: api
+            # The host name of the function URL, without its https:// and trailing slash
+            DomainName: !Select [2, !Split ["/", !GetAtt ApiFunctionUrl.FunctionUrl]]
+            OriginAccessControlId: !Ref ApiOriginAccessControl
+            CustomOriginConfig:
+              OriginProtocolPolicy: https-only
+        # Release files, cached at the edge locations
+        DefaultCacheBehavior:
+          TargetOriginId: release
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD, OPTIONS]
+          CachedMethods: [GET, HEAD]
+          Compress: true
+          # AWS's managed policy CachingOptimized
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
+          ResponseHeadersPolicyId: !Ref ReleaseCorsPolicy
+        CacheBehaviors:
+          # API requests, never cached and passed on with every header except Host, since
+          # the function URL only answers requests addressed to its own host name
+          - PathPattern: /api/*
+            TargetOriginId: api
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
+            CachedMethods: [GET, HEAD]
+            # AWS's managed policy CachingDisabled
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+            # AWS's managed policy AllViewerExceptHostHeader
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac
+
+  # CloudFront signs its requests to the bucket and to the function, which accept nothing
+  # else
+  ReleaseOriginAccessControl:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub "${AWS::StackName}-release"
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+  ApiOriginAccessControl:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub "${AWS::StackName}-api"
+        OriginAccessControlOriginType: lambda
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  # The bucket lets this distribution read its files and nobody else
+  ReleaseBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ReleaseBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource: !Sub "${ReleaseBucket.Arn}/*"
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub "arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
+
+  # The function lets this distribution call it through its URL and nobody else. A
+  # function URL needs both permissions.
+  ApiUrlPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ApiFunction
+      Action: lambda:InvokeFunctionUrl
+      FunctionUrlAuthType: AWS_IAM
+      Principal: cloudfront.amazonaws.com
+      SourceArn: !Sub "arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
+  ApiInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ApiFunction
+      Action: lambda:InvokeFunction
+      InvokedViaFunctionUrl: true
+      Principal: cloudfront.amazonaws.com
+      SourceArn: !Sub "arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
+
+  # The page on GitHub Pages may read the release files from another origin (CORS)
+  ReleaseCorsPolicy:
+    Type: AWS::CloudFront::ResponseHeadersPolicy
+    Properties:
+      ResponseHeadersPolicyConfig:
+        Name: !Sub "${AWS::StackName}-release-cors"
+        CorsConfig:
+          AccessControlAllowOrigins:
+            Items: [https://emilcarle.github.io]
+          AccessControlAllowMethods:
+            Items: [GET, HEAD]
+          # Range lets the page read part of a large file
+          AccessControlAllowHeaders:
+            Items: [Range]
+          AccessControlExposeHeaders:
+            Items: [ETag]
+          AccessControlAllowCredentials: false
+          AccessControlMaxAgeSec: 86400
+          OriginOverride: true
+
 Outputs:
   ImageRepositoryUri:
     Description: Address to push the search API's images to
@@ -103,3 +231,6 @@ Outputs:
   ApiFunctionUrl:
     Description: Address of the search API, which answers only signed requests
     Value: !GetAtt ApiFunctionUrl.FunctionUrl
+  DistributionDomainName:
+    Description: Public address of the search API (under /api) and the release files
+    Value: !GetAtt Distribution.DomainName
