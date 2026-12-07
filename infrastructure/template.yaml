@@ -9,3 +9,53 @@ Transform: AWS::Serverless-2016-10-31
 Description: Search API and release files of the Earth Similarity Explorer
 
 Resources:
+  # STORAGE
+
+  # Images of the search API, which Lambda can only run from ECR.
+  # The lifecycle rule deletes all but the newest three images.
+  ImageRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: earth-similarity-api
+      # Deleting the stack also deletes the images in the repository
+      EmptyOnDelete: true
+      LifecyclePolicy:
+        LifecyclePolicyText: |
+          {
+            "rules": [
+              {
+                "rulePriority": 1,
+                "description": "Keep the newest three images",
+                "selection": {
+                  "tagStatus": "any",
+                  "countType": "imageCountMoreThan",
+                  "countNumber": 3
+                },
+                "action": {"type": "expire"}
+              }
+            ]
+          }
+
+  # Release files of every area, read by the search API and by CloudFront.
+  # CloudFormation names the bucket, since bucket names are unique across all of AWS.
+  ReleaseBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      # Refuse every public access, so only granted roles and services read the files
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      # Permissions come from policies alone, never from access lists on single files
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+
+Outputs:
+  ImageRepositoryUri:
+    Description: Address to push the search API's images to
+    Value: !GetAtt ImageRepository.RepositoryUri
+  ReleaseBucketName:
+    Description: Name of the bucket that holds the release files
+    Value: !Ref ReleaseBucket

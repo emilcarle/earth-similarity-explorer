@@ -1,5 +1,5 @@
 # Settings that sam deploy reads when it runs in infrastructure/
-# The alert address is never written here, since this file is public.
+# This file is public, so it holds no addresses or account numbers.
 version = 0.1
 
 [default.global.parameters]
