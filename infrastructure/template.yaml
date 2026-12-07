@@ -1,12 +1,8 @@
 # AWS infrastructure of the search API and the release files, as one CloudFormation
 # stack in eu-north-1.
 
-# Build the search API's image from the project root with:
-#     docker build --platform linux/arm64 --provenance=false -t earth-similarity-api .
-# Lambda refuses the extra provenance record that Docker adds to an image by default.
-# Then deploy from infrastructure/ with:
-#     sam deploy --image-repository <ImageRepositoryUri of the stack's outputs>
-# sam deploy pushes the local image to that repository before it updates the stack.
+# Build and deploy from the project root with:
+#     infrastructure/deploy.sh
 
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
@@ -62,10 +58,13 @@ Resources:
   # container per request that finds none free, up to the reserved concurrency.
   ApiFunction:
     Type: AWS::Serverless::Function
+    # sam build builds the image from the Dockerfile in the project root
+    Metadata:
+      DockerContext: ..
+      Dockerfile: Dockerfile
+      DockerTag: latest
     Properties:
       PackageType: Image
-      # The local image, which sam deploy replaces by its address in the repository
-      ImageUri: earth-similarity-api:latest
       Architectures:
         - arm64
       # Lambda gives a function CPU in proportion to its memory, a bit more than one
