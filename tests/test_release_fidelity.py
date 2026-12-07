@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from httpx import Response
 from obstore.store import LocalStore
 
+from earth_similarity_explorer.api import app as app_module
 from earth_similarity_explorer.api.app import LoadedArea, app, load_area
 from earth_similarity_explorer.api.search import decode_scores
 from earth_similarity_explorer.api.slider_thresholds import (
@@ -128,13 +129,19 @@ def get_raw_scores(pixels: AreaPixels, query_vector: np.ndarray) -> np.ndarray:
 # FIXTURES
 @pytest.fixture(scope="module")
 def client() -> Iterator[TestClient]:
-    """Start the API on every release in the release folder and yield a test client.
+    """Start the API on the fixture area's release and yield a test client.
 
     Yields:
         Test client of the running API (TestClient).
     """
-    with TestClient(app=app) as test_client:
-        yield test_client
+    # Serve only the fixture area, whose release the pipeline built in data/release.
+    # The default release address leaves out the release name.
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setattr(
+            target=app_module, name="PINNED_RELEASES", value={AREA_ID: "unpublished"}
+        )
+        with TestClient(app=app) as test_client:
+            yield test_client
 
 
 @pytest.fixture(scope="module")

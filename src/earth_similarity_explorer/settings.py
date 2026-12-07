@@ -237,6 +237,10 @@ CLOUD_EXPLAINED_VARIANCE_HEADER: str = SHARED_SETTINGS[
 # its requests to the function, and the signature covers the body only through this
 # header.
 BODY_HASH_HEADER: str = SHARED_SETTINGS["BODY_HASH_HEADER"]
+# Release of each area that the API serves and the page shows (dict from area ID to
+# release name). A published release never changes, so a new release gets a new name
+# and the pin moves to it.
+PINNED_RELEASES: dict[str, str] = SHARED_SETTINGS["PINNED_RELEASES"]
 
 
 # ENVIRONMENT VALUES (secrets and machine-specific values)
@@ -265,8 +269,10 @@ class ApiSettings(BaseSettings):
     The pipeline's keys are in Settings.
 
     Attributes:
-        release_url: Address of the folder that holds one release folder per area. It is
-            a file:// URL for a local folder or an s3:// URL for a bucket and prefix.
+        release_url: Address of an area's release folder, with {area} in place of the
+            area ID and {release} in place of the pinned release name. It is a file://
+            URL for a local folder or an s3:// URL for a bucket. It may leave out
+            {release}.
     """
 
     # Ignoring extra keys during development
@@ -274,4 +280,5 @@ class ApiSettings(BaseSettings):
         env_file=".env", extra="ignore", frozen=True, env_ignore_empty=True
     )
 
-    release_url: str = RELEASE_DIR.resolve().as_uri()
+    # The release stage's output of each area, which has no release name yet
+    release_url: str = f"{RELEASE_DIR.resolve().as_uri()}/{{area}}"

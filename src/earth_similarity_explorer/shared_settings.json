@@ -9,5 +9,8 @@
   "SLIDER_BREAKS_HEADER": "Slider-Breaks",
   "CLOUD_EXPLAINED_VARIANCE_HEADER": "Explained-Variance",
   "QUERY_HEADER": "Query",
-  "BODY_HASH_HEADER": "x-amz-content-sha256"
+  "BODY_HASH_HEADER": "x-amz-content-sha256",
+  "PINNED_RELEASES": {
+    "upper-bavaria": "v2024.1"
+  }
 }
