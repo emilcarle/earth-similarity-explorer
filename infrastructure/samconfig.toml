@@ -1,0 +1,15 @@
+# Settings that sam deploy reads when it runs in infrastructure/
+# The alert address is never written here, since this file is public.
+version = 0.1
+
+[default.global.parameters]
+stack_name = "earth-similarity-explorer"
+region = "eu-central-1"
+
+[default.deploy.parameters]
+# Allow the stack to create roles for its functions
+capabilities = "CAPABILITY_IAM"
+# Show the planned changes and wait for a yes before applying them
+confirm_changeset = true
+# A deployment without changes ends without an error
+fail_on_empty_changeset = false
