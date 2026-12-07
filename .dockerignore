@@ -1,0 +1,9 @@
+# The image is built from the package and its lock file alone. Everything else, such as
+# data/, docs/, spike/, web/, .env and the virtual environment, stays out.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!src/
+# Python's caches inside src/
+**/__pycache__

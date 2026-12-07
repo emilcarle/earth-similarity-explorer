@@ -13,12 +13,12 @@ Terms of the release are defined in shared.
 """
 
 from functools import cached_property
-from pathlib import Path
 from typing import Self
 
 import numpy as np
 import shapely
 from geojson_pydantic import MultiPolygon
+from obstore.store import ObjectStore
 from pydantic import ConfigDict, model_validator
 from rasterio.features import geometry_mask
 from rasterio.transform import from_origin
@@ -27,7 +27,7 @@ from shapely.geometry.base import BaseGeometry
 
 from earth_similarity_explorer.api.tiles import (
     decode_inverse_lengths,
-    read_code_tile,
+    read_code_tiles,
     split_code_ids,
 )
 from earth_similarity_explorer.settings import (
@@ -186,7 +186,7 @@ def choose_selection_level(metadata: ReleaseMetadata, geometry: BaseGeometry) ->
 
 # SELECTED PIXELS
 def find_selected_pixels(
-    release_dir: Path, metadata: ReleaseMetadata, geometry: BaseGeometry, level: int
+    release: ObjectStore, metadata: ReleaseMetadata, geometry: BaseGeometry, level: int
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Read the codes and inverse lengths of the area's pixels inside a selection.
 
@@ -195,7 +195,7 @@ def find_selected_pixels(
     selection without such a pixel gives empty arrays.
 
     Args:
-        release_dir: Release folder of the area.
+        release: Storage of the area's release folder (obstore ObjectStore).
         metadata: Metadata of the release (ReleaseMetadata).
         geometry: The selection's ground in UTM metres (shapely geometry).
         level: Pyramid level whose code tiles are read.
@@ -212,12 +212,14 @@ def find_selected_pixels(
     # Start from an empty array, so a selection outside every tile gives no pixels
     selected_ids: list[np.ndarray] = [np.empty(shape=0, dtype=np.uint32)]
     selected_bytes: list[np.ndarray] = [np.empty(shape=0, dtype=np.uint8)]
-    for col, row in find_touched_tiles(
+    touched_tiles: list[tuple[int, int]] = find_touched_tiles(
         metadata=metadata, geometry=geometry, level=level
+    )
+    for (col, row), (packed_ids, inverse_length_bytes) in zip(
+        touched_tiles,
+        read_code_tiles(release=release, level=level, tiles=touched_tiles),
+        strict=True,
     ):
-        packed_ids, inverse_length_bytes = read_code_tile(
-            release_dir=release_dir, level=level, col=col, row=row
-        )
         # Mark the tile pixels whose centres lie inside the selection, on the tile's own
         # grid from its top-left corner
         is_inside: np.ndarray = geometry_mask(

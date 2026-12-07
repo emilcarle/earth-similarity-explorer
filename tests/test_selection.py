@@ -6,6 +6,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 import shapely
+from obstore.store import LocalStore
 from pydantic import ValidationError
 from shapely.geometry.base import BaseGeometry
 
@@ -259,7 +260,10 @@ def test_golden_polygon_weighs_each_code_by_the_inverse_lengths_of_its_pixels(
     )
 
     stage1_codes, stage2_codes, inverse_lengths = find_selected_pixels(
-        release_dir=tmp_path, metadata=metadata, geometry=selection.geometry, level=0
+        release=LocalStore(prefix=tmp_path),
+        metadata=metadata,
+        geometry=selection.geometry,
+        level=0,
     )
     stage1_weights: np.ndarray = get_code_weights(
         codes=stage1_codes, inverse_lengths=inverse_lengths, code_count=10

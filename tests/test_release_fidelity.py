@@ -14,6 +14,7 @@ import pytest
 import shapely
 from fastapi.testclient import TestClient
 from httpx import Response
+from obstore.store import LocalStore
 
 from earth_similarity_explorer.api.app import LoadedArea, app, load_area
 from earth_similarity_explorer.api.search import decode_scores
@@ -23,7 +24,7 @@ from earth_similarity_explorer.api.slider_thresholds import (
 )
 from earth_similarity_explorer.api.tiles import (
     decode_inverse_lengths,
-    read_code_tile,
+    read_code_tiles,
     split_code_ids,
 )
 from earth_similarity_explorer.pipeline.codebook import Codebook
@@ -143,7 +144,7 @@ def loaded() -> LoadedArea:
     Returns:
         The fixture's release with its codebook and metadata (LoadedArea).
     """
-    return load_area(release_dir=RELEASE_DIR / AREA_ID)
+    return load_area(release=LocalStore(prefix=RELEASE_DIR / AREA_ID))
 
 
 @pytest.fixture(scope="module")
@@ -167,13 +168,15 @@ def pixels(loaded: LoadedArea) -> AreaPixels:
     )
     inverse_length_bytes: np.ndarray = np.zeros_like(a=packed_ids, dtype=np.uint8)
     size: int = metadata.tile_size_px
-    for col, row in metadata.tiles[0]:
+    for (col, row), tile in zip(
+        metadata.tiles[0],
+        read_code_tiles(release=loaded.release, level=0, tiles=metadata.tiles[0]),
+        strict=True,
+    ):
         window: tuple[slice, slice] = np.s_[
             row * size : (row + 1) * size, col * size : (col + 1) * size
         ]
-        packed_ids[window], inverse_length_bytes[window] = read_code_tile(
-            release_dir=loaded.release_dir, level=0, col=col, row=row
-        )
+        packed_ids[window], inverse_length_bytes[window] = tile
 
     tile_ids: list[np.ndarray] = []
     tile_bytes: list[np.ndarray] = []

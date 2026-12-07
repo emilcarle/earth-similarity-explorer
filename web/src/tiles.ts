@@ -11,7 +11,7 @@ import {
 } from "./settings";
 import { runInWorker } from "./workers";
 
-/** A code tile on the GPU, its PNG for the workers that draw its selection mask, which of its pixels belong to the area, and when it arrived (seconds on the page's clock). */
+/** A code tile on the GPU, its PNG for the workers that draw its selection mask, which of its pixels belong to the area, and from when it fades in (seconds on the page's clock, infinite until the page shows it). */
 export type CodeTile = {
   level: number;
   col: number;
@@ -19,7 +19,7 @@ export type CodeTile = {
   texture: Texture;
   png: ArrayBuffer;
   area: Uint8Array;
-  loadedAt: number;
+  shownAt: number;
 };
 
 /** A code tile's pixels as stored in its PNG, and 1 for each pixel of the area (0 outside), row by row from the top-left pixel. */
@@ -181,7 +181,7 @@ export async function loadCodeTile(
     texture: createTileTexture(device, decoded),
     png,
     area: decoded.area,
-    loadedAt: performance.now() / 1000,
+    shownAt: Number.POSITIVE_INFINITY,
   };
 }
 

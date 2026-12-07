@@ -7,21 +7,16 @@ authors = [
     { name = "Emil Dietrich", email = "emil.c.dietrich@gmail.com" }
 ]
 requires-python = ">=3.14"
+# The search API's packages, which its container installs alone
 dependencies = [
-    "earthengine-api>=1.7.53",
-    "faiss-cpu>=1.16.0",
     "fastapi>=0.165.0",
     "geojson-pydantic>=2.2.0",
-    "google-auth>=2.63.1",
     "numpy>=2.5.5",
-    "pandas>=3.1.1",
+    "obstore>=0.12.1",
     "pillow>=13.0.0",
-    "pyarrow>=26.0.1",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.3",
-    "pyyaml>=6.0.4",
     "rasterio>=1.5.2",
-    "requests>=2.34.2",
     "scipy>=1.18.1",
     "shapely>=2.2.0",
     "uvicorn>=0.54.0",
@@ -49,6 +44,16 @@ testpaths = ["tests"]
 addopts = ["--strict-markers"]
 
 [dependency-groups]
+# The pipeline's packages beyond the API's
+pipeline = [
+    "earthengine-api>=1.7.53",
+    "faiss-cpu>=1.16.0",
+    "google-auth>=2.63.1",
+    "pandas>=3.1.1",
+    "pyarrow>=26.0.1",
+    "pyyaml>=6.0.4",
+    "requests>=2.34.2",
+]
 dev = [
     "dvc>=3.67.1",
     "httpx>=0.28.1",
@@ -63,3 +68,7 @@ dev = [
     "types-pyyaml>=6.0.12.20261122",
     "types-shapely>=2.2.0.20261122",
 ]
+
+[tool.uv]
+# uv sync installs the pipeline and the dev tools, and the API's container leaves both out
+default-groups = ["dev", "pipeline"]

@@ -46,6 +46,7 @@ import {
   showSelectSimilar,
   showShareBreaks,
   showShareReadout,
+  showSmallScreenNote,
   showToast,
   showTool,
   showView,
@@ -133,8 +134,10 @@ import {
   SELECTION_LABEL_MAX,
   SLIDER_GLIDE_MS,
   SLIDER_SHARE_POSITIONS,
+  SMALL_SCREEN_WIDTH_PX,
   TILE_FADE_S,
-  TILE_LOAD_INTERVAL_MS,
+  TILE_LOAD_DELAY_MS,
+  TILE_REVEAL_WAIT_MS,
   TRANSITION_BURST_PX,
   TRANSITION_MIN_FLOAT_S,
   TRANSITION_RETURN_S,
@@ -267,6 +270,15 @@ function clock(): number {
 
 /** Load the area's release, draw the imagery and code tiles in view, search on every selection, and move between the map and the cloud of the selection or the view. */
 async function main(): Promise<void> {
+  // A small screen, or one without a mouse or trackpad, gets a note first that the page is
+  // made for desktop browsers. The area loads behind it.
+  if (
+    window.matchMedia(
+      `(width < ${SMALL_SCREEN_WIDTH_PX}px), not (any-pointer: fine)`,
+    ).matches
+  ) {
+    showSmallScreenNote();
+  }
   // The cloud's axis labels are drawn on the GPU in the page's font for numbers, which
   // must be loaded first
   await document.fonts.load(`${CLOUD_AXIS_LABEL_SIZE_PX}px ${CLOUD_AXIS_FONT}`);
@@ -339,13 +351,13 @@ async function main(): Promise<void> {
   const onError = (error: unknown) => showToast(`${error}`);
   const codeTiles = new TileCache<CodeTile>(
     MAX_CACHED_TILES,
-    showCodeTile,
+    showTile,
     onError,
     retire,
   );
   const imageryTiles = new TileCache<ImageryTile>(
     MAX_CACHED_IMAGERY_TILES,
-    showImageryTile,
+    showTile,
     onError,
     retire,
   );
@@ -354,12 +366,15 @@ async function main(): Promise<void> {
   let emptyTiles: [number, number][] = [];
   let imageryZoom = 0;
   let neededImageryTiles: [number, number][] = [];
-  // Tiles load at most every TILE_LOAD_INTERVAL_MS while the view moves, and the last
-  // load waits for its turn
+  // Tiles load once the camera has rested for TILE_LOAD_DELAY_MS
   let loadTimer: number | undefined;
-  let lastLoad = 0;
   // The time until which newly loaded tiles fade in over their stand-ins
   let fadesUntil = 0;
+  // Tiles that arrived and wait for the other tiles of the view, so that the imagery and
+  // the code tiles of a view fade in together, and whether the view's tiles are shown
+  const waitingTiles = new Set<CodeTile | ImageryTile>();
+  let viewShown = true;
+  let revealTimer: number | undefined;
   let view: Bounds = rasterBounds;
   let viewport: Viewport | null = null;
 
@@ -573,6 +588,11 @@ async function main(): Promise<void> {
     }
     if (transition || previous || now < fadesUntil || retired.length > 0) {
       animate();
+    } else if (viewShown) {
+      // Older tiles stand in until the view's tiles have faded in, so tiles beyond the
+      // cache's limit are freed only then
+      codeTiles.evict();
+      imageryTiles.evict();
     }
   }
 
@@ -783,20 +803,48 @@ async function main(): Promise<void> {
 
   // MAP LAYERS
 
-  /** Return how far a tile that arrived at a time has faded in (0 to 1). */
-  function getTileFade(loadedAt: number, now: number): number {
-    return easeInOut(clamp01((now - loadedAt) / TILE_FADE_S));
+  /** Return how far a tile that is shown from a time has faded in (0 to 1). */
+  function getTileFade(shownAt: number, now: number): number {
+    return easeInOut(clamp01((now - shownAt) / TILE_FADE_S));
   }
 
-  /** Let a code tile that arrived fade in. */
-  function showCodeTile(tile: CodeTile): void {
-    fadesUntil = Math.max(fadesUntil, tile.loadedAt + TILE_FADE_S);
-    animate();
+  /** Let a tile that arrived fade in, together with the view's other tiles once all have arrived. */
+  function showTile(tile: CodeTile | ImageryTile): void {
+    waitingTiles.add(tile);
+    // A tile that arrives after the view's tiles were shown fades in on its own
+    if (viewShown || isViewLoaded()) {
+      revealTiles();
+    }
   }
 
-  /** Let an imagery tile that arrived fade in. */
-  function showImageryTile(tile: ImageryTile): void {
-    fadesUntil = Math.max(fadesUntil, tile.loadedAt + TILE_FADE_S);
+  /** Return whether every tile the view needs has arrived: the code tiles of its level and of the coarsest level, and the imagery tiles of its zoom and of the backdrop. */
+  function isViewLoaded(): boolean {
+    return (
+      neededCodeTiles.every(([col, row]) =>
+        codeTiles.get(getTileKey(level, col, row)),
+      ) &&
+      metadata.tiles[coarsestLevel].every(([col, row]) =>
+        codeTiles.get(getTileKey(coarsestLevel, col, row)),
+      ) &&
+      neededImageryTiles.every(([x, y]) =>
+        imageryTiles.get(getImageryKey(imageryZoom, x, y)),
+      ) &&
+      backdropTiles.every(([x, y]) =>
+        imageryTiles.get(getImageryKey(backdropZoom, x, y)),
+      )
+    );
+  }
+
+  /** Fade in the tiles that have arrived, all from now. */
+  function revealTiles(): void {
+    const now = clock();
+    for (const tile of waitingTiles) {
+      tile.shownAt = now;
+    }
+    waitingTiles.clear();
+    viewShown = true;
+    window.clearTimeout(revealTimer);
+    fadesUntil = Math.max(fadesUntil, now + TILE_FADE_S);
     animate();
   }
 
@@ -816,14 +864,14 @@ async function main(): Promise<void> {
       const tile = imageryTiles.get(getImageryKey(imageryZoom, x, y));
       if (tile) {
         needed.push(tile);
-        if (getTileFade(tile.loadedAt, now) >= 1) {
+        if (getTileFade(tile.shownAt, now) >= 1) {
           continue;
         }
       }
-      // The nearest loaded coarser tile that contains the missing one
+      // The nearest shown coarser tile that contains the missing one
       const standIn = getImageryAncestorKeys(imageryZoom, x, y)
         .map((key) => imageryTiles.get(key))
-        .find((ancestor) => ancestor !== undefined);
+        .find((ancestor) => ancestor && ancestor.shownAt <= now);
       if (standIn) {
         standIns.set(getImageryKey(standIn.z, standIn.x, standIn.y), standIn);
       }
@@ -850,7 +898,7 @@ async function main(): Promise<void> {
             tile,
             projection,
             mapView === "heatmap",
-            opacity * getTileFade(tile.loadedAt, now),
+            opacity * getTileFade(tile.shownAt, now),
           ),
         );
       }
@@ -911,7 +959,7 @@ async function main(): Promise<void> {
         selectionMasks: masks.map((mask) => mask?.texture ?? null),
         contentOpacity: mapOpacity * fade,
         selectionOpacity: own
-          ? getTileFade(Math.max(tile.loadedAt, own.readyAt), now)
+          ? getTileFade(Math.max(tile.shownAt, own.readyAt), now)
           : 1,
       };
     };
@@ -932,9 +980,12 @@ async function main(): Promise<void> {
         .map(([childCol, childRow]) =>
           codeTiles.get(getTileKey(level - 1, childCol, childRow)),
         )
-        .filter((child) => child !== undefined);
+        .filter(
+          (child): child is CodeTile =>
+            child !== undefined && child.shownAt <= now,
+        );
       const childLayers = loadedChildren.map((child) =>
-        loadedLayer(child, getTileFade(child.loadedAt, now)),
+        loadedLayer(child, getTileFade(child.shownAt, now)),
       );
       if (children.length > 0 && loadedChildren.length === children.length) {
         return childLayers;
@@ -942,7 +993,7 @@ async function main(): Promise<void> {
       // The coarser tile's masks go with it, since the stand-in shows part of its texture
       const standIn = getAncestorKeys(metadata, level, col, row)
         .map((ancestorKey) => codeTiles.get(ancestorKey))
-        .find((ancestor) => ancestor !== undefined);
+        .find((ancestor) => ancestor && ancestor.shownAt <= now);
       const coarser = standIn
         ? [
             standInLayer(
@@ -963,7 +1014,7 @@ async function main(): Promise<void> {
         return standInLayers(col, row);
       }
       // A tile that has just arrived fades in over its stand-ins
-      const fade = getTileFade(tile.loadedAt, now);
+      const fade = getTileFade(tile.shownAt, now);
       const under = fade < 1 ? standInLayers(col, row) : [];
       return [...under, loadedLayer(tile, under.length > 0 ? fade : 1)];
     });
@@ -1159,7 +1210,7 @@ async function main(): Promise<void> {
     );
   }
 
-  /** Find the tiles a new view needs, redraw at once with those loaded and load the others, at most every TILE_LOAD_INTERVAL_MS while the view moves. */
+  /** Find the tiles a new view needs, redraw at once with those loaded and load the others once the camera rests. */
   function showViewport(newViewport: Viewport): void {
     // The cloud's camera orbits around the cloud, which needs no tiles, and a switch keeps
     // the map's view it started from or returns to
@@ -1170,17 +1221,10 @@ async function main(): Promise<void> {
     // Redraw in the same frame as the camera, so the mask covers every part of the area
     // that comes into view, with stand-ins until the tiles load
     render();
-    // Loading during a zoom, and not only after it, brings the levels in between, so the
-    // stand-ins are seldom much coarser than the tiles they stand in for
+    // Each camera move restarts the wait, so a zoom or pan loads only the tiles of the view
+    // it ends in and not those of the levels and places it passes
     window.clearTimeout(loadTimer);
-    const wait = lastLoad + TILE_LOAD_INTERVAL_MS - performance.now();
-    loadTimer = window.setTimeout(
-      () => {
-        lastLoad = performance.now();
-        loadTiles();
-      },
-      Math.max(wait, 0),
-    );
+    loadTimer = window.setTimeout(loadTiles, TILE_LOAD_DELAY_MS);
   }
 
   /** Load the missing tiles the view needs, with the coarsest code tiles and the backdrop, and stop loading the others. */
@@ -1212,6 +1256,14 @@ async function main(): Promise<void> {
       ),
       ...backdropTiles.map(([x, y]) => requestImageryTile(backdropZoom, x, y)),
     ]);
+    // The view's tiles wait for each other, but at most TILE_REVEAL_WAIT_MS, so a slow
+    // tile doesn't hold back the others
+    viewShown = false;
+    window.clearTimeout(revealTimer);
+    revealTimer = window.setTimeout(revealTiles, TILE_REVEAL_WAIT_MS);
+    if (isViewLoaded()) {
+      revealTiles();
+    }
   }
 
   // SEARCH

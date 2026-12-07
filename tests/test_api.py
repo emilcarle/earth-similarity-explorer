@@ -102,7 +102,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
     )
 
     # The lifespan loads the releases from tmp_path instead of data/release
-    monkeypatch.setattr(target=app_module, name="RELEASE_DIR", value=tmp_path)
+    monkeypatch.setenv(name="RELEASE_URL", value=tmp_path.as_uri())
     # Entering the with block runs the lifespan, leaving it shuts the API down
     with TestClient(app=app_module.app) as test_client:
         yield test_client

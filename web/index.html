@@ -66,6 +66,14 @@
       <p id="search-empty" class="mono" hidden>No category matches</p>
     </section>
 
+    <!-- Shown at load on small or touch-only screens, over the whole page until the
+         visitor goes on -->
+    <dialog id="small-screen" class="panel" aria-labelledby="small-screen-heading">
+      <h2 id="small-screen-heading">Made for desktop browsers</h2>
+      <p>This map needs a large screen and a mouse or trackpad to click places, draw polygons and turn the point cloud. On this device, parts of it may not fit or respond.</p>
+      <button id="small-screen-continue" type="button">Continue anyway</button>
+    </dialog>
+
     <!-- Errors, shown for a few seconds -->
     <div id="toast" class="panel" role="status" aria-live="polite" hidden></div>
 

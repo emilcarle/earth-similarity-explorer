@@ -24,10 +24,12 @@ export default defineConfig({
   ],
   server: {
     // The dev server forwards /api/... to the local search API, so the browser
-    // sees one address and needs no cross-origin permission (CORS)
+    // sees one address and needs no cross-origin permission (CORS). The API listens on
+    // port 8000 when started with uvicorn, and API_PORT=8080 points the dev server at the
+    // API's container instead.
     proxy: {
       "/api": {
-        target: "http://127.0.0.1:8000",
+        target: `http://127.0.0.1:${process.env.API_PORT ?? 8000}`,
         rewrite: (path) => path.replace(/^\/api/, ""),
       },
     },

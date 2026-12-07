@@ -947,6 +947,54 @@ a {
   font-size: 12px;
 }
 
+/* SMALL SCREENS
+   The note in the middle of the screen, over a dimmed and blurred page */
+#small-screen {
+  position: fixed;
+  z-index: 5;
+  inset: 0;
+  margin: auto;
+  width: min(380px, 100% - 2 * var(--edge));
+  height: fit-content;
+  padding: 20px 22px;
+  color: var(--text);
+  background: rgb(9 12 17 / 78%);
+  line-height: 1.5;
+  animation: fade-in var(--medium) var(--ease-out) both;
+}
+
+/* The dock's contents can be wider than a small screen. A phone's browser would widen the
+   page to fit them and move the note off centre, so they are cut off at the dock's sides. */
+body[data-small-screen="true"] #dock {
+  overflow-x: clip;
+}
+
+#small-screen::backdrop {
+  background: rgb(5 7 10 / 60%);
+  backdrop-filter: blur(6px);
+}
+
+#small-screen h2 {
+  margin: 0 0 8px;
+  font-family: var(--font-title);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+#small-screen p {
+  margin: 0 0 16px;
+  color: rgb(233 237 240 / 88%);
+}
+
+#small-screen button {
+  height: 36px;
+  padding: 0 16px;
+  border: 1px solid color-mix(in srgb, var(--accent) 60%, transparent);
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  font-size: 13px;
+}
+
 /* The sources, small and muted under the dock */
 #attribution {
   position: absolute;
@@ -1062,6 +1110,7 @@ a {
   .map-label span,
   .map-label svg,
   #loading::after,
+  #small-screen,
   #share-breaks .ring.pinged,
   #share-breaks > div.popped,
   #slider.flashed #share-track,

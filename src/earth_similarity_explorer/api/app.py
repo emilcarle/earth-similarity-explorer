@@ -13,13 +13,14 @@ Run from the project root with
     uv run uvicorn earth_similarity_explorer.api.app:app
 """
 
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from pathlib import Path
 
 import numpy as np
+import obstore
 from fastapi import FastAPI, HTTPException, Response, status
+from obstore.store import ObjectStore, from_url
 from pydantic import BaseModel, ConfigDict, Field
 
 from earth_similarity_explorer.api.cloud import (
@@ -59,12 +60,12 @@ from earth_similarity_explorer.settings import (
     CODEBOOK_DTYPE,
     EMBEDDING_BANDS,
     QUERY_HEADER,
-    RELEASE_DIR,
     RELEASE_METADATA_FILE,
     SELECTION_LEVEL_HEADER,
     SELECTION_MAX_BODY_BYTES,
     SLIDER_BREAKS_HEADER,
     SLIDER_DTYPE,
+    ApiSettings,
 )
 from earth_similarity_explorer.shared import ReleaseMetadata
 
@@ -121,7 +122,7 @@ class LoadedArea:
     """Everything the API keeps in memory for one area.
 
     Attributes:
-        release_dir: The area's release folder.
+        release: Storage of the area's release folder (obstore ObjectStore).
         metadata: Metadata of the release (ReleaseMetadata).
         stage1_means: Stage-1 means (float32 array, K1 × 64).
         stage2_codes: Stage-2 codes (float32 array, K2 × 64).
@@ -130,7 +131,7 @@ class LoadedArea:
         global_axes: Cloud axes of the whole area (float64 array, 3 × 64).
     """
 
-    release_dir: Path
+    release: ObjectStore
     metadata: ReleaseMetadata
     stage1_means: np.ndarray
     stage2_codes: np.ndarray
@@ -138,14 +139,14 @@ class LoadedArea:
     global_axes: np.ndarray
 
 
-def load_area(release_dir: Path) -> LoadedArea:
+def load_area(release: ObjectStore) -> LoadedArea:
     """Load an area's release into memory.
 
     The metadata and the codebook come from their files. The area's pixels are counted
     from the code tiles. The cloud axes of the whole area are fitted to these counts.
 
     Args:
-        release_dir: The area's release folder.
+        release: Storage of the area's release folder (obstore ObjectStore).
 
     Returns:
         Everything the API keeps in memory for the area (LoadedArea).
@@ -157,12 +158,15 @@ def load_area(release_dir: Path) -> LoadedArea:
     """
     # Read and check the metadata, which gives the number of codes in each stage
     metadata: ReleaseMetadata = ReleaseMetadata.model_validate_json(
-        json_data=(release_dir / RELEASE_METADATA_FILE).read_text(encoding="utf-8")
+        json_data=bytes(obstore.get(store=release, path=RELEASE_METADATA_FILE).bytes())
     )
     # Read the codebook's float32 values as one code per row ((K1 + K2) × 64)
     # The reshape fails if the file doesn't hold exactly K1 + K2 codes
     codebook: np.ndarray = np.reshape(
-        np.fromfile(file=release_dir / CODEBOOK_BIN_FILE, dtype=CODEBOOK_DTYPE),
+        np.frombuffer(
+            buffer=obstore.get(store=release, path=CODEBOOK_BIN_FILE).bytes(),
+            dtype=CODEBOOK_DTYPE,
+        ),
         shape=(metadata.stage1_codes + metadata.stage2_codes, len(EMBEDDING_BANDS)),
     )
     # Split the stage-1 means (first K1 rows) from the stage-2 codes (the rest)
@@ -170,7 +174,7 @@ def load_area(release_dir: Path) -> LoadedArea:
     stage2_codes: np.ndarray = codebook[metadata.stage1_codes :]
     # Count the area's pixels for the slider at the finest level within its budget
     combinations: PixelCounts = count_code_combinations(
-        release_dir=release_dir,
+        release=release,
         metadata=metadata,
         level=choose_slider_level(metadata=metadata),
     )
@@ -187,7 +191,7 @@ def load_area(release_dir: Path) -> LoadedArea:
         ),
     )
     return LoadedArea(
-        release_dir=release_dir,
+        release=release,
         metadata=metadata,
         stage1_means=stage1_means,
         stage2_codes=stage2_codes,
@@ -198,16 +202,21 @@ def load_area(release_dir: Path) -> LoadedArea:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
-    """Load the release of every area in the release folder before the first request.
+    """Load the release of every area in the release storage before the first request.
 
     Args:
         app: The API. It keeps the loaded areas in app.state.areas (dict from area ID to
             LoadedArea).
     """
+    # The folder that holds one release folder per area, on disk or in a bucket
+    release_url: str = ApiSettings().release_url
     # One entry per area, keyed by the area id in the release folder's name
+    area_ids: Sequence[str] = obstore.list_with_delimiter(
+        store=from_url(url=release_url)
+    )["common_prefixes"]
     areas: dict[str, LoadedArea] = {
-        path.parent.name: load_area(release_dir=path.parent)
-        for path in sorted(RELEASE_DIR.glob(pattern=f"*/{RELEASE_METADATA_FILE}"))
+        area_id: load_area(release=from_url(url=f"{release_url}/{area_id}"))
+        for area_id in sorted(area_ids)
     }
     app.state.areas = areas
     # The API answers requests while the lifespan waits
@@ -260,7 +269,7 @@ def read_selection(
         metadata=loaded.metadata, geometry=selection.geometry
     )
     stage1_codes, stage2_codes, inverse_lengths = find_selected_pixels(
-        release_dir=loaded.release_dir,
+        release=loaded.release,
         metadata=loaded.metadata,
         geometry=selection.geometry,
         level=level,

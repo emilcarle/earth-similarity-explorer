@@ -156,6 +156,9 @@ SELECTION_MAX_BODY_BYTES: int = 1_000_000
 # read more coarsely instead of refused
 SELECTION_MAX_PIXELS: int = 1_000_000
 SELECTION_MAX_TILES: int = 30
+# The API reads at most this many code tiles side by side, since a tile in a bucket
+# waits tens of milliseconds for its first byte
+TILE_READ_WORKERS: int = 16
 # The PCA of a cloud is fitted to at most this many pixels of the selection, drawn with
 # a fixed seed so the same selection always gives the same cloud
 CLOUD_FIT_SAMPLE_SIZE: int = 50_000
@@ -246,3 +249,22 @@ class Settings(BaseSettings):
 
     ee_project: str
     training_workers: int = 3
+
+
+class ApiSettings(BaseSettings):
+    """Machine-specific values that the search API reads from .env.
+
+    Field names match the keys of .env case-insensitively. An empty key counts as unset.
+    The pipeline's keys are in Settings.
+
+    Attributes:
+        release_url: Address of the folder that holds one release folder per area. It is
+            a file:// URL for a local folder or an s3:// URL for a bucket and prefix.
+    """
+
+    # Ignoring extra keys during development
+    model_config = SettingsConfigDict(
+        env_file=".env", extra="ignore", frozen=True, env_ignore_empty=True
+    )
+
+    release_url: str = RELEASE_DIR.resolve().as_uri()

@@ -1,13 +1,20 @@
 """Tests of reading the code tiles that the release stage writes (api.tiles)."""
 
-import numpy as np
+from pathlib import Path
 
-from earth_similarity_explorer.api.tiles import decode_code_tile, split_code_ids
+import numpy as np
+from obstore.store import LocalStore
+
+from earth_similarity_explorer.api.tiles import (
+    decode_code_tile,
+    read_code_tiles,
+    split_code_ids,
+)
 from earth_similarity_explorer.pipeline.stages.release import (
     encode_code_tile,
     pack_code_ids,
 )
-from earth_similarity_explorer.settings import CODES_NODATA, NO_CODE_ID
+from earth_similarity_explorer.settings import CODE_TILES_DIR, CODES_NODATA, NO_CODE_ID
 
 
 # TESTS
@@ -47,3 +54,28 @@ def test_split_gives_back_the_codes_the_release_stage_packed() -> None:
 
     np.testing.assert_array_equal(actual=stage1_codes, desired=codes[0])
     np.testing.assert_array_equal(actual=stage2_codes, desired=codes[1])
+
+
+def test_tiles_come_back_in_the_order_they_were_asked_for(tmp_path: Path) -> None:
+    """Code tiles read side by side come back in the order of their positions."""
+    # Three tiles at level 0, the tile in column c holding the packed ID c in every
+    # pixel. Tile 2 is asked for first and holds 1000 × 1000 pixels with random inverse
+    # length bytes, so its read finishes after those of the one-pixel tiles 0 and 1.
+    level_dir: Path = tmp_path / CODE_TILES_DIR / "0"
+    level_dir.mkdir(parents=True)
+    for col, side in [(0, 1), (1, 1), (2, 1000)]:
+        (level_dir / f"{col}_0.png").write_bytes(
+            data=encode_code_tile(
+                packed_ids=np.full(shape=(side, side), fill_value=col, dtype=np.uint32),
+                inverse_length_bytes=np.random.default_rng(seed=0).integers(
+                    low=0, high=256, size=(side, side), dtype=np.uint8
+                ),
+            )
+        )
+    tiles: list[tuple[int, int]] = [(2, 0), (0, 0), (1, 0)]
+
+    read_tiles: list[tuple[np.ndarray, np.ndarray]] = read_code_tiles(
+        release=LocalStore(prefix=tmp_path), level=0, tiles=tiles
+    )
+
+    assert [int(packed_ids[0, 0]) for packed_ids, _ in read_tiles] == [2, 0, 1]
