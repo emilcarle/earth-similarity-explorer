@@ -20,6 +20,7 @@ from dataclasses import dataclass
 import numpy as np
 import obstore
 from fastapi import FastAPI, HTTPException, Response, status
+from fastapi.middleware.cors import CORSMiddleware
 from obstore.store import ObjectStore, from_url
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -54,6 +55,7 @@ from earth_similarity_explorer.api.slider_thresholds import (
     get_slider_thresholds,
 )
 from earth_similarity_explorer.settings import (
+    BODY_HASH_HEADER,
     CLOUD_EXPLAINED_VARIANCE_HEADER,
     CLOUD_MIN_PAIRS,
     CODEBOOK_BIN_FILE,
@@ -63,6 +65,7 @@ from earth_similarity_explorer.settings import (
     RELEASE_METADATA_FILE,
     SELECTION_LEVEL_HEADER,
     SELECTION_MAX_BODY_BYTES,
+    SITE_ORIGIN,
     SLIDER_BREAKS_HEADER,
     SLIDER_DTYPE,
     ApiSettings,
@@ -224,6 +227,20 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
 
 
 app: FastAPI = FastAPI(title="Earth Similarity Explorer", lifespan=lifespan)
+# Let the web page call the API from its own origin, send the body hash and read the
+# headers of the responses. Content-Type is always allowed.
+app.add_middleware(
+    middleware_class=CORSMiddleware,
+    allow_origins=[SITE_ORIGIN],
+    allow_methods=["GET", "POST"],
+    allow_headers=[BODY_HASH_HEADER],
+    expose_headers=[
+        SELECTION_LEVEL_HEADER,
+        SLIDER_BREAKS_HEADER,
+        QUERY_HEADER,
+        CLOUD_EXPLAINED_VARIANCE_HEADER,
+    ],
+)
 
 
 def get_area(area: str) -> LoadedArea:
