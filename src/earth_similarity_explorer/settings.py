@@ -151,6 +151,9 @@ POSITION_DTYPE: str = "<f2"
 SLIDER_DTYPE: str = "<f4"
 # The API refuses a request body above this many bytes before reading it on
 SELECTION_MAX_BODY_BYTES: int = 1_000_000
+# The web page is served from this origin on GitHub Pages, so browsers let only this
+# origin call the API from another origin (CORS)
+SITE_ORIGIN: str = "https://emilcarle.github.io"
 # A selection is read at the finest pyramid level where it holds at most this many
 # pixels and reaches into at most this many tiles, so a large or scattered selection is
 # read more coarsely instead of refused
@@ -230,6 +233,10 @@ QUERY_HEADER: str = SHARED_SETTINGS["QUERY_HEADER"]
 CLOUD_EXPLAINED_VARIANCE_HEADER: str = SHARED_SETTINGS[
     "CLOUD_EXPLAINED_VARIANCE_HEADER"
 ]
+# Request header in which the page sends the SHA-256 of a request body. CloudFront signs
+# its requests to the function, and the signature covers the body only through this
+# header.
+BODY_HASH_HEADER: str = SHARED_SETTINGS["BODY_HASH_HEADER"]
 
 
 # ENVIRONMENT VALUES (secrets and machine-specific values)

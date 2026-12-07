@@ -1,0 +1,153 @@
+# AWS roles that let GitHub Actions deploy the stack earth-similarity-explorer.
+#
+# Deploy from the infrastructure folder with:
+#     sam deploy --config-env github
+#
+# GitHub Actions signs in with a short-lived token from GitHub's OpenID Connect (OIDC)
+# provider instead of stored keys. AWS accepts the token only from the main branch of
+# this repository.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Roles that let GitHub Actions deploy the Earth Similarity Explorer
+
+Resources:
+  # Lets AWS check the tokens that GitHub Actions issues. AWS trusts GitHub's
+  # certificate through its own list of authorities, so no thumbprint is needed.
+  GitHubOidcProvider:
+    Type: AWS::IAM::OIDCProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList:
+        - sts.amazonaws.com
+
+  # The role that GitHub Actions signs in as. It pushes images and changes the app's
+  # stack through change sets, which CloudFormation carries out with CloudFormationRole.
+  # The path keeps both roles out of the names that CloudFormationRole may manage.
+  GitHubDeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Path: /github/
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Ref GitHubOidcProvider
+            Action: sts:AssumeRoleWithWebIdentity
+            # Only tokens issued for AWS to runs on the main branch of this repository
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: repo:emilcarle/earth-similarity-explorer:ref:refs/heads/main
+      Policies:
+        - PolicyName: deploy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # Read the app's stack and change it through change sets
+              - Effect: Allow
+                Action:
+                  - cloudformation:CreateChangeSet
+                  - cloudformation:DeleteChangeSet
+                  - cloudformation:DescribeChangeSet
+                  - cloudformation:DescribeStackEvents
+                  - cloudformation:DescribeStackResource
+                  - cloudformation:DescribeStackResources
+                  - cloudformation:DescribeStacks
+                  - cloudformation:ExecuteChangeSet
+                  - cloudformation:GetTemplate
+                Resource: !Sub arn:aws:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/earth-similarity-explorer/*
+              # Expand the app's template with the SAM transform
+              - Effect: Allow
+                Action: cloudformation:CreateChangeSet
+                Resource: !Sub arn:aws:cloudformation:${AWS::Region}:aws:transform/Serverless-2016-10-31
+              # Read this stack's outputs, where the deploy script finds CloudFormationRole
+              - Effect: Allow
+                Action: cloudformation:DescribeStacks
+                Resource: !Ref AWS::StackId
+              # Read a template's parameters before the change set is made
+              - Effect: Allow
+                Action:
+                  - cloudformation:GetTemplateSummary
+                  - cloudformation:ValidateTemplate
+                Resource: "*"
+              # Sign in to ECR and push images to the API's repository
+              - Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: "*"
+              - Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:BatchGetImage
+                  - ecr:CompleteLayerUpload
+                  - ecr:DescribeImages
+                  - ecr:DescribeRepositories
+                  - ecr:GetDownloadUrlForLayer
+                  - ecr:InitiateLayerUpload
+                  - ecr:PutImage
+                  - ecr:UploadLayerPart
+                Resource: !Sub arn:aws:ecr:${AWS::Region}:${AWS::AccountId}:repository/earth-similarity-api
+              # Hand CloudFormationRole to CloudFormation and to nothing else
+              - Effect: Allow
+                Action: iam:PassRole
+                Resource: !GetAtt CloudFormationRole.Arn
+                Condition:
+                  StringEquals:
+                    iam:PassedToService: cloudformation.amazonaws.com
+
+  # The role that CloudFormation uses to create, change and delete the resources of the
+  # app's stack, for deployments from GitHub Actions and from the deploy script alike
+  CloudFormationRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Path: /github/
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: cloudformation.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: app-stack
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # Manage the services that the app's stack uses
+              - Effect: Allow
+                Action:
+                  - cloudfront:*
+                  - cloudwatch:*
+                  - ecr:*
+                  - lambda:*
+                  - logs:*
+                  - s3:*
+                  - sns:*
+                Resource: "*"
+              # Manage the functions' roles, whose names start with the app stack's name
+              - Effect: Allow
+                Action:
+                  - iam:AttachRolePolicy
+                  - iam:CreateRole
+                  - iam:DeleteRole
+                  - iam:DeleteRolePolicy
+                  - iam:DetachRolePolicy
+                  - iam:GetRole
+                  - iam:GetRolePolicy
+                  - iam:ListAttachedRolePolicies
+                  - iam:ListInstanceProfilesForRole
+                  - iam:ListRolePolicies
+                  - iam:PassRole
+                  - iam:PutRolePolicy
+                  - iam:TagRole
+                  - iam:UntagRole
+                  - iam:UpdateAssumeRolePolicy
+                  - iam:UpdateRole
+                Resource: !Sub arn:aws:iam::${AWS::AccountId}:role/earth-similarity-explorer-*
+
+Outputs:
+  GitHubDeployRoleArn:
+    Description: Role that GitHub Actions signs in as (stored as a repository secret)
+    Value: !GetAtt GitHubDeployRole.Arn
+  CloudFormationRoleArn:
+    Description: Role that CloudFormation uses to change the app's stack
+    Value: !GetAtt CloudFormationRole.Arn

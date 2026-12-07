@@ -947,9 +947,10 @@ a {
   font-size: 12px;
 }
 
-/* SMALL SCREENS
-   The note in the middle of the screen, over a dimmed and blurred page */
-#small-screen {
+/* NOTES
+   A note in the middle of the screen, over a dimmed and blurred page, for small screens
+   and for a page whose area can't be loaded */
+:is(#small-screen, #unavailable) {
   position: fixed;
   z-index: 5;
   inset: 0;
@@ -963,25 +964,30 @@ a {
   animation: fade-in var(--medium) var(--ease-out) both;
 }
 
+/* A note without a button takes the focus itself when it opens, which needs no ring */
+#unavailable:focus-visible {
+  outline: none;
+}
+
 /* The dock's contents can be wider than a small screen. A phone's browser would widen the
    page to fit them and move the note off centre, so they are cut off at the dock's sides. */
 body[data-small-screen="true"] #dock {
   overflow-x: clip;
 }
 
-#small-screen::backdrop {
+:is(#small-screen, #unavailable)::backdrop {
   background: rgb(5 7 10 / 60%);
   backdrop-filter: blur(6px);
 }
 
-#small-screen h2 {
+:is(#small-screen, #unavailable) h2 {
   margin: 0 0 8px;
   font-family: var(--font-title);
   font-size: 16px;
   font-weight: 600;
 }
 
-#small-screen p {
+:is(#small-screen, #unavailable) p {
   margin: 0 0 16px;
   color: rgb(233 237 240 / 88%);
 }
@@ -1111,6 +1117,7 @@ body[data-small-screen="true"] #dock {
   .map-label svg,
   #loading::after,
   #small-screen,
+  #unavailable,
   #share-breaks .ring.pinged,
   #share-breaks > div.popped,
   #slider.flashed #share-track,

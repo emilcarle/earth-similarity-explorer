@@ -5,8 +5,9 @@
   "SELECTION_MAX_VERTICES": 10000,
   "SLIDER_MIN_SHARE": 0.0001,
   "SLIDER_STEPS_PER_DECADE": 100,
-  "SELECTION_LEVEL_HEADER": "X-Selection-Level",
+  "SELECTION_LEVEL_HEADER": "Selection-Level",
   "SLIDER_BREAKS_HEADER": "Slider-Breaks",
   "CLOUD_EXPLAINED_VARIANCE_HEADER": "Explained-Variance",
-  "QUERY_HEADER": "Query"
+  "QUERY_HEADER": "Query",
+  "BODY_HASH_HEADER": "x-amz-content-sha256"
 }

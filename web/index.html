@@ -144,11 +144,23 @@
       </button>
     </div>
 
+    <!-- Shown in place of the page when the area's release files can't be reached -->
+    <dialog id="unavailable" class="panel" aria-labelledby="unavailable-heading">
+      <h2 id="unavailable-heading">Not available right now</h2>
+      <p>
+        The explorer can't be reached. It may be paused after unusual traffic, so please
+        try again later.
+      </p>
+    </dialog>
+
     <!-- The sources whose licenses require naming them wherever their data is shown -->
     <p id="attribution">
       Imagery: <a href="https://cloudless.eox.at">EOxCloudless</a> by EOX IT
       Services GmbH (contains modified Copernicus Sentinel data 2024) ·
-      Embeddings: AlphaEarth Foundations, Google and Google DeepMind ·
+      Embeddings: AlphaEarth Foundations Satellite Embedding dataset, produced by Google
+      and Google DeepMind,
+      <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, compressed
+      into a codebook ·
       Boundary: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>
       contributors
     </p>

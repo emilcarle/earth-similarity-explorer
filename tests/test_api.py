@@ -17,6 +17,7 @@ from earth_similarity_explorer.pipeline.stages.release import (
     pack_code_ids,
 )
 from earth_similarity_explorer.settings import (
+    BODY_HASH_HEADER,
     CLOUD_EXPLAINED_VARIANCE_HEADER,
     CODE_TILES_DIR,
     CODEBOOK_BIN_FILE,
@@ -30,6 +31,7 @@ from earth_similarity_explorer.settings import (
     SELECTION_LEVEL_HEADER,
     SELECTION_MAX_BODY_BYTES,
     SELECTION_MAX_POLYGONS,
+    SITE_ORIGIN,
     SLIDER_BREAKS_HEADER,
     SLIDER_DTYPE,
 )
@@ -118,6 +120,40 @@ def test_health_lists_each_loaded_area_with_its_codebook_size(
     assert response.json() == {
         "status": "ok",
         "areas": {"test": {"stage1_codes": 3, "stage2_codes": 2}},
+    }
+
+
+def test_the_site_may_send_searches_with_the_body_hash_and_read_their_headers(
+    client: TestClient,
+) -> None:
+    """The site's origin may post the body hash and read the API's response headers."""
+    # The browser first asks whether the site may post JSON with the body hash
+    preflight: Response = client.options(
+        url="/areas/test/similar",
+        headers={
+            "Origin": SITE_ORIGIN,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": f"content-type, {BODY_HASH_HEADER}",
+        },
+    )
+    # The browser then lets the page read the headers that the answer exposes
+    response: Response = client.post(
+        url="/areas/test/similar",
+        headers={"Origin": SITE_ORIGIN},
+        json={
+            "type": "MultiPolygon",
+            "coordinates": [[[[10, 0], [20, 0], [20, 10], [10, 10], [10, 0]]]],
+        },
+    )
+
+    assert preflight.status_code == 200
+    assert preflight.headers["access-control-allow-origin"] == SITE_ORIGIN
+    assert response.headers["access-control-allow-origin"] == SITE_ORIGIN
+    assert set(response.headers["access-control-expose-headers"].split(", ")) == {
+        SELECTION_LEVEL_HEADER,
+        SLIDER_BREAKS_HEADER,
+        QUERY_HEADER,
+        CLOUD_EXPLAINED_VARIANCE_HEADER,
     }
 
 

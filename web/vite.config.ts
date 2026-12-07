@@ -1,7 +1,10 @@
 import sirv from "sirv";
 import { defineConfig } from "vite";
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
+  // GitHub Pages serves the published page below the repository's name. The build and
+  // its preview run in production mode, the dev server in development mode.
+  base: mode === "production" ? "/earth-similarity-explorer/" : "/",
   plugins: [
     {
       // The dev server serves the pipeline's release folders at /release/<area>/..., the
@@ -34,4 +37,4 @@ export default defineConfig({
       },
     },
   },
-});
+}));

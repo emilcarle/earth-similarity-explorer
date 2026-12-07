@@ -16,6 +16,7 @@ import {
   fetchSelectionSearch,
   type Scores,
   type SearchResult,
+  wakeApi,
 } from "./api";
 import { TileCache } from "./cache";
 import { createPositionTexture, getCloudPlace } from "./cloud";
@@ -49,6 +50,7 @@ import {
   showSmallScreenNote,
   showToast,
   showTool,
+  showUnavailableNote,
   showView,
   type Tool,
 } from "./controls";
@@ -68,7 +70,7 @@ import {
   chooseCloudLevel,
   type SelectionShape,
 } from "./points";
-import { fetchReleaseMetadata } from "./release";
+import { fetchReleaseMetadata, type ReleaseMetadata } from "./release";
 import {
   areaViewState,
   type Bounds,
@@ -270,6 +272,8 @@ function clock(): number {
 
 /** Load the area's release, draw the imagery and code tiles in view, search on every selection, and move between the map and the cloud of the selection or the view. */
 async function main(): Promise<void> {
+  // The search API may need a cold start, which runs while the area loads
+  wakeApi();
   // A small screen, or one without a mouse or trackpad, gets a note first that the page is
   // made for desktop browsers. The area loads behind it.
   if (
@@ -282,7 +286,14 @@ async function main(): Promise<void> {
   // The cloud's axis labels are drawn on the GPU in the page's font for numbers, which
   // must be loaded first
   await document.fonts.load(`${CLOUD_AXIS_LABEL_SIZE_PX}px ${CLOUD_AXIS_FONT}`);
-  const metadata = await fetchReleaseMetadata(AREA_ID);
+  // Without its release the area can't be shown, so a note takes the page's place
+  let metadata: ReleaseMetadata;
+  try {
+    metadata = await fetchReleaseMetadata(AREA_ID);
+  } catch {
+    showUnavailableNote();
+    return;
+  }
   const projection = createProjection(metadata);
   const rasterBounds = sceneBounds(metadata);
   // The coarsest level's tiles stay loaded, so a missing tile always has a stand-in
@@ -1293,6 +1304,9 @@ async function main(): Promise<void> {
       query: result.query,
     };
     fadeStart = now;
+    // Keep drawing frames until the highlight has faded in. The first search has no
+    // previous one fading out, which would keep the frames coming otherwise.
+    fadesUntil = Math.max(fadesUntil, now + HIGHLIGHT_FADE_S);
     // The slider keeps its position, which now stands for this search's thresholds
     showReadout();
     showShareBreaks(listSliderBreaks(search.table), glideSlider, true);

@@ -472,6 +472,11 @@ export function showSmallScreenNote(): void {
   note.showModal();
 }
 
+/** Show the note that the area can't be loaded, in place of the page. */
+export function showUnavailableNote(): void {
+  getElement<HTMLDialogElement>("unavailable").showModal();
+}
+
 // ABOUT
 
 /** Set up the about button, which opens and closes the about panel, fading it in and out. */

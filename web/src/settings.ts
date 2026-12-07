@@ -2,10 +2,12 @@
 import sharedSettings from "../../src/earth_similarity_explorer/shared_settings.json";
 
 // ADDRESSES
-// The dev server forwards this path to the search API (see vite.config.ts)
-export const API_URL = "/api";
-// The dev server serves each area's release folder below this path (see vite.config.ts)
-export const RELEASE_URL = "/release";
+// The search API and the folder that holds each area's release folder. The dev server
+// forwards /api to the local search API and serves the release folders at /release (see
+// vite.config.ts). A build for the published page takes both addresses from
+// .env.production.
+export const API_URL = import.meta.env.VITE_API_URL ?? "/api";
+export const RELEASE_URL = import.meta.env.VITE_RELEASE_URL ?? "/release";
 // The area the page shows
 export const AREA_ID = "upper-bavaria";
 
@@ -32,6 +34,9 @@ export const SLIDER_BREAKS_HEADER = sharedSettings.SLIDER_BREAKS_HEADER;
 export const QUERY_HEADER = sharedSettings.QUERY_HEADER;
 export const CLOUD_EXPLAINED_VARIANCE_HEADER =
   sharedSettings.CLOUD_EXPLAINED_VARIANCE_HEADER;
+// A request with a body carries the body's SHA-256 in this header, which CloudFront needs
+// to sign the request for the API
+export const BODY_HASH_HEADER = sharedSettings.BODY_HASH_HEADER;
 
 // CODE TILES
 // The page loads the coarsest pyramid level whose pixels appear at most this many screen
