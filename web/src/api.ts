@@ -2,6 +2,7 @@ import type { ReleaseMetadata } from "./release";
 import type { Selection } from "./selection";
 import {
   API_URL,
+  BODY_HASH_HEADER,
   CLOUD_EXPLAINED_VARIANCE_HEADER,
   QUERY_HEADER,
   SELECTION_LEVEL_HEADER,
@@ -34,11 +35,47 @@ export type CloudResult = {
   level: number;
 };
 
+/** Return the SHA-256 of a request body as lowercase hexadecimal. */
+async function hashBody(body: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(body),
+  );
+  return Array.from(new Uint8Array(digest), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
+/** Wake the search API without waiting, so a cold start overlaps the first look at the map. */
+export function wakeApi(): void {
+  fetch(`${API_URL}/health`).catch(() => {});
+}
+
 /** Send a request to the search API, and fail with its message if it answers with an error. */
-async function request(path: string, init?: RequestInit): Promise<Response> {
-  const response = await fetch(`${API_URL}${path}`, init);
-  // fetch only fails when the API can't be reached, so error statuses are checked here.
-  // FastAPI explains its own errors in the detail field of a JSON body.
+async function request(
+  path: string,
+  init: RequestInit = {},
+): Promise<Response> {
+  // A request with a body carries the body's SHA-256, since CloudFront signs the body too
+  const headers = new Headers(init.headers);
+  if (typeof init.body === "string") {
+    headers.set(BODY_HASH_HEADER, await hashBody(init.body));
+  }
+  // fetch fails when the API can't be reached, as when the kill switch has disabled
+  // CloudFront after unusual traffic
+  const response = await fetch(`${API_URL}${path}`, { ...init, headers }).catch(
+    () => {
+      throw new Error(
+        "The explorer can't be reached. It may be paused after unusual traffic, so please try again later.",
+      );
+    },
+  );
+  // Lambda refuses a request when every allowed copy of the API is busy
+  if (response.status === 429) {
+    throw new Error("The explorer is busy. Please try again in a moment.");
+  }
+  // Error statuses don't make fetch fail, so they are checked here. FastAPI explains its
+  // own errors in the detail field of a JSON body.
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     throw new Error(
