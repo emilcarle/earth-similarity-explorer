@@ -1,0 +1,135 @@
+name: Deploy
+
+# Deploys the search API to AWS and publishes the web page on GitHub Pages after every
+# merge to main. Each part is deployed only when its files changed.
+# Release files are not part of the pipeline.
+on:
+  push:
+    branches: [main]
+  # A button in the Actions tab deploys both parts by hand
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deployment at a time. A later merge waits for the running deployment instead of
+# stopping it halfway.
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  changes:
+    name: Changed parts
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      api: ${{ steps.filter.outputs.api }}
+      web: ${{ steps.filter.outputs.web }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # Compares main with the commit before the merge
+      - name: Find the changed parts
+        id: filter
+        uses: dorny/paths-filter@v4.0.3
+        with:
+          filters: |
+            api:
+              - Dockerfile
+              - pyproject.toml
+              - uv.lock
+              - src/earth_similarity_explorer/*.py
+              - src/earth_similarity_explorer/shared_settings.json
+              - src/earth_similarity_explorer/api/**
+              - infrastructure/template.yaml
+              - infrastructure/samconfig.toml
+              - infrastructure/deploy.sh
+            web:
+              - .node-version
+              - src/earth_similarity_explorer/shared_settings.json
+              - web/**
+
+  api:
+    name: Search API (AWS)
+    needs: changes
+    if: ${{ github.event_name == 'workflow_dispatch' || needs.changes.outputs.api == 'true' }}
+    # Builds the arm64 image natively
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      # Lets the job ask GitHub for the token that signs in to AWS
+      id-token: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install SAM CLI
+        uses: aws-actions/setup-sam@v3
+        with:
+          use-installer: true
+
+      - name: Sign in to AWS
+        uses: aws-actions/configure-aws-credentials@v6.3.2
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: eu-north-1
+          # Hide the account number in the public logs
+          mask-aws-account-id: true
+
+      - name: Build and deploy
+        run: infrastructure/deploy.sh --no-confirm-changeset
+
+  pages:
+    name: Web page (GitHub Pages)
+    needs: [changes, api]
+    # Runs after the API, also when the API had nothing to deploy, but not after the
+    # API failed
+    if: >-
+      ${{ !cancelled() && needs.changes.result == 'success' && needs.api.result != 'failure'
+      && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.web == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      # Lets the job publish to GitHub Pages, which checks the job's token
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install Node
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Building
+        working-directory: web
+        run: npm run build
+
+      - name: Upload the page
+        uses: actions/upload-pages-artifact@v5.0.0
+        with:
+          path: web/dist
+
+      - name: Publish the page
+        id: deployment
+        uses: actions/deploy-pages@v5.0.1

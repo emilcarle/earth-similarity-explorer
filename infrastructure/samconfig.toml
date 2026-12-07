@@ -17,3 +17,13 @@ capabilities = "CAPABILITY_IAM"
 confirm_changeset = true
 # A deployment without changes ends without an error
 fail_on_empty_changeset = false
+
+# The roles that let GitHub Actions deploy, deployed once with sam deploy --config-env github
+[github.global.parameters]
+stack_name = "earth-similarity-explorer-github"
+region = "eu-north-1"
+
+[github.deploy.parameters]
+template_file = "github.yaml"
+capabilities = "CAPABILITY_IAM"
+confirm_changeset = true
