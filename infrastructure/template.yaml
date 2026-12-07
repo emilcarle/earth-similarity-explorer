@@ -1,8 +1,12 @@
 # AWS infrastructure of the search API and the release files, as one CloudFormation
 # stack in eu-north-1.
 
-# Deploy from infrastructure/ with:
-#     sam deploy
+# Build the search API's image from the project root with:
+#     docker build --platform linux/arm64 --provenance=false -t earth-similarity-api .
+# Lambda refuses the extra provenance record that Docker adds to an image by default.
+# Then deploy from infrastructure/ with:
+#     sam deploy --image-repository <ImageRepositoryUri of the stack's outputs>
+# sam deploy pushes the local image to that repository before it updates the stack.
 
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
@@ -52,6 +56,43 @@ Resources:
         Rules:
           - ObjectOwnership: BucketOwnerEnforced
 
+  # SEARCH API
+
+  # The search API as a Lambda function that runs the image. Lambda starts a copy of the
+  # container per request that finds none free, up to the reserved concurrency.
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      PackageType: Image
+      # The local image, which sam deploy replaces by its address in the repository
+      ImageUri: earth-similarity-api:latest
+      Architectures:
+        - arm64
+      # Lambda gives a function CPU in proportion to its memory, a bit more than one
+      # vCPU at 2,048 MB
+      MemorySize: 2048
+      Timeout: 10
+      # Never more than five copies at once, which bounds the cost of a traffic spike
+      ReservedConcurrentExecutions: 5
+      Environment:
+        Variables:
+          RELEASE_URL: !Sub "s3://${ReleaseBucket}"
+      # The function's role may read the release bucket and write its own logs
+      Policies:
+        - S3ReadPolicy:
+            BucketName: !Ref ReleaseBucket
+      LoggingConfig:
+        LogGroup: !Ref ApiLogGroup
+      # Only signed requests reach the function through its URL
+      FunctionUrlConfig:
+        AuthType: AWS_IAM
+
+  # Logs of the search API, deleted after two weeks
+  ApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      RetentionInDays: 14
+
 Outputs:
   ImageRepositoryUri:
     Description: Address to push the search API's images to
@@ -59,3 +100,6 @@ Outputs:
   ReleaseBucketName:
     Description: Name of the bucket that holds the release files
     Value: !Ref ReleaseBucket
+  ApiFunctionUrl:
+    Description: Address of the search API, which answers only signed requests
+    Value: !GetAtt ApiFunctionUrl.FunctionUrl
