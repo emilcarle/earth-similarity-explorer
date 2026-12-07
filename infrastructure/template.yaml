@@ -220,6 +220,101 @@ Resources:
           AccessControlMaxAgeSec: 86400
           OriginOverride: true
 
+  # KILL SWITCH
+
+  # Fires when the search API is called more than 500 requests in five minutes means about 25 visitors at
+  # once or a bot. Five minutes is short enough that a bot at the concurrency cap runs
+  # for at most about ten minutes before the kill switch stops it.
+  ApiInvocationsAlarm:
+
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: The search API is called far more often than expected
+      Namespace: AWS/Lambda
+      MetricName: Invocations
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref ApiFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 500
+      ComparisonOperator: GreaterThanThreshold
+      # Five minutes without any request count as quiet, not as unknown
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref KillSwitchTopic
+
+  # Passes the alarm on to the kill switch. An email address added by manually.
+  KillSwitchTopic:
+    Type: AWS::SNS::Topic
+
+  # Stops the search API and the distribution. Restoring them is done by hand.
+  KillSwitchFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Runtime: python3.14
+      Architectures:
+        - arm64
+      Handler: index.handler
+      Timeout: 30
+      Environment:
+        Variables:
+          API_FUNCTION: !Ref ApiFunction
+          DISTRIBUTION_ID: !Ref Distribution
+      InlineCode: |
+        """Kill switch that stops the search API and its CloudFront distribution."""
+
+        import os
+
+        import boto3
+
+
+        def handler(event: dict, context: object) -> None:
+            """Refuse every request to the API and disable the distribution.
+
+            Args:
+                event: Notification from the alarm's topic (unused).
+                context: Lambda's information about the call (unused).
+            """
+            # Allow no copy of the API to run, so Lambda refuses every request
+            boto3.client("lambda").put_function_concurrency(
+                FunctionName=os.environ["API_FUNCTION"], ReservedConcurrentExecutions=0
+            )
+            # Disable the distribution, which needs its whole current configuration
+            cloudfront = boto3.client("cloudfront")
+            current = cloudfront.get_distribution_config(Id=os.environ["DISTRIBUTION_ID"])
+            current["DistributionConfig"]["Enabled"] = False
+            cloudfront.update_distribution(
+                Id=os.environ["DISTRIBUTION_ID"],
+                IfMatch=current["ETag"],
+                DistributionConfig=current["DistributionConfig"],
+            )
+      # The kill switch may change the API's concurrency and the distribution, nothing else
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: lambda:PutFunctionConcurrency
+              Resource: !GetAtt ApiFunction.Arn
+            - Effect: Allow
+              Action:
+                - cloudfront:GetDistributionConfig
+                - cloudfront:UpdateDistribution
+              Resource: !Sub "arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
+      LoggingConfig:
+        LogGroup: !Ref KillSwitchLogGroup
+      Events:
+        Alarm:
+          Type: SNS
+          Properties:
+            Topic: !Ref KillSwitchTopic
+
+  # Logs of the kill switch, deleted after two weeks
+  KillSwitchLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      RetentionInDays: 14
+
 Outputs:
   ImageRepositoryUri:
     Description: Address to push the search API's images to
@@ -233,3 +328,6 @@ Outputs:
   DistributionDomainName:
     Description: Public address of the search API (under /api) and the release files
     Value: !GetAtt Distribution.DomainName
+  KillSwitchTopicArn:
+    Description: Topic of the kill switch, which an email address can subscribe to
+    Value: !Ref KillSwitchTopic
