@@ -6,7 +6,7 @@ export type TileRequest<T> = {
   load: (signal: AbortSignal) => Promise<T>;
 };
 
-/** Tiles on the GPU, loaded when first needed and freed beyond a limit, the least recently needed first. */
+/** Tiles on the GPU, loaded when first needed. Beyond a limit, evict frees the least recently needed first. */
 export class TileCache<T extends { texture: Texture }> {
   // Loaded tiles by key, the least recently needed first (a Map keeps insertion order)
   readonly #tiles = new Map<string, T>();
@@ -68,7 +68,6 @@ export class TileCache<T extends { texture: Texture }> {
             return;
           }
           this.#tiles.set(key, loaded);
-          this.#evict();
           this.#onLoad(loaded);
         })
         .catch((error: unknown) => {
@@ -86,8 +85,8 @@ export class TileCache<T extends { texture: Texture }> {
     }
   }
 
-  /** Free the GPU memory of the least recently needed tiles beyond the limit. */
-  #evict(): void {
+  /** Free the GPU memory of the least recently needed tiles beyond the limit, except the tiles the view needs. */
+  evict(): void {
     for (const [key, tile] of this.#tiles) {
       if (this.#tiles.size <= this.#maxTiles) {
         break;

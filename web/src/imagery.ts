@@ -29,13 +29,13 @@ export type Projection = {
   toScene: (point: Point) => Point;
 };
 
-/** An imagery tile on the GPU, and when it arrived (seconds on the page's clock). */
+/** An imagery tile on the GPU, and from when it fades in (seconds on the page's clock, infinite until the page shows it). */
 export type ImageryTile = {
   z: number;
   x: number;
   y: number;
   texture: Texture;
-  loadedAt: number;
+  shownAt: number;
 };
 
 // One queue for all imagery requests of the page, which lets EOX_MAX_PARALLEL_REQUESTS run
@@ -229,7 +229,7 @@ export async function loadImageryTile(
   });
   texture.copyExternalImage({ image: bitmap });
   bitmap.close();
-  return { z, x, y, texture, loadedAt: performance.now() / 1000 };
+  return { z, x, y, texture, shownAt: Number.POSITIVE_INFINITY };
 }
 
 /** Download an imagery tile from EOX and return its pixels, to read the colour of single points. */

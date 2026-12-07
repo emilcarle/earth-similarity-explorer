@@ -45,8 +45,10 @@ export const MAX_CACHED_TILES = 48;
 // The page loads the tiles in view once the camera has rested this long. Loaded coarser
 // tiles stand in for the missing ones until then.
 export const TILE_LOAD_DELAY_MS = 300;
-// A tile that arrives fades in over its stand-in within this time
-export const TILE_FADE_S = 0.25;
+// The code and imagery tiles of a view wait for each other at most this long, then fade
+// in over their stand-ins together within TILE_FADE_S
+export const TILE_REVEAL_WAIT_MS = 1000;
+export const TILE_FADE_S = 0.4;
 // The score and position textures hold one texel per code in rows of this many codes
 export const CODE_TEXTURE_WIDTH = 4096;
 
