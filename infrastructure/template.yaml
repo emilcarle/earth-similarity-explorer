@@ -1,68 +1,11 @@
 # AWS infrastructure of the search API and the release files, as one CloudFormation
-# stack in eu-central-1.
+# stack in eu-north-1.
 
 # Deploy from infrastructure/ with:
 #     sam deploy
-# The first deployment also names the address that receives the cost alerts with:
-#     sam deploy --parameter-overrides AlertEmail=<address>
-# Later deployments keep that address unless it is given again.
 
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
 Description: Search API and release files of the Earth Similarity Explorer
 
-Parameters:
-  AlertEmail:
-    Type: String
-    Description: Email address that receives the cost alerts
-    NoEcho: true
-
 Resources:
-  # COST GUARDRAILS
-  # Monthly budget which emails at each threshold of actual costs.
-  CostBudget:
-    Type: AWS::Budgets::Budget
-    Properties:
-      Budget:
-        BudgetName: !Sub "${AWS::StackName}-monthly-costs"
-        BudgetType: COST
-        TimeUnit: MONTHLY
-        BudgetLimit:
-          Amount: 10
-          Unit: USD
-        CostTypes:
-          # Count credit usage as well, so that the budget is not exceeded by credits. 
-          IncludeCredit: false
-      NotificationsWithSubscribers:
-        - Notification:
-            NotificationType: ACTUAL
-            ComparisonOperator: GREATER_THAN
-            ThresholdType: ABSOLUTE_VALUE
-            Threshold: 1
-          Subscribers:
-            - SubscriptionType: EMAIL
-              Address: !Ref AlertEmail
-        - Notification:
-            NotificationType: ACTUAL
-            ComparisonOperator: GREATER_THAN
-            ThresholdType: ABSOLUTE_VALUE
-            Threshold: 2
-          Subscribers:
-            - SubscriptionType: EMAIL
-              Address: !Ref AlertEmail
-        - Notification:
-            NotificationType: ACTUAL
-            ComparisonOperator: GREATER_THAN
-            ThresholdType: ABSOLUTE_VALUE
-            Threshold: 5
-          Subscribers:
-            - SubscriptionType: EMAIL
-              Address: !Ref AlertEmail
-        - Notification:
-            NotificationType: ACTUAL
-            ComparisonOperator: GREATER_THAN
-            ThresholdType: ABSOLUTE_VALUE
-            Threshold: 10
-          Subscribers:
-            - SubscriptionType: EMAIL
-              Address: !Ref AlertEmail
