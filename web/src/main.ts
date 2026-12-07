@@ -46,6 +46,7 @@ import {
   showSelectSimilar,
   showShareBreaks,
   showShareReadout,
+  showSmallScreenNote,
   showToast,
   showTool,
   showView,
@@ -133,8 +134,9 @@ import {
   SELECTION_LABEL_MAX,
   SLIDER_GLIDE_MS,
   SLIDER_SHARE_POSITIONS,
+  SMALL_SCREEN_WIDTH_PX,
   TILE_FADE_S,
-  TILE_LOAD_INTERVAL_MS,
+  TILE_LOAD_DELAY_MS,
   TRANSITION_BURST_PX,
   TRANSITION_MIN_FLOAT_S,
   TRANSITION_RETURN_S,
@@ -267,6 +269,15 @@ function clock(): number {
 
 /** Load the area's release, draw the imagery and code tiles in view, search on every selection, and move between the map and the cloud of the selection or the view. */
 async function main(): Promise<void> {
+  // A small screen, or one without a mouse or trackpad, gets a note first that the page is
+  // made for desktop browsers. The area loads behind it.
+  if (
+    window.matchMedia(
+      `(width < ${SMALL_SCREEN_WIDTH_PX}px), not (any-pointer: fine)`,
+    ).matches
+  ) {
+    showSmallScreenNote();
+  }
   // The cloud's axis labels are drawn on the GPU in the page's font for numbers, which
   // must be loaded first
   await document.fonts.load(`${CLOUD_AXIS_LABEL_SIZE_PX}px ${CLOUD_AXIS_FONT}`);
@@ -354,10 +365,8 @@ async function main(): Promise<void> {
   let emptyTiles: [number, number][] = [];
   let imageryZoom = 0;
   let neededImageryTiles: [number, number][] = [];
-  // Tiles load at most every TILE_LOAD_INTERVAL_MS while the view moves, and the last
-  // load waits for its turn
+  // Tiles load once the camera has rested for TILE_LOAD_DELAY_MS
   let loadTimer: number | undefined;
-  let lastLoad = 0;
   // The time until which newly loaded tiles fade in over their stand-ins
   let fadesUntil = 0;
   let view: Bounds = rasterBounds;
@@ -1159,7 +1168,7 @@ async function main(): Promise<void> {
     );
   }
 
-  /** Find the tiles a new view needs, redraw at once with those loaded and load the others, at most every TILE_LOAD_INTERVAL_MS while the view moves. */
+  /** Find the tiles a new view needs, redraw at once with those loaded and load the others once the camera rests. */
   function showViewport(newViewport: Viewport): void {
     // The cloud's camera orbits around the cloud, which needs no tiles, and a switch keeps
     // the map's view it started from or returns to
@@ -1170,17 +1179,10 @@ async function main(): Promise<void> {
     // Redraw in the same frame as the camera, so the mask covers every part of the area
     // that comes into view, with stand-ins until the tiles load
     render();
-    // Loading during a zoom, and not only after it, brings the levels in between, so the
-    // stand-ins are seldom much coarser than the tiles they stand in for
+    // Each camera move restarts the wait, so a zoom or pan loads only the tiles of the view
+    // it ends in and not those of the levels and places it passes
     window.clearTimeout(loadTimer);
-    const wait = lastLoad + TILE_LOAD_INTERVAL_MS - performance.now();
-    loadTimer = window.setTimeout(
-      () => {
-        lastLoad = performance.now();
-        loadTiles();
-      },
-      Math.max(wait, 0),
-    );
+    loadTimer = window.setTimeout(loadTiles, TILE_LOAD_DELAY_MS);
   }
 
   /** Load the missing tiles the view needs, with the coarsest code tiles and the backdrop, and stop loading the others. */

@@ -459,6 +459,19 @@ export function initSearch(onPick: (category: string) => void): void {
   });
 }
 
+// SMALL SCREENS
+
+/** Show the note that the page is made for desktop browsers. It covers the page until the visitor goes on. */
+export function showSmallScreenNote(): void {
+  const note = getElement<HTMLDialogElement>("small-screen");
+  document.body.dataset.smallScreen = "true";
+  getElement("small-screen-continue").addEventListener("click", () =>
+    note.close(),
+  );
+  // A modal dialog keeps clicks and keys from the page behind it, and Escape closes it
+  note.showModal();
+}
+
 // ABOUT
 
 /** Set up the about button, which opens and closes the about panel, fading it in and out. */

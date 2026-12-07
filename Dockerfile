@@ -3,6 +3,8 @@
 # Build and run from the project root with
 #     docker build --platform linux/arm64 -t earth-similarity-api .
 #     docker run --rm -p 8080:8080 -v "$PWD/data/release:/app/data/release:ro" earth-similarity-api
+# and point the web page's dev server at it by starting it in web/ with
+#     API_PORT=8080 npm run dev
 
 # BUILD STAGE
 # Installs the API's packages and the project into a virtual environment with uv

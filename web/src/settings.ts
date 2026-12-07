@@ -42,9 +42,9 @@ export const MAX_TILE_PIXEL_WIDTH_PX = 0.5;
 export const MAX_TILE_PIXELS_PER_AXIS = 4;
 // Loaded code tiles kept on the GPU (about 1 MB each). The least recently needed go first.
 export const MAX_CACHED_TILES = 48;
-// While the camera moves, the page loads the tiles in view at most this often, so a pan
-// doesn't load every tile it passes but a zoom loads the levels on its way
-export const TILE_LOAD_INTERVAL_MS = 120;
+// The page loads the tiles in view once the camera has rested this long. Loaded coarser
+// tiles stand in for the missing ones until then.
+export const TILE_LOAD_DELAY_MS = 300;
 // A tile that arrives fades in over its stand-in within this time
 export const TILE_FADE_S = 0.25;
 // The score and position textures hold one texel per code in rows of this many codes
@@ -248,5 +248,8 @@ export const POLYGON_CURSOR = toCursor(
 );
 
 // PAGE ELEMENTS
+// Screens narrower than this, and screens without a mouse or trackpad, get a note at load
+// that the page is made for desktop browsers
+export const SMALL_SCREEN_WIDTH_PX = 900;
 // An error message stays this long above the dock, then fades
 export const TOAST_DURATION_MS = 5000;
