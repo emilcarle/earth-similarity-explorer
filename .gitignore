@@ -23,6 +23,9 @@ CLAUDE.md
 # Throwaway prototypes and notebooks
 spike/
 
+# Build output of sam build
+infrastructure/.aws-sam/
+
 # Packages of the web page, installed by npm from web/package-lock.json
 web/node_modules/
 # Screenshots Vitest takes of failed browser tests

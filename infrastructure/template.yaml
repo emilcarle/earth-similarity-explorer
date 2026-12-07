@@ -1,0 +1,333 @@
+# AWS infrastructure of the search API and the release files, as one CloudFormation
+# stack in eu-north-1.
+
+# Build and deploy from the project root with:
+#     infrastructure/deploy.sh
+
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Search API and release files of the Earth Similarity Explorer
+
+Resources:
+  # STORAGE
+
+  # Images of the search API, which Lambda can only run from ECR.
+  # The lifecycle rule deletes all but the newest three images.
+  ImageRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: earth-similarity-api
+      # Deleting the stack also deletes the images in the repository
+      EmptyOnDelete: true
+      LifecyclePolicy:
+        LifecyclePolicyText: |
+          {
+            "rules": [
+              {
+                "rulePriority": 1,
+                "description": "Keep the newest three images",
+                "selection": {
+                  "tagStatus": "any",
+                  "countType": "imageCountMoreThan",
+                  "countNumber": 3
+                },
+                "action": {"type": "expire"}
+              }
+            ]
+          }
+
+  # Release files of every area, read by the search API and by CloudFront.
+  # CloudFormation names the bucket, since bucket names are unique across all of AWS.
+  ReleaseBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      # Refuse every public access, so only granted roles and services read the files
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      # Permissions come from policies alone, never from access lists on single files
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+
+  # SEARCH API
+
+  # The search API as a Lambda function that runs the image. Lambda starts a copy of the
+  # container per request that finds none free, up to the reserved concurrency.
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    # sam build builds the image from the Dockerfile in the project root
+    Metadata:
+      DockerContext: ..
+      Dockerfile: Dockerfile
+      DockerTag: latest
+    Properties:
+      PackageType: Image
+      Architectures:
+        - arm64
+      # Lambda gives a function CPU in proportion to its memory, a bit more than one
+      # vCPU at 2,048 MB
+      MemorySize: 2048
+      Timeout: 10
+      # Never more than five copies at once, which bounds the cost of a traffic spike
+      ReservedConcurrentExecutions: 5
+      Environment:
+        Variables:
+          RELEASE_URL: !Sub "s3://${ReleaseBucket}"
+          # CloudFront sends the API's requests under /api, which the Lambda Web Adapter
+          # removes before it passes a request to the API
+          AWS_LWA_REMOVE_BASE_PATH: /api
+      # The function's role may read the release bucket and write its own logs
+      Policies:
+        - S3ReadPolicy:
+            BucketName: !Ref ReleaseBucket
+      LoggingConfig:
+        LogGroup: !Ref ApiLogGroup
+      # Only signed requests reach the function through its URL
+      FunctionUrlConfig:
+        AuthType: AWS_IAM
+
+  # Logs of the search API, deleted after two weeks
+  ApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      RetentionInDays: 14
+
+  # CLOUDFRONT
+
+  # The single public address of the search API and the release files. CloudFront keeps
+  # copies of the release files at its edge locations and passes API requests on.
+  Distribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: Search API and release files of the Earth Similarity Explorer
+        HttpVersion: http2and3
+        IPV6Enabled: true
+        # Edge locations in Europe and North America only, the cheapest beyond the free tier
+        PriceClass: PriceClass_100
+        Origins:
+          - Id: release
+            DomainName: !GetAtt ReleaseBucket.RegionalDomainName
+            OriginAccessControlId: !Ref ReleaseOriginAccessControl
+            # Left empty because origin access control replaces the older access identity
+            S3OriginConfig:
+              OriginAccessIdentity: ""
+          - Id: api
+            # The host name of the function URL, without its https:// and trailing slash
+            DomainName: !Select [2, !Split ["/", !GetAtt ApiFunctionUrl.FunctionUrl]]
+            OriginAccessControlId: !Ref ApiOriginAccessControl
+            CustomOriginConfig:
+              OriginProtocolPolicy: https-only
+        # Release files, cached at the edge locations
+        DefaultCacheBehavior:
+          TargetOriginId: release
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD, OPTIONS]
+          CachedMethods: [GET, HEAD]
+          Compress: true
+          # AWS's managed policy CachingOptimized
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
+          ResponseHeadersPolicyId: !Ref ReleaseCorsPolicy
+        CacheBehaviors:
+          # API requests, never cached and passed on with every header except Host, since
+          # the function URL only answers requests addressed to its own host name
+          - PathPattern: /api/*
+            TargetOriginId: api
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
+            CachedMethods: [GET, HEAD]
+            # AWS's managed policy CachingDisabled
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+            # AWS's managed policy AllViewerExceptHostHeader
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac
+
+  # CloudFront signs its requests to the bucket and to the function, which accept nothing
+  # else
+  ReleaseOriginAccessControl:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub "${AWS::StackName}-release"
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+  ApiOriginAccessControl:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub "${AWS::StackName}-api"
+        OriginAccessControlOriginType: lambda
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  # The bucket lets this distribution read its files and nobody else
+  ReleaseBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ReleaseBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource: !Sub "${ReleaseBucket.Arn}/*"
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub "arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
+
+  # The function lets this distribution call it through its URL and nobody else. A
+  # function URL needs both permissions.
+  ApiUrlPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ApiFunction
+      Action: lambda:InvokeFunctionUrl
+      FunctionUrlAuthType: AWS_IAM
+      Principal: cloudfront.amazonaws.com
+      SourceArn: !Sub "arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
+  ApiInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ApiFunction
+      Action: lambda:InvokeFunction
+      InvokedViaFunctionUrl: true
+      Principal: cloudfront.amazonaws.com
+      SourceArn: !Sub "arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
+
+  # The page on GitHub Pages may read the release files from another origin (CORS)
+  ReleaseCorsPolicy:
+    Type: AWS::CloudFront::ResponseHeadersPolicy
+    Properties:
+      ResponseHeadersPolicyConfig:
+        Name: !Sub "${AWS::StackName}-release-cors"
+        CorsConfig:
+          AccessControlAllowOrigins:
+            Items: [https://emilcarle.github.io]
+          AccessControlAllowMethods:
+            Items: [GET, HEAD]
+          # Range lets the page read part of a large file
+          AccessControlAllowHeaders:
+            Items: [Range]
+          AccessControlExposeHeaders:
+            Items: [ETag]
+          AccessControlAllowCredentials: false
+          AccessControlMaxAgeSec: 86400
+          OriginOverride: true
+
+  # KILL SWITCH
+
+  # Fires when the search API is called more than 500 requests in five minutes means about 25 visitors at
+  # once or a bot. Five minutes is short enough that a bot at the concurrency cap runs
+  # for at most about ten minutes before the kill switch stops it.
+  ApiInvocationsAlarm:
+
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: The search API is called far more often than expected
+      Namespace: AWS/Lambda
+      MetricName: Invocations
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref ApiFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 500
+      ComparisonOperator: GreaterThanThreshold
+      # Five minutes without any request count as quiet, not as unknown
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref KillSwitchTopic
+
+  # Passes the alarm on to the kill switch. An email address added by manually.
+  KillSwitchTopic:
+    Type: AWS::SNS::Topic
+
+  # Stops the search API and the distribution. Restoring them is done by hand.
+  KillSwitchFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Runtime: python3.14
+      Architectures:
+        - arm64
+      Handler: index.handler
+      Timeout: 30
+      Environment:
+        Variables:
+          API_FUNCTION: !Ref ApiFunction
+          DISTRIBUTION_ID: !Ref Distribution
+      InlineCode: |
+        """Kill switch that stops the search API and its CloudFront distribution."""
+
+        import os
+
+        import boto3
+
+
+        def handler(event: dict, context: object) -> None:
+            """Refuse every request to the API and disable the distribution.
+
+            Args:
+                event: Notification from the alarm's topic (unused).
+                context: Lambda's information about the call (unused).
+            """
+            # Allow no copy of the API to run, so Lambda refuses every request
+            boto3.client("lambda").put_function_concurrency(
+                FunctionName=os.environ["API_FUNCTION"], ReservedConcurrentExecutions=0
+            )
+            # Disable the distribution, which needs its whole current configuration
+            cloudfront = boto3.client("cloudfront")
+            current = cloudfront.get_distribution_config(Id=os.environ["DISTRIBUTION_ID"])
+            current["DistributionConfig"]["Enabled"] = False
+            cloudfront.update_distribution(
+                Id=os.environ["DISTRIBUTION_ID"],
+                IfMatch=current["ETag"],
+                DistributionConfig=current["DistributionConfig"],
+            )
+      # The kill switch may change the API's concurrency and the distribution, nothing else
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: lambda:PutFunctionConcurrency
+              Resource: !GetAtt ApiFunction.Arn
+            - Effect: Allow
+              Action:
+                - cloudfront:GetDistributionConfig
+                - cloudfront:UpdateDistribution
+              Resource: !Sub "arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
+      LoggingConfig:
+        LogGroup: !Ref KillSwitchLogGroup
+      Events:
+        Alarm:
+          Type: SNS
+          Properties:
+            Topic: !Ref KillSwitchTopic
+
+  # Logs of the kill switch, deleted after two weeks
+  KillSwitchLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      RetentionInDays: 14
+
+Outputs:
+  ImageRepositoryUri:
+    Description: Address to push the search API's images to
+    Value: !GetAtt ImageRepository.RepositoryUri
+  ReleaseBucketName:
+    Description: Name of the bucket that holds the release files
+    Value: !Ref ReleaseBucket
+  ApiFunctionUrl:
+    Description: Address of the search API, which answers only signed requests
+    Value: !GetAtt ApiFunctionUrl.FunctionUrl
+  DistributionDomainName:
+    Description: Public address of the search API (under /api) and the release files
+    Value: !GetAtt Distribution.DomainName
+  KillSwitchTopicArn:
+    Description: Topic of the kill switch, which an email address can subscribe to
+    Value: !Ref KillSwitchTopic

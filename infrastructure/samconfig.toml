@@ -1,0 +1,19 @@
+# Settings that sam build and sam deploy read when they run in infrastructure/
+# This file is public, so it holds no addresses or account numbers.
+version = 0.1
+
+[default.global.parameters]
+stack_name = "earth-similarity-explorer"
+region = "eu-north-1"
+
+[default.build.parameters]
+# Build the image with BuildKit, which the Dockerfile's cache mounts need
+use_buildkit = true
+
+[default.deploy.parameters]
+# Allow the stack to create roles for its functions
+capabilities = "CAPABILITY_IAM"
+# Show the planned changes and wait for a yes before applying them
+confirm_changeset = true
+# A deployment without changes ends without an error
+fail_on_empty_changeset = false
