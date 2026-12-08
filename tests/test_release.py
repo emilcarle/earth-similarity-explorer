@@ -11,6 +11,7 @@ from earth_similarity_explorer.pipeline.stages.release import (
     get_inverse_length_bytes,
     get_inverse_lengths,
     get_level_count,
+    get_release_size,
     get_score_bound,
     pack_code_ids,
     read_tile_codes,
@@ -18,6 +19,8 @@ from earth_similarity_explorer.pipeline.stages.release import (
 )
 from earth_similarity_explorer.settings import (
     CODE_TILE_SIZE_PX,
+    CODE_TILES_DIR,
+    CODEBOOK_BIN_FILE,
     CODEBOOK_DTYPE,
     CODES_NODATA,
     NO_CODE_ID,
@@ -75,6 +78,18 @@ def test_codebook_file_holds_the_stage1_means_then_the_stage2_codes(
 
     np.testing.assert_array_equal(actual=stored[:3], desired=stage1_means)
     np.testing.assert_array_equal(actual=stored[3:], desired=stage2_codes)
+
+
+def test_release_size_adds_up_the_codebook_and_every_code_tile(tmp_path: Path) -> None:
+    """The release size is the codebook file plus the code tiles of every level."""
+    (tmp_path / CODEBOOK_BIN_FILE).write_bytes(data=bytes(100))
+    for level, tile_bytes in [(0, 10), (1, 1)]:
+        (tmp_path / CODE_TILES_DIR / str(level)).mkdir(parents=True)
+        (tmp_path / CODE_TILES_DIR / str(level) / "0_0.png").write_bytes(
+            data=bytes(tile_bytes)
+        )
+
+    assert get_release_size(release_dir=tmp_path) == 111
 
 
 def test_inverse_lengths_are_one_over_the_length_of_each_pair() -> None:

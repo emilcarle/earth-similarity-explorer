@@ -27,6 +27,8 @@ export type ReleaseMetadata = {
   // A search's stage-1 and stage-2 scores lie between minus and plus these bounds
   stage1_score_bound: number;
   stage2_score_bound: number;
+  // Total size in bytes of the codebook file and the code tiles
+  size_bytes: number;
 };
 
 /** Return the address of the folder that holds an area's pinned release. */
