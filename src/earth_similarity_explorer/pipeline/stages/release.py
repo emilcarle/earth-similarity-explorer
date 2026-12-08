@@ -57,6 +57,7 @@ def build_metadata(
     inverse_length_max: float,
     stage1_score_bound: float,
     stage2_score_bound: float,
+    size_bytes: int,
 ) -> ReleaseMetadata:
     """Build the release metadata from the code raster and the codebook's values.
 
@@ -72,6 +73,7 @@ def build_metadata(
         inverse_length_max: Inverse length that the largest byte stands for.
         stage1_score_bound: Score bound of the stage-1 means.
         stage2_score_bound: Score bound of the stage-2 codes.
+        size_bytes: Total size in bytes of the codebook file and the code tiles.
 
     Returns:
         The release metadata (ReleaseMetadata).
@@ -93,7 +95,25 @@ def build_metadata(
             inverse_length_max=inverse_length_max,
             stage1_score_bound=stage1_score_bound,
             stage2_score_bound=stage2_score_bound,
+            size_bytes=size_bytes,
         )
+
+
+def get_release_size(release_dir: Path) -> int:
+    """Add up the sizes of a release's codebook file and code tiles.
+
+    Args:
+        release_dir: Folder of the release.
+
+    Returns:
+        Total size of the codebook file and the code tiles in bytes.
+    """
+    codebook_bytes: int = (release_dir / CODEBOOK_BIN_FILE).stat().st_size
+    tile_bytes: int = sum(
+        path.stat().st_size
+        for path in (release_dir / CODE_TILES_DIR).rglob(pattern="*.png")
+    )
+    return codebook_bytes + tile_bytes
 
 
 # CODEBOOK
@@ -406,6 +426,7 @@ def main() -> None:
         inverse_length_max=inverse_length_max,
         stage1_score_bound=get_score_bound(codes=stage1_means),
         stage2_score_bound=get_score_bound(codes=stage2_codes),
+        size_bytes=get_release_size(release_dir=out_dir),
     )
     (out_dir / RELEASE_METADATA_FILE).write_text(
         data=metadata.model_dump_json(), encoding="utf-8"
@@ -413,7 +434,7 @@ def main() -> None:
     print(
         f"Wrote the metadata, a codebook of {metadata.stage1_codes} stage-1 and "
         f"{metadata.stage2_codes} stage-2 codes and {sum(map(len, tiles))} code tiles "
-        f"on {level_count} levels to {out_dir}",
+        f"on {level_count} levels to {out_dir}, {metadata.size_bytes / 1e6:.0f} MB in all",
         flush=True,
     )
 

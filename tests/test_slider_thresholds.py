@@ -60,6 +60,7 @@ def build_metadata(tiles: list[list[tuple[int, int]]]) -> ReleaseMetadata:
         inverse_length_max=1.155,
         stage1_score_bound=1.0,
         stage2_score_bound=0.1,
+        size_bytes=1,
     )
 
 

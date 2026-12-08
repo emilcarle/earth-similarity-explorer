@@ -75,7 +75,8 @@ Resources:
       ReservedConcurrentExecutions: 5
       Environment:
         Variables:
-          RELEASE_URL: !Sub "s3://${ReleaseBucket}"
+          # The API fills in each area and its pinned release
+          RELEASE_URL: !Sub "s3://${ReleaseBucket}/areas/{area}/{release}"
           # CloudFront sends the API's requests under /api, which the Lambda Web Adapter
           # removes before it passes a request to the API
           AWS_LWA_REMOVE_BASE_PATH: /api

@@ -1,12 +1,11 @@
 import type { Device, Texture } from "@luma.gl/core";
 import { decode } from "fast-png";
 import type { Scores } from "./api";
-import type { ReleaseMetadata } from "./release";
+import { getReleaseUrl, type ReleaseMetadata } from "./release";
 import type { Bounds } from "./scene";
 import {
   MAX_TILE_PIXEL_WIDTH_PX,
   NO_CODE_ID,
-  RELEASE_URL,
   SCORE_LEVEL_MAX,
 } from "./settings";
 import { runInWorker } from "./workers";
@@ -150,7 +149,7 @@ export async function fetchCodeTile(
   signal?: AbortSignal,
 ): Promise<ArrayBuffer> {
   const response = await fetch(
-    `${RELEASE_URL}/${area}/codes/${getTileKey(level, col, row)}.png`,
+    `${getReleaseUrl(area)}/codes/${getTileKey(level, col, row)}.png`,
     { signal },
   );
   if (!response.ok) {

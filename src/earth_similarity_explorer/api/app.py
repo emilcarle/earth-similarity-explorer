@@ -1,8 +1,8 @@
 """Search API that scores an area's codes against a selection or a highlight.
 
-At start-up the API loads the release of every area in the release folder. It answers a
-selection of polygons or the highlight of an earlier search with the score of every code
-and the thresholds of the similarity slider. It answers a request for the cloud of a
+At start-up the API loads the pinned release of every area. It answers a selection of
+polygons or the highlight of an earlier search with the score of every code and the
+thresholds of the similarity slider. It answers a request for the cloud of a
 selection or a highlight with the cloud position of every code.
 
 Terms of the release are defined in shared, those of the search in api.search, those
@@ -13,7 +13,7 @@ Run from the project root with
     uv run uvicorn earth_similarity_explorer.api.app:app
 """
 
-from collections.abc import AsyncGenerator, Sequence
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
@@ -61,6 +61,7 @@ from earth_similarity_explorer.settings import (
     CODEBOOK_BIN_FILE,
     CODEBOOK_DTYPE,
     EMBEDDING_BANDS,
+    PINNED_RELEASES,
     QUERY_HEADER,
     RELEASE_METADATA_FILE,
     SELECTION_LEVEL_HEADER,
@@ -75,23 +76,25 @@ from earth_similarity_explorer.shared import ReleaseMetadata
 
 # RESPONSE MODELS
 class ReleaseSummary(BaseModel):
-    """Codebook size of one area's loaded release.
+    """Name and codebook size of one area's loaded release.
 
     Attributes:
+        release: Name of the pinned release.
         stage1_codes: Number of stage-1 codes (K1).
         stage2_codes: Number of stage-2 codes (K2).
     """
 
+    release: str
     stage1_codes: int
     stage2_codes: int
 
 
 class Health(BaseModel):
-    """Status of the API and the codebook size of each loaded area.
+    """Status of the API and the release of each loaded area.
 
     Attributes:
         status: The text ok while the API runs.
-        areas: Codebook size of each loaded area (dict from area ID to ReleaseSummary).
+        areas: Release of each loaded area (dict from area ID to ReleaseSummary).
     """
 
     status: str
@@ -205,21 +208,21 @@ def load_area(release: ObjectStore) -> LoadedArea:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
-    """Load the release of every area in the release storage before the first request.
+    """Load the pinned release of every area before the first request.
 
     Args:
         app: The API. It keeps the loaded areas in app.state.areas (dict from area ID to
             LoadedArea).
     """
-    # The folder that holds one release folder per area, on disk or in a bucket
+    # The address of a release folder on disk or in a bucket, with the area and the
+    # release left open
     release_url: str = ApiSettings().release_url
-    # One entry per area, keyed by the area id in the release folder's name
-    area_ids: Sequence[str] = obstore.list_with_delimiter(
-        store=from_url(url=release_url)
-    )["common_prefixes"]
+    # Load each area from the folder of its pinned release
     areas: dict[str, LoadedArea] = {
-        area_id: load_area(release=from_url(url=f"{release_url}/{area_id}"))
-        for area_id in sorted(area_ids)
+        area_id: load_area(
+            release=from_url(url=release_url.format(area=area_id, release=release))
+        )
+        for area_id, release in PINNED_RELEASES.items()
     }
     app.state.areas = areas
     # The API answers requests while the lifespan waits
@@ -515,17 +518,18 @@ def build_cloud_response(loaded: LoadedArea, pairs: CodePairs, level: int) -> Re
 # ENDPOINTS
 @app.get(path="/health")
 def health() -> Health:
-    """Report that the API runs and the codebook size of each loaded area.
+    """Report that the API runs and the release of each loaded area.
 
     \f
 
     Returns:
-        Status of the API and the codebook size of each loaded area (Health).
+        Status of the API and the release of each loaded area (Health).
     """
     return Health(
         status="ok",
         areas={
             area: ReleaseSummary(
+                release=PINNED_RELEASES[area],
                 stage1_codes=loaded.metadata.stage1_codes,
                 stage2_codes=loaded.metadata.stage2_codes,
             )

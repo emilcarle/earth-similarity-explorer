@@ -70,6 +70,21 @@ jobs:
         with:
           persist-credentials: false
 
+      # Deploy only when every pinned release is in the bucket, since the API and the page
+      # would otherwise look for files that aren't there. The page's own release address
+      # is asked, through CloudFront. A failed check also stops the page job.
+      - name: Check the pinned releases
+        run: |
+          template=$(sed -n 's/^VITE_RELEASE_URL=//p' web/.env.production)
+          jq --raw-output '.PINNED_RELEASES | to_entries[] | "\(.key) \(.value)"' \
+            src/earth_similarity_explorer/shared_settings.json |
+            while read -r area release; do
+              url=$(echo "$template" | sed "s/{area}/$area/; s/{release}/$release/")
+              curl --fail --silent --head --output /dev/null "$url/metadata.json" ||
+                { echo "No release at $url, so run infrastructure/publish.sh $area"; exit 1; }
+              echo "Found $url"
+            done
+
       - name: Install SAM CLI
         uses: aws-actions/setup-sam@v3
         with:

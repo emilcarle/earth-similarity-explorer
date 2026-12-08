@@ -52,7 +52,8 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
         y 10–20  (0, 0)   (1, 1)
         y 0–10     ·      (2, 0)
 
-    Every pixel has the inverse length byte 12.
+    Every pixel has the inverse length byte 12. The API serves the area's release v1,
+    which lies in tmp_path/test/v1.
 
     Yields:
         Test client of the running API (TestClient).
@@ -77,9 +78,10 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
         inverse_length_max=1.1,
         stage1_score_bound=1.0,
         stage2_score_bound=0.1,
+        size_bytes=1,
     )
-    release_dir: Path = tmp_path / "test"
-    release_dir.mkdir()
+    release_dir: Path = tmp_path / "test" / "v1"
+    release_dir.mkdir(parents=True)
     (release_dir / CODEBOOK_BIN_FILE).write_bytes(
         data=codebook.astype(dtype=CODEBOOK_DTYPE).tobytes()
     )
@@ -103,23 +105,27 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
         )
     )
 
-    # The lifespan loads the releases from tmp_path instead of data/release
-    monkeypatch.setenv(name="RELEASE_URL", value=tmp_path.as_uri())
+    # The lifespan loads the pinned release of the test area from tmp_path instead of
+    # the pinned releases from data/release
+    monkeypatch.setattr(target=app_module, name="PINNED_RELEASES", value={"test": "v1"})
+    monkeypatch.setenv(
+        name="RELEASE_URL", value=f"{tmp_path.as_uri()}/{{area}}/{{release}}"
+    )
     # Entering the with block runs the lifespan, leaving it shuts the API down
     with TestClient(app=app_module.app) as test_client:
         yield test_client
 
 
 # TESTS
-def test_health_lists_each_loaded_area_with_its_codebook_size(
+def test_health_lists_each_loaded_area_with_its_release_and_codebook_size(
     client: TestClient,
 ) -> None:
-    """The health check reports ok and the number of codes per stage of every area."""
+    """The health check reports ok and every area's pinned release and codebook size."""
     response: Response = client.get(url="/health")
 
     assert response.json() == {
         "status": "ok",
-        "areas": {"test": {"stage1_codes": 3, "stage2_codes": 2}},
+        "areas": {"test": {"release": "v1", "stage1_codes": 3, "stage2_codes": 2}},
     }
 
 

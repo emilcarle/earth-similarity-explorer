@@ -1,4 +1,4 @@
-import { RELEASE_URL } from "./settings";
+import { PINNED_RELEASES, RELEASE_URL } from "./settings";
 
 /** What metadata.json says about an area's release, with the same fields as ReleaseMetadata in the Python package. */
 export type ReleaseMetadata = {
@@ -27,13 +27,28 @@ export type ReleaseMetadata = {
   // A search's stage-1 and stage-2 scores lie between minus and plus these bounds
   stage1_score_bound: number;
   stage2_score_bound: number;
+  // Total size in bytes of the codebook file and the code tiles
+  size_bytes: number;
 };
+
+/** Return the address of the folder that holds an area's pinned release. */
+export function getReleaseUrl(area: string): string {
+  const release = PINNED_RELEASES[area];
+  if (release === undefined) {
+    throw new Error(`No release of ${area} is pinned`);
+  }
+  // A template may leave out the release name, as the dev server's does
+  return RELEASE_URL.replaceAll("{area}", area).replaceAll(
+    "{release}",
+    release,
+  );
+}
 
 /** Load an area's release metadata. */
 export async function fetchReleaseMetadata(
   area: string,
 ): Promise<ReleaseMetadata> {
-  const response = await fetch(`${RELEASE_URL}/${area}/metadata.json`);
+  const response = await fetch(`${getReleaseUrl(area)}/metadata.json`);
   // fetch only fails when the server can't be reached, so error statuses are checked here
   if (!response.ok) {
     throw new Error(`The release of ${area} answered ${response.status}`);
