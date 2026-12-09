@@ -4,11 +4,13 @@ At start-up the API loads the pinned release of every area. It answers a selecti
 polygons or the highlight of an earlier search with the score of every code and the
 thresholds of the similarity slider. It answers a request for the cloud of a
 selection, with or without the query of a search, with the cloud position of every
-code.
+code. It answers a request for the information on a pixel with the pixel's most
+probable classes.
 
 Terms of the release are defined in shared, those of the search in api.search, those
 of the slider and the class marks in api.thresholds, those of the selection in
-api.selection and those of the cloud in api.cloud.
+api.selection, those of the cloud in api.cloud and those of the class probabilities in
+api.classes.
 
 Run from the project root with
     uv run uvicorn earth_similarity_explorer.api.app:app
@@ -18,14 +20,16 @@ import json
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from typing import Annotated
 
 import numpy as np
 import obstore
-from fastapi import FastAPI, HTTPException, Response, status
+from fastapi import FastAPI, HTTPException, Query, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from obstore.store import ObjectStore, from_url
 from pydantic import BaseModel, ConfigDict, Field
 
+from earth_similarity_explorer.api.classes import get_class_probabilities
 from earth_similarity_explorer.api.cloud import (
     PCA,
     CloudPositions,
@@ -60,6 +64,7 @@ from earth_similarity_explorer.api.thresholds import (
     read_code_pixel_counts,
     read_labelled_pixels,
 )
+from earth_similarity_explorer.api.tiles import decode_inverse_lengths, split_code_ids
 from earth_similarity_explorer.settings import (
     AREA_STATISTICS_BIN_FILE,
     AREA_STATISTICS_DTYPE,
@@ -73,7 +78,10 @@ from earth_similarity_explorer.settings import (
     CODEBOOK_BIN_FILE,
     CODEBOOK_DTYPE,
     EMBEDDING_BANDS,
+    IMMUTABLE_CACHE_CONTROL,
+    INVERSE_LENGTH_BYTE_MAX,
     PINNED_RELEASES,
+    PIXEL_INFO_CLASS_COUNT,
     QUERY_HEADER,
     RELEASE_LABELS_FILE,
     RELEASE_METADATA_FILE,
@@ -121,6 +129,29 @@ class Health(BaseModel):
 
     status: str
     areas: dict[str, ReleaseSummary]
+
+
+class ClassProbability(BaseModel):
+    """A class and its class probability for a pixel.
+
+    Attributes:
+        key: The class's key.
+        probability: The class probability, rounded to three decimals.
+    """
+
+    key: str
+    probability: float
+
+
+class PixelInfo(BaseModel):
+    """Information on a pixel, which depends only on its codes and inverse length.
+
+    Attributes:
+        classes: The PIXEL_INFO_CLASS_COUNT most probable classes of the pixel, most
+            probable first (list of ClassProbability).
+    """
+
+    classes: list[ClassProbability]
 
 
 # REQUEST MODELS
@@ -350,6 +381,23 @@ def get_area(area: str) -> LoadedArea:
             status_code=status.HTTP_404_NOT_FOUND, detail=f"Unknown area: {area}"
         )
     return loaded
+
+
+def check_release(area: str, release: str) -> None:
+    """Refuse a request for a release of an area that the API doesn't serve.
+
+    Args:
+        area: ID of a loaded area.
+        release: Name of the release that the request is for.
+
+    Raises:
+        HTTPException: 404 if the release isn't the area's pinned release.
+    """
+    if release != PINNED_RELEASES[area]:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Unknown release of {area}: {release}",
+        )
 
 
 def read_selection(
@@ -879,4 +927,78 @@ def cloud(area: str, cloud_selection: CloudSelection) -> Response:
         ),
         level=level,
         query_vector=query_vector,
+    )
+
+
+@app.get(path="/areas/{area}/pixel-info")
+def pixel_info(
+    area: str,
+    release: str,
+    packed_id: Annotated[int, Query(ge=0)],
+    inverse_length_byte: Annotated[int, Query(ge=0, le=INVERSE_LENGTH_BYTE_MAX)],
+    response: Response,
+) -> PixelInfo:
+    """Give the information on a pixel of an area, such as its most probable classes.
+
+    The pixel is given by its packed ID and inverse length byte, as a code tile holds
+    them. The answer may be cached for good, since it depends only on the pixel's codes,
+    its inverse length and the release.
+
+    \f
+
+    Args:
+        area: ID of a loaded area.
+        release: Name of the area's pinned release.
+        packed_id: Packed ID of the pixel.
+        inverse_length_byte: Inverse length byte of the pixel.
+        response: The response, whose headers the function sets.
+
+    Returns:
+        The information on the pixel (PixelInfo).
+
+    Raises:
+        HTTPException: 404 if the area isn't loaded or the release isn't the pinned
+            one, and 422 if the packed ID holds no code pair of the area.
+    """
+    loaded: LoadedArea = get_area(area=area)
+    check_release(area=area, release=release)
+    # Split the packed ID into the pixel's two codes
+    stage1_code, stage2_code = split_code_ids(
+        packed_ids=np.array(object=packed_id), stage2_bits=loaded.metadata.stage2_bits
+    )
+    # Refuse codes beyond the codebook, which also covers NO_CODE_ID
+    if (
+        stage1_code >= loaded.metadata.stage1_codes
+        or stage2_code >= loaded.metadata.stage2_codes
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="The packed ID holds no code pair of the area",
+        )
+    # Calculate the pixel's approximation from its two codes and its inverse length (64)
+    approximation: np.ndarray = (
+        loaded.stage1_means[stage1_code] + loaded.stage2_codes[stage2_code]
+    ) * decode_inverse_lengths(
+        inverse_length_bytes=np.array(object=inverse_length_byte),
+        metadata=loaded.metadata,
+    )
+    probabilities: np.ndarray = get_class_probabilities(
+        class_signatures=loaded.class_signatures,
+        classes=loaded.labels.classes,
+        approximation=approximation,
+    )
+    # Keep the most probable classes, most probable first (the lower class ID first
+    # among equal probabilities)
+    most_probable: np.ndarray = np.argsort(a=-probabilities, kind="stable")[
+        :PIXEL_INFO_CLASS_COUNT
+    ]
+    response.headers["Cache-Control"] = IMMUTABLE_CACHE_CONTROL
+    return PixelInfo(
+        classes=[
+            ClassProbability(
+                key=loaded.labels.classes[class_id].key,
+                probability=round(float(probabilities[class_id]), ndigits=3),
+            )
+            for class_id in most_probable
+        ]
     )

@@ -32,10 +32,12 @@ from earth_similarity_explorer.settings import (
     CODEBOOK_DTYPE,
     CODES_NODATA,
     EMBEDDING_BANDS,
+    IMMUTABLE_CACHE_CONTROL,
     LABELLED_PIXEL_CLASSES_DTYPE,
     LABELLED_PIXEL_CLASSES_FILE,
     LABELLED_PIXELS_DTYPE,
     LABELLED_PIXELS_FILE,
+    NO_CODE_ID,
     POSITION_DTYPE,
     QUERY_HEADER,
     RELEASE_LABELS_FILE,
@@ -77,9 +79,10 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
     tile's pixels at level 0. The area's three pixels are also its labelled pixels. In
     the one label set, class 0 (key test-set:W) holds the pixel (2, 0) and class 1 (key
     test-set:R) the other two. The mean of class W points west and the mean of class R
-    points east. The area statistics have the mean 0 and the covariance I,
-    so a selection's signature points along the selection's mean. The API serves the
-    area's release v1, which lies in tmp_path/test/v1.
+    points east. The probability of W rises from 0 to 1 between the scores -1 and 1,
+    and that of R stays at 0.5. The area statistics have the mean 0 and the covariance
+    I, so a selection's signature points along the selection's mean. The API serves
+    the area's release v1, which lies in tmp_path/test/v1.
 
     Yields:
         Test client of the running API (TestClient).
@@ -171,10 +174,15 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
                 pixels=pixels,
                 best_f1=1.0,
                 threshold=0.0,
-                curve_scores=[0.0],
-                curve_probabilities=[1.0],
+                curve_scores=curve_scores,
+                curve_probabilities=curve_probabilities,
             )
-            for code, pixels in [("W", 1), ("R", 2)]
+            # The probability of W rises from 0 to 1 between the scores -1 and 1, and
+            # that of R stays at 0.5
+            for code, pixels, curve_scores, curve_probabilities in [
+                ("W", 1, [-1.0, 1.0], [0.0, 1.0]),
+                ("R", 2, [0.0], [0.5]),
+            ]
         ],
     )
     (release_dir / RELEASE_LABELS_FILE).write_text(
@@ -632,3 +640,58 @@ def test_cloud_refuses_selections_with_fewer_code_pairs_than_the_minimum(
     )
 
     assert response.status_code == 422
+
+
+@pytest.mark.parametrize(
+    argnames=("packed_id", "expected_keys", "w_score"),
+    argvalues=[
+        # The pixel (2, 0) points west, so W comes first
+        (4, ["test-set:W", "test-set:R"], 0.9 * INVERSE_LENGTH),
+        # The pixel (0, 0) points east, so R comes first
+        (0, ["test-set:R", "test-set:W"], -1.1 * INVERSE_LENGTH),
+    ],
+)
+def test_pixel_info_lists_the_classes_by_their_probability_for_the_pixel(
+    client: TestClient, packed_id: int, expected_keys: list[str], w_score: float
+) -> None:
+    """Pixel info ranks the classes by the curves at the pixel's scores, for good."""
+    response: Response = client.get(
+        url="/areas/test/pixel-info",
+        params={"release": "v1", "packed_id": packed_id, "inverse_length_byte": 12},
+    )
+
+    # W's signature points west, so W's score is the pixel's length towards the west
+    expected_probabilities: dict[str, float] = {
+        "test-set:W": round(max(0.0, (w_score + 1) / 2), ndigits=3),
+        "test-set:R": 0.5,
+    }
+    assert response.json()["classes"] == [
+        {"key": key, "probability": expected_probabilities[key]}
+        for key in expected_keys
+    ]
+    assert response.headers["Cache-Control"] == IMMUTABLE_CACHE_CONTROL
+
+
+@pytest.mark.parametrize(
+    argnames=("url", "params", "expected_status"),
+    argvalues=[
+        ("/areas/other/pixel-info", {"release": "v1"}, 404),
+        ("/areas/test/pixel-info", {"release": "v0"}, 404),
+        # The stage-1 code 3 lies beyond the area's 3 stage-1 codes
+        ("/areas/test/pixel-info", {"release": "v1", "packed_id": 6}, 422),
+        ("/areas/test/pixel-info", {"release": "v1", "packed_id": NO_CODE_ID}, 422),
+        ("/areas/test/pixel-info", {"release": "v1", "inverse_length_byte": 256}, 422),
+    ],
+)
+def test_pixel_info_refuses_other_releases_and_pixels_without_codes_of_the_area(
+    client: TestClient,
+    url: str,
+    params: dict[str, str | int],
+    expected_status: int,
+) -> None:
+    """Pixel info answers only for the pinned release and the area's code pairs."""
+    response: Response = client.get(
+        url=url, params={"packed_id": 0, "inverse_length_byte": 12, **params}
+    )
+
+    assert response.status_code == expected_status

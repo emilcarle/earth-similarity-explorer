@@ -234,6 +234,12 @@ CLASS_MARK_MIN_GAIN: float = 0.25
 # The slider's thresholds come from a histogram of the area's similarities with this
 # many bins
 SLIDER_HISTOGRAM_BINS: int = 65_536
+# The information on a pixel lists this many of its most probable classes
+PIXEL_INFO_CLASS_COUNT: int = 10
+# An answer to a GET whose URL names the release never changes, since a published
+# release never changes. Browsers and CloudFront may keep it for a year without asking
+# again.
+IMMUTABLE_CACHE_CONTROL: str = "public, max-age=31536000, immutable"
 
 
 # VALUES SHARED WITH THE WEB PAGE
