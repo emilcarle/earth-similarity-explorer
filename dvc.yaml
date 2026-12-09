@@ -156,18 +156,11 @@ stages:
         - inputs/areas/${item}.yaml
         - inputs/boundaries/${item}/boundary.geojson
         - data/embeddings/${item}
-        # The evaluation pixels, which the graph and the winner's fidelity are measured on
-        - data/samples/${item}/evaluation.parquet
-        # The class queries and labels, for the overlap of the retrieved pixels
-        - data/benchmark/${item}
         # The training stage's runs and codebooks, so DVC runs training first
         - data/training/${item}/runs.csv
         - data/training/${item}/codebooks
       params:
         - export.tile_size_m
-        # The rarity bands of the scan codebook's errors, and the bins of the thresholds
-        - evaluation.band_percentiles
-        - evaluation.score_bins
         - src/earth_similarity_explorer/settings.py:
             - EMBEDDING_PIXEL_SIZE_M
             - HNSW_LINKS
@@ -184,11 +177,6 @@ stages:
         - data/codebook/${item}/stage1_codes.parquet
         - data/codebook/${item}/stage2_codes.parquet
         - data/codebook/${item}/area_statistics.npz
-        - data/codebook/${item}/query_overlaps.parquet
-      metrics:
-        # The winner's settings, scores and fidelity, shown by dvc metrics show
-        - data/codebook/${item}/metrics.json:
-            cache: false
 
   evaluation:
     foreach: ${areas}

@@ -43,12 +43,9 @@ RUNS_FILE: str = "runs.csv"
 KMEANS_ERRORS_FILE: str = "kmeans_errors.csv"
 RUN_CODEBOOKS_DIR: str = "codebooks"
 CLASS_SCORES_FILE: str = "class_scores.parquet"
-# The assignment stage writes the winner's settings and scores (a DVC metrics file),
-# both searches' best-F1 thresholds per class query with the overlap of their retrieved
-# pixels, every pixel's two codes as a raster, the winning codebook as one table per
-# stage whose row number is the code's ID, and the area statistics
+# The assignment stage writes every pixel's two codes as a raster, the winning codebook
+# as one table per stage whose row number is the code's ID, and the area statistics
 CODEBOOK_DIR: Path = DATA_DIR / "codebook"
-QUERY_OVERLAPS_FILE: str = "query_overlaps.parquet"
 CODES_FILE: str = "codes.tif"
 STAGE1_CODES_FILE: str = "stage1_codes.parquet"
 STAGE2_CODES_FILE: str = "stage2_codes.parquet"
