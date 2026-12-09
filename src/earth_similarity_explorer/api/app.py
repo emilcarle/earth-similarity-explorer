@@ -3,7 +3,8 @@
 At start-up the API loads the pinned release of every area. It answers a selection of
 polygons or the highlight of an earlier search with the score of every code and the
 thresholds of the similarity slider. It answers a request for the cloud of a
-selection or a highlight with the cloud position of every code.
+selection, with or without the query of a search, with the cloud position of every
+code.
 
 Terms of the release are defined in shared, those of the search in api.search, those
 of the slider in api.slider_thresholds, those of the selection in api.selection and
@@ -26,6 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from earth_similarity_explorer.api.cloud import (
     PCA,
+    CloudPositions,
     CodePairs,
     count_code_pairs,
     fit_pca,
@@ -59,8 +61,10 @@ from earth_similarity_explorer.settings import (
     AREA_STATISTICS_BIN_FILE,
     AREA_STATISTICS_DTYPE,
     BODY_HASH_HEADER,
+    CLOUD_CENTRE_HEADER,
     CLOUD_EXPLAINED_VARIANCE_HEADER,
     CLOUD_MIN_PAIRS,
+    CLOUD_SIMILARITY_UNIT_HEADER,
     CODEBOOK_BIN_FILE,
     CODEBOOK_DTYPE,
     EMBEDDING_BANDS,
@@ -128,6 +132,26 @@ class HighlightQuery(BaseModel):
         min_length=len(EMBEDDING_BANDS), max_length=len(EMBEDDING_BANDS)
     )
     threshold: float
+
+
+class CloudSelection(BaseModel):
+    """A selection whose pixels make a cloud, and the query of the search it follows.
+
+    All values are finite.
+
+    Attributes:
+        selection: Polygons that select the cloud's pixels (Selection).
+        query: Query of the search as its response's header QUERY_HEADER gives it (list
+            of 64 floats). None for a cloud without a search.
+    """
+
+    # Reject NaN and infinite values, which JSON parsing in Python lets through
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    selection: Selection
+    query: list[float] | None = Field(
+        default=None, min_length=len(EMBEDDING_BANDS), max_length=len(EMBEDDING_BANDS)
+    )
 
 
 # LOADING
@@ -255,6 +279,8 @@ app.add_middleware(
         SLIDER_BREAKS_HEADER,
         QUERY_HEADER,
         CLOUD_EXPLAINED_VARIANCE_HEADER,
+        CLOUD_CENTRE_HEADER,
+        CLOUD_SIMILARITY_UNIT_HEADER,
     ],
 )
 
@@ -514,24 +540,38 @@ def build_score_response(loaded: LoadedArea, query_vector: np.ndarray) -> Respon
     )
 
 
-def build_cloud_response(loaded: LoadedArea, pairs: CodePairs, level: int) -> Response:
+def build_cloud_response(
+    loaded: LoadedArea, pairs: CodePairs, level: int, query_vector: np.ndarray | None
+) -> Response:
     """Place every code in the cloud of selected pixels and return a binary response.
 
-    The cloud axes are the principal axes of the selected pixels. Each axis points the
-    same way as the area's own cloud axis of the same rank.
+    With a query, the first cloud axis is the query, and the other two are the largest
+    principal axes of the selected pixels once the query's direction is removed. Without
+    a query, the three are the largest principal axes. Each principal axis points the
+    same way as the area's own axis of the same rank.
 
     Args:
         loaded: The area that the pixels lie in (LoadedArea).
         pairs: The selected pixels' code pairs and their pixel counts (CodePairs).
         level: Pyramid level at which the pixels were read.
+        query_vector: Query of the search that the cloud follows (float64 unit vector,
+            64), or None.
 
     Returns:
         HTTP response of the type application/octet-stream. Its body holds the cloud
         position of every stage-1 code and then of every stage-2 code (three
-        little-endian float16 values x, y and z per code). Its header
-        SELECTION_LEVEL_HEADER names the pyramid level at which the pixels were read.
-        Its header CLOUD_EXPLAINED_VARIANCE_HEADER lists the share of the pixels'
-        variance along each axis, separated by commas and rounded to four decimals.
+        little-endian float32 values x, y and z per code). Its headers name the
+        following, each list separated by commas.
+            - SELECTION_LEVEL_HEADER: the pyramid level at which the pixels were read.
+            - CLOUD_EXPLAINED_VARIANCE_HEADER: the share of the pixels' variance along
+              each axis, rounded to four decimals.
+            - CLOUD_CENTRE_HEADER: the cloud's centre along each axis, divided by the
+              axis's radius.
+            - CLOUD_SIMILARITY_UNIT_HEADER: only with a query, the similarity as the
+              page decodes it per unit along the first axis.
+        The page places a pixel at its inverse length times the sum of its two codes'
+        positions, minus the centre. Each value is written so that it reads back as
+        exactly the same number.
 
     Raises:
         HTTPException: 422 if the pixels hold fewer than CLOUD_MIN_PAIRS different code
@@ -551,22 +591,46 @@ def build_cloud_response(loaded: LoadedArea, pairs: CodePairs, level: int) -> Re
         stage2_codes=loaded.stage2_codes,
         pairs=pairs,
         reference_axes=loaded.global_axes,
+        query=query_vector,
     )
-    return Response(
-        content=get_cloud_positions(
-            pca=pca,
+    cloud_positions: CloudPositions = get_cloud_positions(
+        pca=pca,
+        stage1_means=loaded.stage1_means,
+        stage2_codes=loaded.stage2_codes,
+        pairs=pairs,
+    )
+    headers: dict[str, str] = {
+        SELECTION_LEVEL_HEADER: str(level),
+        # Four decimals, a hundredth of a percent
+        CLOUD_EXPLAINED_VARIANCE_HEADER: ",".join(
+            f"{share:.4f}" for share in pca.explained_variance
+        ),
+        CLOUD_CENTRE_HEADER: ",".join(
+            str(float(value)) for value in cloud_positions.centre
+        ),
+    }
+    # With a query, give the page's similarity per unit along the first axis, so the
+    # page can place the slider's threshold in the cloud. The page's similarity is the
+    # score stretched by the search's score scale.
+    if query_vector is not None:
+        stage1_scores, stage2_scores = score_codes(
             stage1_means=loaded.stage1_means,
             stage2_codes=loaded.stage2_codes,
-            pairs=pairs,
-        ).tobytes(),
+            query_vector=query_vector,
+        )
+        scale: float = get_score_scale(
+            stage1_scores=stage1_scores,
+            stage2_scores=stage2_scores,
+            stage1_score_bound=loaded.metadata.stage1_score_bound,
+            stage2_score_bound=loaded.metadata.stage2_score_bound,
+        )
+        headers[CLOUD_SIMILARITY_UNIT_HEADER] = str(
+            scale * float(cloud_positions.radii[0])
+        )
+    return Response(
+        content=cloud_positions.code_positions.tobytes(),
         media_type="application/octet-stream",
-        headers={
-            SELECTION_LEVEL_HEADER: str(level),
-            # Four decimals, a hundredth of a percent
-            CLOUD_EXPLAINED_VARIANCE_HEADER: ",".join(
-                f"{share:.4f}" for share in pca.explained_variance
-            ),
-        },
+        headers=headers,
     )
 
 
@@ -699,16 +763,18 @@ def similar_to_highlight(area: str, highlight: HighlightQuery) -> Response:
 
 
 @app.post(path="/areas/{area}/cloud", max_body_size=SELECTION_MAX_BODY_BYTES)
-def cloud_of_selection(area: str, selection: Selection) -> Response:
-    """Place every code of an area in the point cloud of the selected pixels.
+def cloud(area: str, cloud_selection: CloudSelection) -> Response:
+    """Place every code of an area in the point cloud of the pixels in view.
 
+    With the query of a search, the cloud's first axis is the similarity to the query.
     The API refuses a request body larger than SELECTION_MAX_BODY_BYTES with 413.
 
     \f
 
     Args:
         area: ID of a loaded area.
-        selection: Polygons that select pixels (Selection).
+        cloud_selection: Polygons of the view and the query of the search that the
+            cloud follows, if any (CloudSelection).
 
     Returns:
         The binary response of build_cloud_response.
@@ -718,53 +784,24 @@ def cloud_of_selection(area: str, selection: Selection) -> Response:
             pixel of the area or fewer than CLOUD_MIN_PAIRS different code pairs.
     """
     loaded: LoadedArea = get_area(area=area)
-    level, stage1_codes, stage2_codes, _ = read_selection(
-        loaded=loaded, selection=selection
+    level, stage1_codes, stage2_codes, inverse_lengths = read_selection(
+        loaded=loaded, selection=cloud_selection.selection
     )
+    # Scale the query to unit length, since the cloud axes are unit vectors
+    query_vector: np.ndarray | None = None
+    if cloud_selection.query is not None:
+        query_vector = np.array(object=cloud_selection.query)
+        query_vector = query_vector / np.linalg.norm(x=query_vector)
     # Count the selected pixels of each code pair, one pixel per row
     return build_cloud_response(
         loaded=loaded,
         pairs=count_code_pairs(
             stage1_codes=stage1_codes,
             stage2_codes=stage2_codes,
+            inverse_lengths=inverse_lengths,
             pixel_counts=np.ones(shape=len(stage1_codes), dtype=np.int64),
             stage2_count=loaded.metadata.stage2_codes,
         ),
         level=level,
-    )
-
-
-@app.post(path="/areas/{area}/cloud/highlight")
-def cloud_of_highlight(area: str, highlight: HighlightQuery) -> Response:
-    """Place every code of an area in the point cloud of an earlier search's highlight.
-
-    The pixels are those of the code pixel counts, like the shares of the slider.
-
-    \f
-
-    Args:
-        area: ID of a loaded area.
-        highlight: Query of the earlier search and the threshold of its highlight
-            (HighlightQuery).
-
-    Returns:
-        The binary response of build_cloud_response.
-
-    Raises:
-        HTTPException: 404 if the area isn't loaded and 422 if the threshold highlights
-            no pixel of the area or fewer than CLOUD_MIN_PAIRS different code pairs.
-    """
-    loaded: LoadedArea = get_area(area=area)
-    highlighted: PixelCounts = read_highlight(loaded=loaded, highlight=highlight)
-    # Count the highlighted pixels of each code pair, which the combinations split by
-    # inverse length
-    return build_cloud_response(
-        loaded=loaded,
-        pairs=count_code_pairs(
-            stage1_codes=highlighted.stage1_codes,
-            stage2_codes=highlighted.stage2_codes,
-            pixel_counts=highlighted.pixel_counts,
-            stage2_count=loaded.metadata.stage2_codes,
-        ),
-        level=loaded.metadata.code_pixel_counts_level,
+        query_vector=query_vector,
     )

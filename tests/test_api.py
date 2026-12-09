@@ -12,6 +12,7 @@ from httpx import Response
 
 from earth_similarity_explorer.api import app as app_module
 from earth_similarity_explorer.api import slider_thresholds as slider_thresholds_module
+from earth_similarity_explorer.api.search import decode_scores
 from earth_similarity_explorer.pipeline.stages.release import (
     encode_code_tile,
     pack_code_ids,
@@ -20,7 +21,9 @@ from earth_similarity_explorer.settings import (
     AREA_STATISTICS_BIN_FILE,
     AREA_STATISTICS_DTYPE,
     BODY_HASH_HEADER,
+    CLOUD_CENTRE_HEADER,
     CLOUD_EXPLAINED_VARIANCE_HEADER,
+    CLOUD_SIMILARITY_UNIT_HEADER,
     CODE_PIXEL_COUNTS_DTYPE,
     CODE_PIXEL_COUNTS_FILE,
     CODE_TILES_DIR,
@@ -40,6 +43,9 @@ from earth_similarity_explorer.settings import (
     SLIDER_DTYPE,
 )
 from earth_similarity_explorer.shared import ReleaseMetadata
+
+# The inverse length that the fixture's inverse length byte 12 stands for
+INVERSE_LENGTH: float = 0.9 + 12 / 255 * 0.2
 
 
 # FIXTURES
@@ -184,6 +190,8 @@ def test_the_site_may_send_searches_with_the_body_hash_and_read_their_headers(
         SLIDER_BREAKS_HEADER,
         QUERY_HEADER,
         CLOUD_EXPLAINED_VARIANCE_HEADER,
+        CLOUD_CENTRE_HEADER,
+        CLOUD_SIMILARITY_UNIT_HEADER,
     }
 
 
@@ -319,10 +327,8 @@ def test_similar_to_highlight_scores_the_codes_against_the_mean_of_the_highlight
     argnames=("url", "threshold", "status_code"),
     argvalues=[
         ("/areas/unknown/similar/highlight", 0.0, 404),
-        # Above the largest similarity of any pixel, about 1.1 times 1.1, for a search
-        # and for a cloud
+        # Above the largest similarity of any pixel, about 1.1 times 1.1
         ("/areas/test/similar/highlight", 2.0, 422),
-        ("/areas/test/cloud/highlight", 2.0, 422),
     ],
 )
 def test_highlights_reject_unknown_areas_and_empty_highlights(
@@ -448,10 +454,10 @@ def test_selections_refuse_bodies_larger_than_any_valid_selection(
     assert response.status_code == status_code
 
 
-def test_cloud_places_every_code_with_the_selected_pixels_filling_the_radius(
+def test_cloud_without_a_query_places_the_selected_pixels_filling_the_radius(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A cloud places the selected pixels at ±1 and names its explained variance."""
+    """A cloud without a query places its pixels at ±1 on its first principal axis."""
     # The top row selects two pairs, below the minimum of real selections
     monkeypatch.setattr(target=app_module, name="CLOUD_MIN_PAIRS", value=2)
 
@@ -461,48 +467,86 @@ def test_cloud_places_every_code_with_the_selected_pixels_filling_the_radius(
     response: Response = client.post(
         url="/areas/test/cloud",
         json={
-            "type": "MultiPolygon",
-            "coordinates": [[[[0, 10], [20, 10], [20, 20], [0, 20], [0, 10]]]],
+            "selection": {
+                "type": "MultiPolygon",
+                "coordinates": [[[[0, 10], [20, 10], [20, 20], [0, 20], [0, 10]]]],
+            }
         },
     )
 
     assert response.headers[SELECTION_LEVEL_HEADER] == "0"
     assert response.headers[CLOUD_EXPLAINED_VARIANCE_HEADER] == "1.0000,0.0000,0.0000"
-    # 3 stage-1 positions and then 2 stage-2 positions
+    assert CLOUD_SIMILARITY_UNIT_HEADER not in response.headers
+    # 3 stage-1 positions and then 2 stage-2 positions. Each pixel lies at its inverse
+    # length times the sum of its codes' positions, minus the centre.
     positions: np.ndarray = np.frombuffer(
         buffer=response.content, dtype=POSITION_DTYPE
     ).reshape(5, 3)
-    pixel_positions: np.ndarray = positions[[0, 1]] + positions[[3, 4]]
-    np.testing.assert_allclose(
-        actual=np.sort(pixel_positions[:, 0]), desired=[-1, 1], atol=1e-3
+    centre: np.ndarray = np.array(
+        object=response.headers[CLOUD_CENTRE_HEADER].split(","), dtype=float
     )
-    np.testing.assert_allclose(actual=pixel_positions[:, 1:], desired=0, atol=1e-3)
+    pixel_places: np.ndarray = (
+        INVERSE_LENGTH * (positions[[0, 1]] + positions[[3, 4]]) - centre
+    )
+    np.testing.assert_allclose(
+        actual=np.sort(pixel_places[:, 0]), desired=[-1, 1], atol=1e-6
+    )
+    np.testing.assert_allclose(actual=pixel_places[:, 1:], desired=0, atol=1e-6)
 
 
-def test_cloud_of_a_highlight_is_the_cloud_of_its_highlighted_pixels(
+def test_cloud_with_a_query_places_each_pixel_by_its_similarity_on_the_first_axis(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A highlight's cloud equals the cloud of a selection of the highlighted pixels."""
-    # The top row selects two pairs, below the minimum of real selections
+    """With a query, a pixel's place on the first axis is its similarity on the page."""
+    # The tile holds three pairs, below the minimum of real selections
     monkeypatch.setattr(target=app_module, name="CLOUD_MIN_PAIRS", value=2)
     top_row: dict = {
         "type": "MultiPolygon",
         "coordinates": [[[[0, 10], [20, 10], [20, 20], [0, 20], [0, 10]]]],
     }
-    # The top row's search highlights the top row at the threshold 0, as in the test
-    # of the highlight's search
+    whole_tile: dict = {
+        "type": "MultiPolygon",
+        "coordinates": [[[[0, 0], [20, 0], [20, 20], [0, 20], [0, 0]]]],
+    }
+    # The top row's search, and the similarity of the tile's pairs (0, 0), (1, 1) and
+    # (2, 0) as the page finds it from the scores
     search: Response = client.post(url="/areas/test/similar", json=top_row)
+    levels: np.ndarray = np.frombuffer(
+        buffer=search.content, dtype=SCORE_DTYPE, count=5
+    )
+    stage1_scores: np.ndarray = decode_scores(
+        encoded_scores=levels[:3].tobytes(), score_bound=1.0
+    )
+    stage2_scores: np.ndarray = decode_scores(
+        encoded_scores=levels[3:].tobytes(), score_bound=0.1
+    )
+    similarities: np.ndarray = INVERSE_LENGTH * (
+        stage1_scores[[0, 1, 2]] + stage2_scores[[0, 1, 0]]
+    )
     query: list[float] = [
         float(value) for value in search.headers[QUERY_HEADER].split(",")
     ]
 
     response: Response = client.post(
-        url="/areas/test/cloud/highlight", json={"query": query, "threshold": 0.0}
+        url="/areas/test/cloud", json={"selection": whole_tile, "query": query}
     )
 
-    assert (
-        response.content == client.post(url="/areas/test/cloud", json=top_row).content
+    positions: np.ndarray = np.frombuffer(
+        buffer=response.content, dtype=POSITION_DTYPE
+    ).reshape(5, 3)
+    centre: np.ndarray = np.array(
+        object=response.headers[CLOUD_CENTRE_HEADER].split(","), dtype=float
     )
+    unit: float = float(response.headers[CLOUD_SIMILARITY_UNIT_HEADER])
+    first_axis_places: np.ndarray = (
+        INVERSE_LENGTH * (positions[[0, 1, 2], 0] + positions[[3, 4, 3], 0]) - centre[0]
+    )
+    # Equal up to the 16-bit scores, a few millionths of the similarity range
+    np.testing.assert_allclose(
+        actual=first_axis_places, desired=similarities / unit - centre[0], atol=1e-3
+    )
+    # The centre is the pixels' mean, so their places along the query average to 0
+    assert first_axis_places.mean() == pytest.approx(expected=0, abs=1e-6)
 
 
 def test_cloud_refuses_selections_with_fewer_code_pairs_than_the_minimum(
@@ -513,8 +557,10 @@ def test_cloud_refuses_selections_with_fewer_code_pairs_than_the_minimum(
     response: Response = client.post(
         url="/areas/test/cloud",
         json={
-            "type": "MultiPolygon",
-            "coordinates": [[[[0, 0], [20, 0], [20, 20], [0, 20], [0, 0]]]],
+            "selection": {
+                "type": "MultiPolygon",
+                "coordinates": [[[[0, 0], [20, 0], [20, 20], [0, 20], [0, 0]]]],
+            }
         },
     )
 

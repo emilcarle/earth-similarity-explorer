@@ -1,19 +1,23 @@
-"""The 3D point cloud of a selection from a PCA of its pixels.
+"""The 3D point cloud of a selection from its similarity and a PCA of its pixels.
 
 The cloud axes are fitted to the selection's code pairs, and each pair counts by its
-pixels. Every code then gets a cloud position. The web page places each pixel at the sum
-of its two codes' positions.
+pixels. Every code then gets a cloud position, and the cloud gets a centre. The web page
+places each pixel at its inverse length times the sum of its two codes' positions, minus
+the centre.
 
 Terms:
-    cloud axes: The three principal axes of the selected pixels. Each pixel enters as
-        its stage-1 mean plus its stage-2 code without scaling to unit length. The axes
-        are unit vectors in the 64 embedding dimensions. The first axis explains the
-        most variance.
-    cloud position: A code's coordinates along the three cloud axes divided by the
-        cloud's radius. The radius is chosen so that nearly all selected pixels lie
-        within ±1. A stage-1 code's position is the offset of its mean from the cloud's
-        centre. A stage-2 code's position is the code itself measured along the axes. A
-        pixel's position is the sum of its two codes' positions.
+    cloud axes: The three axes of a cloud, unit vectors in the 64 embedding dimensions.
+        With a query, the first axis is the query, so a pixel's place along it is its
+        similarity. The other two are the largest principal axes of the selected
+        pixels once the query's direction is removed. Without a query, the three are the
+        largest principal axes. Each pixel enters as its unit approximation.
+    cloud radius: The CLOUD_RADIUS_PERCENTILE percentile of the selected pixels'
+        distances from the cloud's centre along some axes, so nearly all of them lie
+        within ±1 radius. The principal axes share one radius. A query's axis has a
+        radius of its own, since the pixels vary little along it.
+    cloud position: A code's coordinates along the three cloud axes, each divided by
+        its axis's radius. A pixel's place in the cloud is its inverse length times the
+        sum of its two codes' positions, minus the centre's position.
 
 Terms of the codebook are defined in pipeline.codebook, those of the release in shared
 and those of the selection in api.selection.
@@ -40,12 +44,14 @@ class CodePairs:
     Attributes:
         stage1_codes: Stage-1 code of each pair (int64 array, pairs).
         stage2_codes: Stage-2 code of each pair (int64 array, pairs).
+        inverse_lengths: Inverse length of each pair (float64 array, pairs).
         pixel_counts: Number of selected pixels that have each pair (int64 array,
             pairs).
     """
 
     stage1_codes: np.ndarray
     stage2_codes: np.ndarray
+    inverse_lengths: np.ndarray
     pixel_counts: np.ndarray
 
 
@@ -54,22 +60,42 @@ class PCA:
     """The cloud axes of a selection's pixels and the cloud's centre.
 
     Attributes:
-        mean: Centre of the cloud as the mean of the selected pixels (float64 array,
-            64).
+        mean: Centre of the cloud as the mean of the selected pixels' unit
+            approximations (float64 array, 64).
         axes: The cloud axes as unit vectors in rows (float64 array, 3 × 64).
         explained_variance: Share of the total variance along each axis (float64 array,
             3).
+        has_query_axis: Whether the first axis is a query.
     """
 
     mean: np.ndarray
     axes: np.ndarray
     explained_variance: np.ndarray
+    has_query_axis: bool
+
+
+@dataclass(frozen=True)
+class CloudPositions:
+    """Where a cloud places every code and its centre.
+
+    Attributes:
+        code_positions: Cloud position of every stage-1 code and then of every stage-2
+            code (float array of POSITION_DTYPE, (K1 + K2) × 3).
+        centre: The cloud's centre along each axis divided by the axis's radius
+            (float64 array, 3).
+        radii: Radius of each axis (float64 array, 3).
+    """
+
+    code_positions: np.ndarray
+    centre: np.ndarray
+    radii: np.ndarray
 
 
 # CODE PAIRS
 def count_code_pairs(
     stage1_codes: np.ndarray,
     stage2_codes: np.ndarray,
+    inverse_lengths: np.ndarray,
     pixel_counts: np.ndarray,
     stage2_count: int,
 ) -> CodePairs:
@@ -81,6 +107,7 @@ def count_code_pairs(
     Args:
         stage1_codes: Stage-1 code of each row (uint32 array, rows).
         stage2_codes: Stage-2 code of each row (uint32 array, rows).
+        inverse_lengths: Inverse length of each row (float64 array, rows).
         pixel_counts: Number of selected pixels in each row (int64 array, rows).
         stage2_count: Number of stage-2 codes (K2).
 
@@ -89,59 +116,85 @@ def count_code_pairs(
     """
     # Number each pair as one integer (stage-1 code × K2 + stage-2 code), since finding
     # single numbers is much faster than finding rows of two
-    pair_ids, pair_of_row = np.unique(
+    pair_ids, first_row_of_pair, pair_of_row = np.unique(
         ar=stage1_codes.astype(dtype=np.int64) * stage2_count + stage2_codes,
+        return_index=True,
         return_inverse=True,
     )
     # Sum the pixels of the rows of each pair (float64 sums, exact for whole numbers)
     pair_pixel_counts: np.ndarray = np.bincount(pair_of_row, weights=pixel_counts)
-    # Split each number back into its two codes
+    # Split each number back into its two codes. Every row of a pair has the pair's
+    # inverse length, so the first row gives it.
     return CodePairs(
         stage1_codes=pair_ids // stage2_count,
         stage2_codes=pair_ids % stage2_count,
+        inverse_lengths=inverse_lengths[first_row_of_pair],
         pixel_counts=pair_pixel_counts.astype(dtype=np.int64),
     )
 
 
 # PCA
 def get_cloud_axes(
-    covariance: np.ndarray, reference_axes: np.ndarray | None = None
+    covariance: np.ndarray,
+    reference_axes: np.ndarray | None = None,
+    query: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Find the three principal axes of a covariance and the variance along each.
+    """Find the cloud axes of some pixels and the share of their variance along each.
 
-    The sign of each axis is set in one of two ways. With reference axes, each axis
-    points the same way as the reference axis of the same rank. Without them, the
-    largest component of each axis is positive.
+    The sign of each principal axis is set in one of two ways. With reference axes, each
+    principal axis points the same way as the reference axis of the same rank. Without
+    them, the largest component of each principal axis is positive.
 
     Args:
-        covariance: Covariance between the bands of some pixels (float64 array, 64 ×
-            64).
-        reference_axes: Axes for the found axes to point along (float64 array, 3 × 64).
-            None leaves the sign of each axis to its largest component.
+        covariance: Covariance between the bands of the pixels (float64 array, 64 × 64).
+        reference_axes: Axes for the principal axes to point along (float64 array, 3 ×
+            64). None leaves the sign of each axis to its largest component.
+        query: Query that becomes the first axis (float64 unit vector, 64). None gives
+            three principal axes.
 
     Returns:
-        axes: The three principal axes as unit vectors in rows, the largest first
-            (float64 array, 3 × 64).
+        axes: The cloud axes as unit vectors in rows (float64 array, 3 × 64).
         explained_variance: Share of the total variance along each axis (float64 array,
             3).
     """
+    # With a query, find two principal axes beside it, and without one three
+    principal_axis_count: int = 3 if query is None else 2
+    # Remove the query's direction from the covariance (P C P with P = I − q qᵀ), so the
+    # principal axes show how the pixels vary apart from their similarity
+    remaining_covariance: np.ndarray = covariance
+    if query is not None:
+        projection: np.ndarray = np.eye(N=len(query)) - np.outer(query, query)
+        remaining_covariance = projection @ covariance @ projection
     # Calculate the eigenvectors and their variances
-    variances, eigenvectors = np.linalg.eigh(a=covariance)
-    # Keep the three eigenvectors with the highest variance
-    axes: np.ndarray = eigenvectors[:, :-4:-1].T
-    # Calculate the explained variance captured by the first three principal components
-    explained_variance: np.ndarray = variances[:-4:-1] / variances.sum()
+    variances, eigenvectors = np.linalg.eigh(a=remaining_covariance)
+    # Keep the eigenvectors with the highest variance, the largest first
+    principal_axes: np.ndarray = eigenvectors[:, ::-1][:, :principal_axis_count].T
+    principal_variances: np.ndarray = variances[::-1][:principal_axis_count]
 
     # Without reference axes, the largest value of each axis sets its positive direction
     if reference_axes is None:
-        signed_by: np.ndarray = axes[np.arange(3), np.argmax(a=np.abs(axes), axis=1)]
+        signed_by: np.ndarray = principal_axes[
+            np.arange(principal_axis_count),
+            np.argmax(a=np.abs(principal_axes), axis=1),
+        ]
     # With reference axes, follow their orientation, so the clouds of different
     # selections don't appear mirrored
     else:
-        signed_by = np.vecdot(axes, reference_axes)
+        signed_by = np.vecdot(principal_axes, reference_axes[:principal_axis_count])
     # Multiply each axis whose chosen value is negative by −1 to flip it
     signs: np.ndarray = np.where(signed_by < 0, -1.0, 1.0)
-    return axes * signs[:, None], explained_variance
+    principal_axes = principal_axes * signs[:, None]
+
+    # Divide by the total variance of the pixels (the trace of the covariance)
+    total_variance: float = float(np.trace(a=covariance))
+    if query is None:
+        return principal_axes, principal_variances / total_variance
+    # Put the query first, with the pixels' variance along it (qᵀ C q)
+    return (
+        np.vstack([query, principal_axes]),
+        np.concatenate([[query @ covariance @ query], principal_variances])
+        / total_variance,
+    )
 
 
 def fit_pca(
@@ -149,6 +202,7 @@ def fit_pca(
     stage2_codes: np.ndarray,
     pairs: CodePairs,
     reference_axes: np.ndarray | None = None,
+    query: np.ndarray | None = None,
 ) -> PCA:
     """Fit the cloud axes and the cloud's centre to a selection's code pairs.
 
@@ -161,8 +215,10 @@ def fit_pca(
         stage1_means: Stage-1 means (float32 array, K1 × 64).
         stage2_codes: Stage-2 codes (float32 array, K2 × 64).
         pairs: The selection's code pairs and their pixel counts (CodePairs).
-        reference_axes: Axes for the fitted axes to point along (float64 array, 3 × 64).
-            None leaves the sign of each axis to its largest component.
+        reference_axes: Axes for the principal axes to point along (float64 array, 3 ×
+            64). None leaves the sign of each axis to its largest component.
+        query: Query that becomes the first axis (float64 unit vector, 64). None gives
+            three principal axes.
 
     Returns:
         The cloud axes, the cloud's centre and the explained variance (PCA).
@@ -184,9 +240,10 @@ def fit_pca(
             p=pairs.pixel_counts / pairs.pixel_counts.sum(),
         )
         sample, weights = np.unique(ar=drawn_pairs, return_counts=True)
-    # Build the approximations of the sampled pairs (stage-1 mean plus stage-2 code,
-    # N × 64) only for the sample, since all pairs of the whole area take 160 MB
-    vectors: np.ndarray = (
+    # Build the unit approximations of the sampled pairs (inverse length times stage-1
+    # mean plus stage-2 code, N × 64) only for the sample, since all pairs of the whole
+    # area take 160 MB
+    vectors: np.ndarray = pairs.inverse_lengths[sample, np.newaxis] * (
         stage1_means[pairs.stage1_codes[sample]]
         + stage2_codes[pairs.stage2_codes[sample]]
     )
@@ -197,21 +254,23 @@ def fit_pca(
     covariance: np.ndarray = np.cov(
         m=vectors, rowvar=False, aweights=weights, bias=True
     )
-    # Find the three principal axes, signed along the reference axes if there are any
+    # Find the cloud axes, the query first if there is one
     axes, explained_variance = get_cloud_axes(
-        covariance=covariance, reference_axes=reference_axes
+        covariance=covariance, reference_axes=reference_axes, query=query
     )
-    return PCA(mean=mean, axes=axes, explained_variance=explained_variance)
+    return PCA(
+        mean=mean,
+        axes=axes,
+        explained_variance=explained_variance,
+        has_query_axis=query is not None,
+    )
 
 
 # POSITIONS
 def get_cloud_positions(
     pca: PCA, stage1_means: np.ndarray, stage2_codes: np.ndarray, pairs: CodePairs
-) -> np.ndarray:
-    """Return the cloud position of every stage-1 code and then of every stage-2 code.
-
-    The cloud's radius is the CLOUD_RADIUS_PERCENTILE percentile of the selected pixels'
-    coordinates on all three axes.
+) -> CloudPositions:
+    """Place every code and the centre of a selection's cloud along the cloud axes.
 
     Args:
         pca: The selection's cloud axes and the cloud's centre (PCA).
@@ -220,31 +279,54 @@ def get_cloud_positions(
         pairs: The selection's code pairs and their pixel counts (CodePairs).
 
     Returns:
-        Cloud position of each code (float16 array, (K1 + K2) × 3).
+        The codes' positions, the centre and the radii (CloudPositions).
     """
-    # Place the stage-1 means by their offset from the cloud's centre along each axis
-    # (K1 × 3)
-    stage1_positions: np.ndarray = (stage1_means - pca.mean) @ pca.axes.T
-    # Place the stage-2 codes along each axis without the centre (K2 × 3), since a
-    # pixel's approximation is the sum of its two codes and the centre is subtracted
-    # once
-    stage2_positions: np.ndarray = stage2_codes @ pca.axes.T
-    # Calculate the position of every selected pixel, each pair's position repeated once
-    # per pixel (pixels × 3)
+    # Measure every stage-1 mean and every stage-2 code along each axis
+    # ((K1 + K2) × 3)
+    code_coordinates: np.ndarray = (
+        np.concatenate([stage1_means, stage2_codes]) @ pca.axes.T
+    )
+    # Measure the cloud's centre along each axis (3)
+    centre: np.ndarray = pca.mean @ pca.axes.T
+    # Calculate each pair's coordinates around the centre, its inverse length times the
+    # sum of its two codes' coordinates minus the centre (pairs × 3)
+    pair_coordinates: np.ndarray = (
+        pairs.inverse_lengths[:, np.newaxis]
+        * (
+            code_coordinates[pairs.stage1_codes]
+            + code_coordinates[len(stage1_means) + pairs.stage2_codes]
+        )
+        - centre
+    )
+    # Repeat each pair's distances once per pixel (pixels × 3)
     # A plain percentile over the pixels takes 8 ms for the whole area, a percentile
     # over the pairs weighted by their pixels 150 ms
-    pixel_positions: np.ndarray = np.repeat(
-        a=stage1_positions[pairs.stage1_codes] + stage2_positions[pairs.stage2_codes],
-        repeats=pairs.pixel_counts,
-        axis=0,
+    pixel_distances: np.ndarray = np.repeat(
+        a=np.abs(pair_coordinates), repeats=pairs.pixel_counts, axis=0
     )
-    # Calculate the cloud's radius as the CLOUD_RADIUS_PERCENTILE of the pixels'
-    # coordinates on all three axes
-    # One radius for all axes keeps the cloud's proportions, and a percentile keeps a
+    # Calculate the radius of the principal axes as the CLOUD_RADIUS_PERCENTILE of the
+    # pixels' distances along them
+    # One radius for these axes keeps the cloud's proportions, and a percentile keeps a
     # few outliers from squeezing the rest of the cloud together
-    radius: float = float(
-        np.percentile(a=np.abs(pixel_positions), q=CLOUD_RADIUS_PERCENTILE)
+    first_principal_axis: int = 1 if pca.has_query_axis else 0
+    principal_radius: float = float(
+        np.percentile(
+            a=pixel_distances[:, first_principal_axis:], q=CLOUD_RADIUS_PERCENTILE
+        )
     )
-    # Divide every code's position by the radius ((K1 + K2) × 3, 16-bit floats)
-    positions: np.ndarray = np.concatenate([stage1_positions, stage2_positions])
-    return (positions / radius).astype(dtype=POSITION_DTYPE)
+    # Give a query's axis a radius of its own, since the pixels vary so little along it
+    # that it would look flat
+    first_radius: float = (
+        float(np.percentile(a=pixel_distances[:, 0], q=CLOUD_RADIUS_PERCENTILE))
+        if pca.has_query_axis
+        else principal_radius
+    )
+    radii: np.ndarray = np.array(
+        object=[first_radius, principal_radius, principal_radius]
+    )
+    # Divide the codes and the centre by each axis's radius
+    return CloudPositions(
+        code_positions=(code_coordinates / radii).astype(dtype=POSITION_DTYPE),
+        centre=centre / radii,
+        radii=radii,
+    )

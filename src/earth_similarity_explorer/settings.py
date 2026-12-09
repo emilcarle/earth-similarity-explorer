@@ -166,10 +166,11 @@ AREA_STATISTICS_CHUNK_PAIRS: int = 1_000_000
 
 # SEARCH API
 # The API sends binary responses in little-endian byte order (the order a browser's
-# typed arrays read), scores as 16-bit integers, cloud positions as 16-bit floats, and
-# the slider's thresholds and shares as 32-bit floats
+# typed arrays read), scores as 16-bit integers, and cloud positions and the slider's
+# thresholds and shares as 32-bit floats. Cloud positions need 32 bits, since they carry
+# no centre and a query's axis stretches them far beyond ±1.
 SCORE_DTYPE: str = "<u2"
-POSITION_DTYPE: str = "<f2"
+POSITION_DTYPE: str = "<f4"
 SLIDER_DTYPE: str = "<f4"
 # The API refuses a request body above this many bytes before reading it on
 SELECTION_MAX_BODY_BYTES: int = 1_000_000
@@ -246,15 +247,18 @@ SELECTION_MAX_VERTICES: int = SHARED_SETTINGS["SELECTION_MAX_VERTICES"]
 SLIDER_MIN_SHARE: float = SHARED_SETTINGS["SLIDER_MIN_SHARE"]
 SLIDER_STEPS_PER_DECADE: int = SHARED_SETTINGS["SLIDER_STEPS_PER_DECADE"]
 # Response headers that name the pyramid level a selection was read at, the slider
-# positions of a search's natural breaks, the query of a search, and the share of a
-# selection's variance along each of its cloud's three axes (the last three separated
-# by commas)
+# positions of a search's natural breaks, the query of a search, the share of a
+# selection's variance along each of its cloud's three axes, the cloud's centre along
+# them, and the page's similarity per unit along a query's axis (lists separated by
+# commas)
 SELECTION_LEVEL_HEADER: str = SHARED_SETTINGS["SELECTION_LEVEL_HEADER"]
 SLIDER_BREAKS_HEADER: str = SHARED_SETTINGS["SLIDER_BREAKS_HEADER"]
 QUERY_HEADER: str = SHARED_SETTINGS["QUERY_HEADER"]
 CLOUD_EXPLAINED_VARIANCE_HEADER: str = SHARED_SETTINGS[
     "CLOUD_EXPLAINED_VARIANCE_HEADER"
 ]
+CLOUD_CENTRE_HEADER: str = SHARED_SETTINGS["CLOUD_CENTRE_HEADER"]
+CLOUD_SIMILARITY_UNIT_HEADER: str = SHARED_SETTINGS["CLOUD_SIMILARITY_UNIT_HEADER"]
 # Request header in which the page sends the SHA-256 of a request body. CloudFront signs
 # its requests to the function, and the signature covers the body only through this
 # header.
