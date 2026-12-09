@@ -268,13 +268,14 @@ SELECTION_MAX_VERTICES: int = SHARED_SETTINGS["SELECTION_MAX_VERTICES"]
 SLIDER_MIN_SHARE: float = SHARED_SETTINGS["SLIDER_MIN_SHARE"]
 SLIDER_STEPS_PER_DECADE: int = SHARED_SETTINGS["SLIDER_STEPS_PER_DECADE"]
 # Response headers that name the pyramid level a selection was read at, the class marks
-# of a search, the query of a search, the share of a
-# selection's variance along each of its cloud's three axes, the cloud's centre along
-# them, and the page's similarity per unit along a query's axis (lists separated by
-# commas)
+# of a search, the query of a search, the threshold of a class's own search, the share
+# of a selection's variance along each of its cloud's three axes, the cloud's centre
+# along them, and the page's similarity per unit along a query's axis (lists separated
+# by commas)
 SELECTION_LEVEL_HEADER: str = SHARED_SETTINGS["SELECTION_LEVEL_HEADER"]
 SLIDER_MARKS_HEADER: str = SHARED_SETTINGS["SLIDER_MARKS_HEADER"]
 QUERY_HEADER: str = SHARED_SETTINGS["QUERY_HEADER"]
+CLASS_THRESHOLD_HEADER: str = SHARED_SETTINGS["CLASS_THRESHOLD_HEADER"]
 CLOUD_EXPLAINED_VARIANCE_HEADER: str = SHARED_SETTINGS[
     "CLOUD_EXPLAINED_VARIANCE_HEADER"
 ]

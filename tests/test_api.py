@@ -22,6 +22,7 @@ from earth_similarity_explorer.settings import (
     BODY_HASH_HEADER,
     CLASS_MEANS_BIN_FILE,
     CLASS_MEANS_DTYPE,
+    CLASS_THRESHOLD_HEADER,
     CLOUD_CENTRE_HEADER,
     CLOUD_EXPLAINED_VARIANCE_HEADER,
     CLOUD_SIMILARITY_UNIT_HEADER,
@@ -79,8 +80,9 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
     tile's pixels at level 0. The area's three pixels are also its labelled pixels. In
     the one label set, class 0 (key test-set:W) holds the pixel (2, 0) and class 1 (key
     test-set:R) the other two. The mean of class W points west and the mean of class R
-    points east. The probability of W rises from 0 to 1 between the scores -1 and 1,
-    and that of R stays at 0.5. The area statistics have the mean 0 and the covariance
+    points north-east. The probability of W rises from 0 to 1 between the scores -1 and
+    1, and that of R stays at 0.5. The threshold of W is 0 and that of R is 0.5. The
+    area statistics have the mean 0 and the covariance
     I, so a selection's signature points along the selection's mean. The API serves
     the area's release v1, which lies in tmp_path/test/v1.
 
@@ -173,24 +175,24 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
                 name=code,
                 pixels=pixels,
                 best_f1=1.0,
-                threshold=0.0,
+                threshold=threshold,
                 curve_scores=curve_scores,
                 curve_probabilities=curve_probabilities,
             )
             # The probability of W rises from 0 to 1 between the scores -1 and 1, and
             # that of R stays at 0.5
-            for code, pixels, curve_scores, curve_probabilities in [
-                ("W", 1, [-1.0, 1.0], [0.0, 1.0]),
-                ("R", 2, [0.0], [0.5]),
+            for code, pixels, threshold, curve_scores, curve_probabilities in [
+                ("W", 1, 0.0, [-1.0, 1.0], [0.0, 1.0]),
+                ("R", 2, 0.5, [0.0], [0.5]),
             ]
         ],
     )
     (release_dir / RELEASE_LABELS_FILE).write_text(
         data=labels.model_dump_json(), encoding="utf-8"
     )
-    # The class means of W (pointing west) and R (pointing east) in class ID order
+    # The class means of W (pointing west) and R (pointing north-east) in class ID order
     class_means: np.ndarray = np.zeros(shape=(2, len(EMBEDDING_BANDS)))
-    class_means[:, 0] = [-1, 1]
+    class_means[:, :2] = [[-1, 0], [1, 1]]
     (release_dir / CLASS_MEANS_BIN_FILE).write_bytes(
         data=class_means.astype(dtype=CLASS_MEANS_DTYPE).tobytes()
     )
@@ -267,6 +269,7 @@ def test_the_site_may_send_searches_with_the_body_hash_and_read_their_headers(
         SELECTION_LEVEL_HEADER,
         SLIDER_MARKS_HEADER,
         QUERY_HEADER,
+        CLASS_THRESHOLD_HEADER,
         CLOUD_EXPLAINED_VARIANCE_HEADER,
         CLOUD_CENTRE_HEADER,
         CLOUD_SIMILARITY_UNIT_HEADER,
@@ -695,3 +698,47 @@ def test_pixel_info_refuses_other_releases_and_pixels_without_codes_of_the_area(
     )
 
     assert response.status_code == expected_status
+
+
+def test_class_scores_rank_the_codes_by_the_class_signature_with_its_scaled_threshold(
+    client: TestClient,
+) -> None:
+    """A class's scores and threshold are stretched by the same scale, for good."""
+    response: Response = client.get(
+        url="/areas/test/classes/test-set:R", params={"release": "v1"}
+    )
+
+    # R's signature points north-east, so its scores reach only 1/√2 of the bounds and
+    # the search stretches them and the threshold 0.5 by √2
+    scores: np.ndarray = np.frombuffer(buffer=response.content, dtype=SCORE_DTYPE)
+    np.testing.assert_allclose(
+        actual=decode_scores(encoded_scores=scores[:3].tobytes(), score_bound=1.0),
+        desired=[1.0, 1.0, -1.0],
+        atol=1e-4,
+    )
+    np.testing.assert_allclose(
+        actual=decode_scores(encoded_scores=scores[3:].tobytes(), score_bound=0.1),
+        desired=[0.1, 0.1],
+        atol=1e-5,
+    )
+    assert float(response.headers[CLASS_THRESHOLD_HEADER]) == pytest.approx(
+        expected=0.5 * np.sqrt(2)
+    )
+    assert response.headers["Cache-Control"] == IMMUTABLE_CACHE_CONTROL
+
+
+@pytest.mark.parametrize(
+    argnames=("url", "release"),
+    argvalues=[
+        ("/areas/other/classes/test-set:R", "v1"),
+        ("/areas/test/classes/test-set:R", "v0"),
+        ("/areas/test/classes/test-set:X", "v1"),
+    ],
+)
+def test_class_scores_refuse_unknown_areas_releases_and_classes(
+    client: TestClient, url: str, release: str
+) -> None:
+    """Class scores exist only for the pinned release's classes."""
+    response: Response = client.get(url=url, params={"release": release})
+
+    assert response.status_code == 404

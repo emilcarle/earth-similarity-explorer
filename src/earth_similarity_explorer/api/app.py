@@ -4,8 +4,9 @@ At start-up the API loads the pinned release of every area. It answers a selecti
 polygons or the highlight of an earlier search with the score of every code and the
 thresholds of the similarity slider. It answers a request for the cloud of a
 selection, with or without the query of a search, with the cloud position of every
-code. It answers a request for the information on a pixel with the pixel's most
-probable classes.
+code. It answers a request for a class with the score of every code in the class's
+own search, and a request for the information on a pixel with the pixel's most probable
+classes.
 
 Terms of the release are defined in shared, those of the search in api.search, those
 of the slider and the class marks in api.thresholds, those of the selection in
@@ -71,6 +72,7 @@ from earth_similarity_explorer.settings import (
     BODY_HASH_HEADER,
     CLASS_MEANS_BIN_FILE,
     CLASS_MEANS_DTYPE,
+    CLASS_THRESHOLD_HEADER,
     CLOUD_CENTRE_HEADER,
     CLOUD_EXPLAINED_VARIANCE_HEADER,
     CLOUD_MIN_PAIRS,
@@ -356,6 +358,7 @@ app.add_middleware(
         SELECTION_LEVEL_HEADER,
         SLIDER_MARKS_HEADER,
         QUERY_HEADER,
+        CLASS_THRESHOLD_HEADER,
         CLOUD_EXPLAINED_VARIANCE_HEADER,
         CLOUD_CENTRE_HEADER,
         CLOUD_SIMILARITY_UNIT_HEADER,
@@ -504,6 +507,29 @@ def get_selection_signature(
         selection_mean=selection_mean,
         area_mean=loaded.area_mean,
         signature_matrix=loaded.signature_matrix,
+    )
+
+
+def get_search_scale(loaded: LoadedArea, query_vector: np.ndarray) -> float:
+    """Get the score scale of the search for a query.
+
+    Args:
+        loaded: The area to search (LoadedArea).
+        query_vector: Query of any length (float array, 64).
+
+    Returns:
+        The score scale.
+    """
+    stage1_scores, stage2_scores = score_codes(
+        stage1_means=loaded.stage1_means,
+        stage2_codes=loaded.stage2_codes,
+        query_vector=query_vector,
+    )
+    return get_score_scale(
+        stage1_scores=stage1_scores,
+        stage2_scores=stage2_scores,
+        stage1_score_bound=loaded.metadata.stage1_score_bound,
+        stage2_score_bound=loaded.metadata.stage2_score_bound,
     )
 
 
@@ -735,19 +761,9 @@ def build_cloud_response(
     # page can place the slider's threshold in the cloud. The page's similarity is the
     # score stretched by the search's score scale.
     if query_vector is not None:
-        stage1_scores, stage2_scores = score_codes(
-            stage1_means=loaded.stage1_means,
-            stage2_codes=loaded.stage2_codes,
-            query_vector=query_vector,
-        )
-        scale: float = get_score_scale(
-            stage1_scores=stage1_scores,
-            stage2_scores=stage2_scores,
-            stage1_score_bound=loaded.metadata.stage1_score_bound,
-            stage2_score_bound=loaded.metadata.stage2_score_bound,
-        )
         headers[CLOUD_SIMILARITY_UNIT_HEADER] = str(
-            scale * float(cloud_positions.radii[0])
+            get_search_scale(loaded=loaded, query_vector=query_vector)
+            * float(cloud_positions.radii[0])
         )
     return Response(
         content=cloud_positions.code_positions.tobytes(),
@@ -927,6 +943,63 @@ def cloud(area: str, cloud_selection: CloudSelection) -> Response:
         ),
         level=level,
         query_vector=query_vector,
+    )
+
+
+@app.get(path="/areas/{area}/classes/{key}")
+def class_scores(area: str, key: str, release: str) -> Response:
+    """Score every code of an area in a class's own search, to draw the class's pixels.
+
+    The class's own search ranks the area's pixels by the class's signature. The pixels
+    at or above the class's threshold are the class's pixels in a selection. The answer
+    may be cached for good, since it depends only on the class and the release.
+
+    \f
+
+    Args:
+        area: ID of a loaded area.
+        key: Key of one of the release's classes.
+        release: Name of the area's pinned release.
+
+    Returns:
+        HTTP response of the type application/octet-stream. Its body holds the score
+        level of every stage-1 code and then of every stage-2 code (little-endian
+        uint16 each). The header CLASS_THRESHOLD_HEADER holds the class's threshold as
+        a similarity that the page decodes from these scores, written so that it reads
+        back as exactly the same number.
+
+    Raises:
+        HTTPException: 404 if the area isn't loaded, the release isn't the pinned one or
+            the release has no class with the key.
+    """
+    loaded: LoadedArea = get_area(area=area)
+    check_release(area=area, release=release)
+    # Find the class's ID, which is its position in the labels file
+    class_ids: dict[str, int] = {
+        release_class.key: class_id
+        for class_id, release_class in enumerate(loaded.labels.classes)
+    }
+    if key not in class_ids:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"Unknown class: {key}"
+        )
+    class_id: int = class_ids[key]
+    # Score every code against the class's signature
+    signature: np.ndarray = loaded.class_signatures[class_id]
+    encoded_stage1_scores, encoded_stage2_scores = encode_code_scores(
+        loaded=loaded, query_vector=signature
+    )
+    # Stretch the class's threshold by the search's score scale, as the scores are
+    # stretched, so the page compares both in the same unit
+    scale: float = get_search_scale(loaded=loaded, query_vector=signature)
+    threshold: float = loaded.labels.classes[class_id].threshold * scale
+    return Response(
+        content=encoded_stage1_scores + encoded_stage2_scores,
+        media_type="application/octet-stream",
+        headers={
+            CLASS_THRESHOLD_HEADER: str(threshold),
+            "Cache-Control": IMMUTABLE_CACHE_CONTROL,
+        },
     )
 
 
