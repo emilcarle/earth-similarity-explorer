@@ -30,30 +30,23 @@ EMBEDDINGS_DIR: Path = DATA_DIR / "embeddings"
 SAMPLES_DIR: Path = DATA_DIR / "samples"
 EVALUATION_PIXELS_FILE: str = "evaluation.parquet"
 POOL_FILE_PREFIX: str = "alpha_"
-# The benchmark stage writes the class queries with the raw search's answers, and the
-# class labels of the evaluation pixels
-BENCHMARK_DIR: Path = DATA_DIR / "benchmark"
-CLASS_QUERIES_FILE: str = "class_queries.parquet"
-CLASS_LABELS_FILE: str = "class_labels.parquet"
 # The training stage writes the table of all runs (a DVC plots file), every run's
-# k-means error at every iteration of both stages, every run's codebook named after the
-# run, and every run's answer to every class query
+# k-means error at every iteration of both stages, and every run's codebook named after
+# the run
 TRAINING_DIR: Path = DATA_DIR / "training"
 RUNS_FILE: str = "runs.csv"
 KMEANS_ERRORS_FILE: str = "kmeans_errors.csv"
 RUN_CODEBOOKS_DIR: str = "codebooks"
-CLASS_SCORES_FILE: str = "class_scores.parquet"
-# The assignment stage writes the winner's settings and scores (a DVC metrics file),
-# both searches' best-F1 thresholds per class query with the overlap of their retrieved
-# pixels, every pixel's two codes as a raster, the winning codebook as one table per
-# stage whose row number is the code's ID, and the area statistics
+# The assignment stage writes every pixel's two codes as a raster, the winning codebook
+# as one table per stage whose row number is the code's ID, and the area statistics
 CODEBOOK_DIR: Path = DATA_DIR / "codebook"
-METRICS_FILE: str = "metrics.json"
-QUERY_OVERLAPS_FILE: str = "query_overlaps.parquet"
 CODES_FILE: str = "codes.tif"
 STAGE1_CODES_FILE: str = "stage1_codes.parquet"
 STAGE2_CODES_FILE: str = "stage2_codes.parquet"
 AREA_STATISTICS_FILE: str = "area_statistics.npz"
+# The evaluation stage writes the winner's settings and scores (a DVC metrics file)
+EVALUATION_DIR: Path = DATA_DIR / "evaluation"
+METRICS_FILE: str = "metrics.json"
 # The release stage writes the files that the API and the web page serve, in the layout
 # a published release keeps, with the code tiles in a subfolder
 RELEASE_DIR: Path = DATA_DIR / "release"
@@ -140,11 +133,9 @@ INVERSE_LENGTH_BYTE_MAX: int = 255
 # Longest area name an area config may give, since the web page shows it
 AREA_NAME_MAX_LENGTH: int = 100
 # Seeds of the stages that draw at random, so a rerun gives the same outputs. Sampling
-# draws the evaluation pixels, the pilot, the scan codes and the sample pools, the
-# benchmark draws the queries, and training trains k-means and draws the bootstrap
-# resamples.
+# draws the evaluation pixels, the pilot, the scan codes and the sample pools, and
+# training trains k-means.
 SAMPLING_SEED: int = 0
-BENCHMARK_SEED: int = 0
 TRAINING_SEED: int = 0
 # Smallest rarity in the sample weight rarity^alpha, so a pixel identical to its scan
 # code (rarity 0) can still be drawn

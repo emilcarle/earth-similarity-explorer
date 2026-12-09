@@ -4,11 +4,14 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import shapely
+from shapely.geometry.base import BaseGeometry
 
 from earth_similarity_explorer.pipeline.embeddings import (
     add_stored_values,
     decode_vectors,
     extract_pixels,
+    find_polygon_ids,
     get_pixel_offsets,
 )
 from earth_similarity_explorer.settings import EMBEDDING_BANDS
@@ -86,3 +89,21 @@ def test_each_table_gets_the_stored_values_of_its_own_pixels(
         [127, 0],
     ]
     assert with_values[1][EMBEDDING_BANDS[:2]].to_numpy().tolist() == [[-127, 0]]
+
+
+def test_polygon_ids_follow_pixel_centres_and_skip_no_data(
+    two_tiles: list[Path],
+) -> None:
+    """Pixels inside the area get the ID of the polygon over their centre or -1."""
+    # Polygon 0 covers pixel 0 and the no-data pixel, polygon 1 pixel 4 and polygon 2
+    # pixel 3
+    polygons: list[BaseGeometry] = [
+        shapely.box(xmin=0, ymin=90, xmax=20, ymax=100),
+        shapely.box(xmin=28, ymin=90, xmax=40, ymax=100),
+        shapely.box(xmin=20, ymin=90, xmax=30, ymax=100),
+    ]
+
+    polygon_ids: np.ndarray = find_polygon_ids(polygons=polygons, tile_dirs=two_tiles)
+
+    # One value per pixel ID 0 to 4, so the no-data pixel has none
+    np.testing.assert_array_equal(actual=polygon_ids, desired=[0, -1, -1, 2, 1])

@@ -1,0 +1,78 @@
+"""Tests of the scoring of codebooks (pipeline.scoring)."""
+
+import numpy as np
+import pandas as pd
+
+from earth_similarity_explorer.pipeline.scoring import (
+    get_approximation_errors,
+    get_best_model,
+    get_rarity_bands,
+    get_relative_error,
+)
+
+
+# TESTS
+def test_rarity_bands_split_at_percentiles() -> None:
+    """Bands at the 50th and 90th percentile hold a half, two fifths and a tenth."""
+    rarity: np.ndarray = np.arange(100) / 100
+
+    bands: np.ndarray = get_rarity_bands(
+        rarity=rarity, band_percentiles=[0, 50, 90, 100]
+    )
+
+    names, counts = np.unique(ar=bands, return_counts=True)
+    assert names.tolist() == ["0-50", "50-90", "90-100"]
+    assert counts.tolist() == [50, 40, 10]
+
+
+def test_approximation_error_is_the_mean_of_one_minus_cosine_per_band() -> None:
+    """A band's error averages 1 minus each pixel's cosine to its approximation."""
+    vectors: np.ndarray = np.array(object=[[1, 0], [1, 0], [0, 1]])
+    # Exact, at a right angle (cosine 0) and at 60° (cosine 0.5)
+    approximations: np.ndarray = np.array(
+        object=[[1, 0], [0, 1], [np.sqrt(3) / 2, 0.5]]
+    )
+
+    errors: pd.Series = get_approximation_errors(
+        vectors=vectors,
+        approximations=approximations,
+        bands=np.array(object=["0-50", "0-50", "50-100"]),
+    )
+
+    # (0 + 1) / 2 in the first band, 1 - 0.5 in the second
+    np.testing.assert_allclose(actual=errors.to_numpy(), desired=[0.5, 0.5])
+    assert errors.index.tolist() == ["0-50", "50-100"]
+
+
+def test_relative_error_weighs_each_band_by_the_scan_error() -> None:
+    """Each band's error is divided by the scan codebook's error in the same band."""
+    bands: list[str] = ["0-50", "99.9-100"]
+    scan_errors: pd.Series = pd.Series(data=[0.01, 0.10], index=bands)
+    # Both codebooks have the same mean error per band (0.03), but the first one
+    # halves the common band's error and the second one the rare band's
+    better_common: pd.Series = pd.Series(data=[0.005, 0.055], index=bands)
+    better_rare: pd.Series = pd.Series(data=[0.010, 0.050], index=bands)
+
+    common: float = get_relative_error(
+        approximation_errors=better_common, scan_errors=scan_errors
+    )
+    rare: float = get_relative_error(
+        approximation_errors=better_rare, scan_errors=scan_errors
+    )
+
+    # (0.5 + 0.55) / 2 against (1 + 0.5) / 2
+    np.testing.assert_allclose(actual=[common, rare], desired=[0.525, 0.75])
+
+
+def test_winner_is_the_first_run_with_the_lowest_relative_error() -> None:
+    """The first run with the lowest relative error wins."""
+    runs: pd.DataFrame = pd.DataFrame(
+        data={
+            "run": ["bits8_alpha0", "bits9_alpha0", "bits9_alpha1"],
+            "relative_approximation_error": [0.68, 0.53, 0.53],
+        }
+    )
+
+    winner: pd.Series = get_best_model(runs=runs)
+
+    assert winner["run"] == "bits9_alpha0"

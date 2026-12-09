@@ -1,7 +1,7 @@
 """Pipeline parameters, read from params.yaml and validated.
 
-Terms of the codebook are defined in pipeline.codebook, those of the evaluation in
-pipeline.evaluation, those of the sampling in pipeline.stages.sampling and those of the
+Terms of the codebook are defined in pipeline.codebook, those of the scoring in
+pipeline.scoring, those of the sampling in pipeline.stages.sampling and those of the
 sweep in pipeline.stages.training.
 """
 
@@ -171,29 +171,16 @@ class SweepParams(BaseModel):
 
 
 class EvaluationParams(BaseModel):
-    """Parameters of the class queries, the rarity bands and the bootstrap of C.
+    """Parameters of the rarity bands.
 
     Attributes:
-        max_queries_per_class: Most class queries per class.
-        max_queries_per_polygon: Most class queries from one polygon (at most
-            max_queries_per_class).
         band_percentiles: Edges of the rarity bands as percentiles of the evaluation
             pixels' rarity (list of floats from 0 to 100, increasing).
-        score_bins: Number of equal bins from -1 to 1 that a search's similarities are
-            counted in.
-        bootstrap_resamples: Number of resamples of the queries for the confidence
-            intervals.
-        confidence: Level of the confidence intervals (0 to 1).
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    max_queries_per_class: PositiveInt
-    max_queries_per_polygon: PositiveInt
     band_percentiles: IncreasingList[float]
-    score_bins: PositiveInt
-    bootstrap_resamples: PositiveInt
-    confidence: float = Field(gt=0, lt=1)
 
     @field_validator("band_percentiles")
     @classmethod
@@ -214,22 +201,6 @@ class EvaluationParams(BaseModel):
         if value[0] != 0 or value[-1] != 100:
             raise ValueError("band_percentiles must start at 0 and end at 100")
         return value
-
-    @model_validator(mode="after")
-    def check_queries_per_polygon(self) -> Self:
-        """Check that one polygon cannot take more queries than its whole class.
-
-        Returns:
-            The unchanged parameters (EvaluationParams).
-
-        Raises:
-            ValueError: max_queries_per_polygon is larger than max_queries_per_class.
-        """
-        if self.max_queries_per_polygon > self.max_queries_per_class:
-            raise ValueError(
-                "max_queries_per_polygon must not exceed max_queries_per_class"
-            )
-        return self
 
 
 class SignatureParams(BaseModel):

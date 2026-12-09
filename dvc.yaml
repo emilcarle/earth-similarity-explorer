@@ -62,63 +62,29 @@ stages:
       outs:
         - data/samples/${item}
 
-  benchmark:
-    foreach: ${areas}
-    do:
-      desc: Build the benchmark that models are scored on, the class queries with the raw search's answers and the class labels of the evaluation pixels
-      cmd: uv run python -m earth_similarity_explorer.pipeline.stages.benchmark ${item}
-      deps:
-        - src/earth_similarity_explorer/pipeline/stages/benchmark.py
-        - src/earth_similarity_explorer/pipeline/boundary.py
-        - src/earth_similarity_explorer/pipeline/embeddings.py
-        - src/earth_similarity_explorer/pipeline/evaluation.py
-        - src/earth_similarity_explorer/pipeline/config.py
-        - src/earth_similarity_explorer/pipeline/params.py
-        # For the boundary, the class files and the area's overrides of the parameters
-        - inputs/areas/${item}.yaml
-        - inputs/boundaries/${item}/boundary.geojson
-        - inputs/evaluation_classes/${item}
-        - data/embeddings/${item}
-        # The sampling stage's evaluation pixels, so DVC runs it before benchmark
-        - data/samples/${item}/evaluation.parquet
-      params:
-        - evaluation.max_queries_per_class
-        - evaluation.max_queries_per_polygon
-        - evaluation.score_bins
-        - src/earth_similarity_explorer/settings.py:
-            - BENCHMARK_SEED
-            - EXPORT_INT8_SCALE
-            - EXPORT_INT8_NODATA
-      outs:
-        - data/benchmark/${item}
-
   training:
     foreach: ${areas}
     do:
-      desc: Train one two-stage codebook per split and sample pool (the sweep) and score each by its approximation error and its class retrieval
+      desc: Train one two-stage codebook per split and sample pool (the sweep) and score each by its approximation error
       cmd: uv run python -m earth_similarity_explorer.pipeline.stages.training ${item}
       deps:
         - src/earth_similarity_explorer/pipeline/stages/training.py
         - src/earth_similarity_explorer/pipeline/codebook.py
         - src/earth_similarity_explorer/pipeline/kmeans.py
         - src/earth_similarity_explorer/pipeline/embeddings.py
-        - src/earth_similarity_explorer/pipeline/evaluation.py
+        - src/earth_similarity_explorer/pipeline/scoring.py
         - src/earth_similarity_explorer/pipeline/config.py
         - src/earth_similarity_explorer/pipeline/params.py
         # For the area's overrides of the parameters
         - inputs/areas/${item}.yaml
-        # The evaluation pixels and sample pools, and the benchmark's queries and labels
+        # The evaluation pixels and sample pools
         - data/samples/${item}
-        - data/benchmark/${item}
       params:
         - sample.points_per_code
         - sample.alphas
         - sweep
         # The rarity bands that the approximation error is averaged over
         - evaluation.band_percentiles
-        - evaluation.score_bins
-        - evaluation.bootstrap_resamples
-        - evaluation.confidence
         - src/earth_similarity_explorer/settings.py:
             - TRAINING_SEED
             - STAGE1_CANDIDATES
@@ -126,7 +92,6 @@ stages:
             - EXPORT_INT8_NODATA
       outs:
         - data/training/${item}/codebooks
-        - data/training/${item}/class_scores.parquet
         # Every run's k-means error per stage and iteration, kept in git like runs.csv
         - data/training/${item}/kmeans_errors.csv:
             cache: false
@@ -149,25 +114,18 @@ stages:
         - src/earth_similarity_explorer/pipeline/codebook.py
         - src/earth_similarity_explorer/pipeline/kmeans.py
         - src/earth_similarity_explorer/pipeline/embeddings.py
-        - src/earth_similarity_explorer/pipeline/evaluation.py
+        - src/earth_similarity_explorer/pipeline/scoring.py
         - src/earth_similarity_explorer/pipeline/boundary.py
         - src/earth_similarity_explorer/pipeline/config.py
         - src/earth_similarity_explorer/pipeline/params.py
         - inputs/areas/${item}.yaml
         - inputs/boundaries/${item}/boundary.geojson
         - data/embeddings/${item}
-        # The evaluation pixels, which the graph and the winner's fidelity are measured on
-        - data/samples/${item}/evaluation.parquet
-        # The class queries and labels, for the overlap of the retrieved pixels
-        - data/benchmark/${item}
         # The training stage's runs and codebooks, so DVC runs training first
         - data/training/${item}/runs.csv
         - data/training/${item}/codebooks
       params:
         - export.tile_size_m
-        # The rarity bands of the scan codebook's errors, and the bins of the thresholds
-        - evaluation.band_percentiles
-        - evaluation.score_bins
         - src/earth_similarity_explorer/settings.py:
             - EMBEDDING_PIXEL_SIZE_M
             - HNSW_LINKS
@@ -184,10 +142,41 @@ stages:
         - data/codebook/${item}/stage1_codes.parquet
         - data/codebook/${item}/stage2_codes.parquet
         - data/codebook/${item}/area_statistics.npz
-        - data/codebook/${item}/query_overlaps.parquet
+
+  evaluation:
+    foreach: ${areas}
+    do:
+      desc: Score the winning codebook, which the release stage takes its split from
+      cmd: uv run python -m earth_similarity_explorer.pipeline.stages.evaluation ${item}
+      deps:
+        - src/earth_similarity_explorer/pipeline/stages/evaluation.py
+        - src/earth_similarity_explorer/pipeline/codebook.py
+        - src/earth_similarity_explorer/pipeline/kmeans.py
+        - src/earth_similarity_explorer/pipeline/embeddings.py
+        - src/earth_similarity_explorer/pipeline/scoring.py
+        - src/earth_similarity_explorer/pipeline/config.py
+        - src/earth_similarity_explorer/pipeline/params.py
+        # For the area's overrides of the parameters
+        - inputs/areas/${item}.yaml
+        # The export tiles, whose pixels the pixel IDs count
+        - data/embeddings/${item}
+        - data/samples/${item}/evaluation.parquet
+        # The training stage's runs, which the winner is chosen from, and their codebooks
+        - data/training/${item}/runs.csv
+        - data/training/${item}/codebooks
+        # The assignment stage's code raster, whose stage-1 codes the HNSW graph found
+        - data/codebook/${item}/codes.tif
+      params:
+        # The rarity bands of the scan codebook's errors
+        - evaluation.band_percentiles
+        - src/earth_similarity_explorer/settings.py:
+            - STAGE1_CANDIDATES
+            - EMBEDDING_PIXEL_SIZE_M
+            - EXPORT_INT8_SCALE
+            - EXPORT_INT8_NODATA
       metrics:
-        # The winner's settings, scores and fidelity, shown by dvc metrics show
-        - data/codebook/${item}/metrics.json:
+        # The winner's settings and scores, shown by dvc metrics show
+        - data/evaluation/${item}/metrics.json:
             cache: false
 
   release:
@@ -200,12 +189,13 @@ stages:
         - src/earth_similarity_explorer/shared.py
         - src/earth_similarity_explorer/pipeline/config.py
         - src/earth_similarity_explorer/pipeline/params.py
-        # The assignment stage's code raster, codebook and area statistics, and the winner's split of the ID bits
+        # The assignment stage's code raster, codebook and area statistics
         - data/codebook/${item}/codes.tif
         - data/codebook/${item}/stage1_codes.parquet
         - data/codebook/${item}/stage2_codes.parquet
         - data/codebook/${item}/area_statistics.npz
-        - data/codebook/${item}/metrics.json
+        # The evaluation stage's metrics, for the winner's split of the ID bits
+        - data/evaluation/${item}/metrics.json
       params:
         - signature.alpha
         - src/earth_similarity_explorer/settings.py:

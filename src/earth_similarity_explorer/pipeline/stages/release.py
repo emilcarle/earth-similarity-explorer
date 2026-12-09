@@ -43,6 +43,7 @@ from earth_similarity_explorer.settings import (
     CODES_FILE,
     CODES_NODATA,
     EMBEDDING_BANDS,
+    EVALUATION_DIR,
     INVERSE_LENGTH_BYTE_MAX,
     METRICS_FILE,
     NO_CODE_ID,
@@ -483,8 +484,9 @@ def count_code_pixels(
 def main() -> None:
     """Write the release of the area named on the command line.
 
-    The stage reads the winner's code tables, split, code raster and area statistics
-    from the area's codebook folder, and the signature's alpha from params.yaml. It
+    The stage reads the winner's code tables, code raster and area statistics from the
+    area's codebook folder, the winner's split from the area's metrics, and the
+    signature's alpha from params.yaml. It
     writes the codebook, the area statistics, the code tiles of every pyramid level, the
     code pixel counts and the release metadata to the area's release folder.
     """
@@ -507,7 +509,7 @@ def main() -> None:
     ).to_numpy()
     # Read the winner's split of the ID bits, which a pixel's packed ID follows
     stage2_bits: int = json.loads(
-        s=(codebook_dir / METRICS_FILE).read_text(encoding="utf-8")
+        s=(EVALUATION_DIR / config.id / METRICS_FILE).read_text(encoding="utf-8")
     )["stage2_bits"]
 
     # Write the codebook

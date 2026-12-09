@@ -5,12 +5,13 @@ the release through the search API (api.app). They are skipped where the release
 hasn't been built.
 """
 
-import json
 from collections.abc import Iterator
 from dataclasses import dataclass
 
 import numpy as np
+import pandas as pd
 import pytest
+import rasterio
 import shapely
 from fastapi.testclient import TestClient
 from httpx import Response
@@ -29,23 +30,22 @@ from earth_similarity_explorer.api.tiles import (
     read_code_tiles,
     split_code_ids,
 )
-from earth_similarity_explorer.pipeline.codebook import Codebook
+from earth_similarity_explorer.pipeline.codebook import Codebook, get_pixel_errors
 from earth_similarity_explorer.pipeline.embeddings import (
     decode_tile,
+    find_polygon_ids,
     get_inside_mask,
     list_tile_dirs,
     read_tile,
 )
-from earth_similarity_explorer.pipeline.stages.assignment import get_pixel_errors
-from earth_similarity_explorer.pipeline.stages.benchmark import find_polygon_ids
 from earth_similarity_explorer.pipeline.stages.release import get_inverse_lengths
 from earth_similarity_explorer.settings import (
     CLOUD_CENTRE_HEADER,
     CLOUD_SIMILARITY_UNIT_HEADER,
     CODEBOOK_DIR,
+    CODES_FILE,
     EMBEDDING_BANDS,
     INVERSE_LENGTH_BYTE_MAX,
-    METRICS_FILE,
     NO_CODE_ID,
     POSITION_DTYPE,
     QUERY_HEADER,
@@ -53,6 +53,8 @@ from earth_similarity_explorer.settings import (
     RELEASE_METADATA_FILE,
     SCORE_DTYPE,
     SELECTION_LEVEL_HEADER,
+    STAGE1_CODES_FILE,
+    STAGE2_CODES_FILE,
 )
 from earth_similarity_explorer.shared import ReleaseMetadata, get_signature
 
@@ -287,15 +289,30 @@ def test_release_approximates_the_pixels(approximation_errors: np.ndarray) -> No
     assert approximation_errors.mean() <= 0.02
 
 
-def test_release_holds_the_measured_codebook(approximation_errors: np.ndarray) -> None:
-    """The release's approximation error is the one the assignment stage measured."""
-    metrics: dict[str, float] = json.loads(
-        s=(CODEBOOK_DIR / AREA_ID / METRICS_FILE).read_text(encoding="utf-8")
+def test_release_holds_the_assigned_codebook(
+    pixels: AreaPixels, approximation_errors: np.ndarray
+) -> None:
+    """The release approximates each pixel as the assignment stage's codes do."""
+    # Read each pixel's codes from the code raster and the codebook from the code
+    # tables, as the assignment stage wrote them
+    with rasterio.open(fp=CODEBOOK_DIR / AREA_ID / CODES_FILE) as source:
+        codes: np.ndarray = source.read()
+    assigned_errors: np.ndarray = get_pixel_errors(
+        vectors=pixels.vectors,
+        stage1_ids=codes[0][pixels.rows, pixels.cols],
+        stage2_ids=codes[1][pixels.rows, pixels.cols],
+        codebook=Codebook(
+            stage1_codes=np.empty(shape=(0, len(EMBEDDING_BANDS))),
+            stage1_means=pd.read_parquet(
+                path=CODEBOOK_DIR / AREA_ID / STAGE1_CODES_FILE, columns=EMBEDDING_BANDS
+            ).to_numpy(),
+            stage2_codes=pd.read_parquet(
+                path=CODEBOOK_DIR / AREA_ID / STAGE2_CODES_FILE, columns=EMBEDDING_BANDS
+            ).to_numpy(),
+        ),
     )
 
-    assert approximation_errors.mean() == pytest.approx(
-        expected=metrics["approximation_error_all_pixels"], abs=1e-4
-    )
+    np.testing.assert_allclose(actual=approximation_errors, desired=assigned_errors)
 
 
 def test_inverse_length_byte_matches_the_approximation(
