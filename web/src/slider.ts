@@ -1,4 +1,5 @@
 import {
+  SLIDER_MARK_MERGE_POSITIONS,
   SLIDER_MIN_SHARE,
   SLIDER_SHARE_POSITIONS,
   SLIDER_STEPS_PER_DECADE,
@@ -24,7 +25,7 @@ export type SliderTable = {
   marks: ClassMark[];
 };
 
-/** A mark on the slider at one of a search's natural breaks, with its position, where it sits along the track and what it highlights. */
+/** A mark on the slider for one or more class marks of a search, with its position, where it sits along the track, and the classes it names. */
 export type SliderBreak = {
   position: number;
   offset: number;
@@ -114,11 +115,37 @@ export function describeShare(
   );
 }
 
-/** Return a mark for each class mark of the latest search, and none before a search. */
-export function listSliderBreaks(table: SliderTable | null): SliderBreak[] {
-  return (table?.marks ?? []).map((mark) => ({
-    position: mark.position,
-    offset: getSliderOffset(mark.position),
-    text: `${mark.key} at ${describePosition(mark.position, table)} (F1 ${mark.f1.toFixed(2)})`,
-  }));
+/** Return a mark on the slider for each group of class marks of the latest search, and none before a search. Class marks within SLIDER_MARK_MERGE_POSITIONS of the group's best class join its group. */
+export function listSliderBreaks(
+  table: SliderTable | null,
+  classNames: Map<string, string>,
+): SliderBreak[] {
+  // Go through the class marks from the best F1 down, so each group's first class is its
+  // best one
+  const groups: ClassMark[][] = [];
+  const byF1 = [...(table?.marks ?? [])].sort((a, b) => b.f1 - a.f1);
+  for (const mark of byF1) {
+    const group = groups.find(
+      ([best]) =>
+        Math.abs(best.position - mark.position) <= SLIDER_MARK_MERGE_POSITIONS,
+    );
+    if (group) {
+      group.push(mark);
+    } else {
+      groups.push([mark]);
+    }
+  }
+  // Each group's mark sits at its best class's position and names every class in it
+  return groups
+    .map(([best, ...others]) => ({
+      position: best.position,
+      offset: getSliderOffset(best.position),
+      text: `${[best, ...others]
+        .map(
+          (mark) =>
+            `${classNames.get(mark.key) ?? mark.key} (F1 ${mark.f1.toFixed(2)})`,
+        )
+        .join(", ")} at ${describePosition(best.position, table)}`,
+    }))
+    .sort((a, b) => a.position - b.position);
 }

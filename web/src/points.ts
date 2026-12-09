@@ -19,8 +19,6 @@ import {
 import {
   CLOUD_MAX_POINTS,
   CLOUD_MAX_TILES,
-  CLOUD_SIMILAR_IMAGERY_PIXEL_FACTOR,
-  CLOUD_SIMILAR_MAX_TILES,
   CLOUD_STACK_SEED,
   CLOUD_STACK_SPREAD,
   CLOUD_STACK_SPREAD_MAX,
@@ -36,13 +34,11 @@ import {
 } from "./tiles";
 import { runInWorker } from "./workers";
 
-// The cloud's points are the pixels of a selection (drawn polygons and clicked cells, the
-// pixels of Select similar, or the ground in view), read from the code tiles of the finest
-// level within the page's
-// budget of points. Each point keeps its map position, its two codes and its inverse
-// length, so the GPU can place it in the cloud and highlight it like the map, an offset
-// that spreads the points sharing a code pair, and whether it belongs to the visitor's
-// selection when the cloud shows the view.
+// The cloud's points are the pixels in view, read from the code tiles of the finest level
+// within the page's budget of points. Each point keeps its map position, its two codes and
+// its inverse length, so the GPU can place it in the cloud and highlight it like the map,
+// an offset that spreads the points sharing a code pair, and whether it belongs to the
+// visitor's selection.
 
 /** The ground a cloud's points come from, or the selection its points are marked by, as polygons and clicked cells or as the pixels of Select similar. */
 export type SelectionShape = {
@@ -163,30 +159,12 @@ export function findSelectedPixels(
   };
 }
 
-/** Return the finest pyramid level at which a shape has at most CLOUD_MAX_POINTS pixels in at most CLOUD_MAX_TILES code tiles, or CLOUD_SIMILAR_MAX_TILES for Select similar. */
+/** Return the finest pyramid level at which a shape of polygons and cells has at most CLOUD_MAX_POINTS pixels in at most CLOUD_MAX_TILES code tiles. */
 export function chooseCloudLevel(
   metadata: ReleaseMetadata,
   shape: SelectionShape,
 ): number {
   const coarsest = metadata.tiles.length - 1;
-  // A similar selection may lie in every tile of a level. Its ground is its share of the
-  // full-resolution tiles' ground, which is a little more than the area's.
-  const { similar } = shape;
-  if (similar) {
-    const tileGround = (metadata.tile_size_px * metadata.pixel_size_m) ** 2;
-    const area = similar.share * metadata.tiles[0].length * tileGround;
-    for (let level = 0; level < coarsest; level++) {
-      const pixelCount = area / (metadata.pixel_size_m * 2 ** level) ** 2;
-      const tileCount = metadata.tiles[level].length;
-      if (
-        pixelCount <= CLOUD_MAX_POINTS &&
-        tileCount <= CLOUD_SIMILAR_MAX_TILES
-      ) {
-        return level;
-      }
-    }
-    return coarsest;
-  }
   // The shape's ground in square metres, the polygons' areas and the cells' squares
   const area =
     shape.polygons.reduce(
@@ -315,31 +293,23 @@ export function drawStackOffsets(
 export async function buildCloudPoints(
   metadata: ReleaseMetadata,
   projection: Projection,
-  rasterBounds: Bounds,
   area: string,
   shape: SelectionShape,
   marks: SelectionShape | null,
   level: number,
 ): Promise<CloudPoints> {
-  // The code tiles the shape reaches into, and their selected pixels. A similar
-  // selection may lie anywhere in the area.
-  const selectionBounds = shape.similar
-    ? rasterBounds
-    : getSelectionBounds(
-        shape.polygons.map(({ ring }) => ring),
-        shape.cells,
-        metadata,
-      );
+  // The code tiles the shape reaches into, and their selected pixels
+  const selectionBounds = getSelectionBounds(
+    shape.polygons.map(({ ring }) => ring),
+    shape.cells,
+    metadata,
+  );
   if (!selectionBounds) {
     throw new Error("The selection is empty");
   }
   // The imagery at the coarsest EOX zoom whose pixels are at most a code pixel wide (one
-  // screen pixel per code pixel), or for Select similar at most
-  // CLOUD_SIMILAR_IMAGERY_PIXEL_FACTOR code pixels wide
-  const imageryPixelSize =
-    metadata.pixel_size_m *
-    2 ** level *
-    (shape.similar ? CLOUD_SIMILAR_IMAGERY_PIXEL_FACTOR : 1);
+  // screen pixel per code pixel)
+  const imageryPixelSize = metadata.pixel_size_m * 2 ** level;
   const z = chooseImageryZoom(projection, -Math.log2(imageryPixelSize));
   // Only the imagery tiles under the points load, each once. Their loads start as soon as
   // a code tile's points are read, while the other code tiles are still read.

@@ -11,7 +11,6 @@ import type { Device, Texture } from "@luma.gl/core";
 import {
   type CloudResult,
   fetchCloud,
-  fetchHighlightCloud,
   fetchSelectionSearch,
   type Scores,
   type SearchResult,
@@ -33,10 +32,10 @@ import {
   initViewSwitch,
   type MapLabel,
   placeSlider,
-  showCloudAvailable,
   showCloudInfo,
   showCloudTools,
   showHint,
+  showLabelSources,
   showLoading,
   showMapLabels,
   showQuery,
@@ -69,7 +68,13 @@ import {
   chooseCloudLevel,
   type SelectionShape,
 } from "./points";
-import { fetchReleaseMetadata, type ReleaseMetadata } from "./release";
+import {
+  fetchReleaseLabels,
+  fetchReleaseMetadata,
+  getClassNames,
+  type ReleaseLabels,
+  type ReleaseMetadata,
+} from "./release";
 import {
   areaViewState,
   type Bounds,
@@ -79,6 +84,7 @@ import {
   cloudAxesLayers,
   cloudHoverLayer,
   cloudLayer,
+  cloudPlaneLayers,
   codeTileLayer,
   createScene,
   type DragMode,
@@ -116,7 +122,6 @@ import {
   type Selection,
   type SelectionPart,
   type SimilarSelection,
-  traceCellPolygons,
 } from "./selection";
 import {
   AREA_ID,
@@ -149,7 +154,6 @@ import {
   TRANSITION_SETTLE_S,
   TRANSITION_SWIRL_PX,
   VIEW_ACCENTS,
-  VIEW_LABELS,
   type ViewName,
 } from "./settings";
 import {
@@ -203,18 +207,16 @@ type SelectionMask = {
   drawn: number;
 };
 
-/** The two clouds: of the pixels in view, and of the selected pixels. */
-type CloudView = "viewCloud" | "selectionCloud";
-
-/** A cloud's points and what the page knows about them. The positions arrive from the API after the points. */
+/** The cloud's points and what the page knows about them. The positions arrive from the API after the points. */
 type Cloud = {
   data: CloudData;
   points: CloudPoints;
   pixelSize: number;
-  view: CloudView;
-  positions: Uint16Array | null;
+  // The query of the search that the cloud's first axis follows, or null for three
+  // principal axes
+  query: number[] | null;
+  positions: CloudResult | null;
   positionTexture: Texture | null;
-  explainedVariance: number[];
 };
 
 /** A switch between the map and a cloud, timed in seconds on the page's clock. */
@@ -262,11 +264,6 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
-/** Return whether a view shows a cloud. */
-function isCloudView(view: ViewName): view is CloudView {
-  return view === "viewCloud" || view === "selectionCloud";
-}
-
 /** Return the page's clock, seconds since the page loaded. */
 function clock(): number {
   return performance.now() / 1000;
@@ -290,12 +287,18 @@ async function main(): Promise<void> {
   await document.fonts.load(`${CLOUD_AXIS_LABEL_SIZE_PX}px ${CLOUD_AXIS_FONT}`);
   // Without its release the area can't be shown, so a note takes the page's place
   let metadata: ReleaseMetadata;
+  let labels: ReleaseLabels;
   try {
-    metadata = await fetchReleaseMetadata(AREA_ID);
+    [metadata, labels] = await Promise.all([
+      fetchReleaseMetadata(AREA_ID),
+      fetchReleaseLabels(AREA_ID),
+    ]);
   } catch {
     showUnavailableNote();
     return;
   }
+  const classNames = getClassNames(labels);
+  showLabelSources(labels.label_sets);
   const projection = createProjection(metadata);
   const rasterBounds = sceneBounds(metadata);
   // The coarsest level's tiles stay loaded, so a missing tile always has a stand-in
@@ -467,21 +470,6 @@ async function main(): Promise<void> {
     return hasShapes() || similar !== null;
   }
 
-  /** Return why a cloud's button can't be used now, or null when it can. */
-  function findCloudProblem(cloudView: CloudView): string | null {
-    // The cloud shown keeps its button, and another cloud is reached from a map view
-    if (shownView === cloudView) {
-      return null;
-    }
-    if (cloud || transition) {
-      return "back to a map view first";
-    }
-    if (cloudView === "selectionCloud" && !hasSelection()) {
-      return "select something first";
-    }
-    return null;
-  }
-
   /** Show in the dock what the slider highlights. */
   function showReadout(): void {
     const table = search?.table ?? null;
@@ -496,8 +484,6 @@ async function main(): Promise<void> {
     showLoading(loading !== null);
     showSearchState(search !== null);
     showSelectSimilar(search !== null && onMap);
-    showCloudAvailable("viewCloud", findCloudProblem("viewCloud"));
-    showCloudAvailable("selectionCloud", findCloudProblem("selectionCloud"));
     // The first hint shows until something is selected, the second after the first search
     showHint(
       onMap && !hasSelection() && !draft && search === null
@@ -507,10 +493,7 @@ async function main(): Promise<void> {
           : null,
     );
     if (loading === "cloud") {
-      showQuery(
-        "Building the cloud of",
-        shownView === "selectionCloud" ? describeSelection() : "The view",
-      );
+      showQuery("Building the cloud of", "The view");
     } else if (loading === "search") {
       showQuery("Searching…", describeSelection());
     } else if (draft) {
@@ -522,9 +505,10 @@ async function main(): Promise<void> {
       showQuery("Similarity based on", describeSelection());
     }
     // Under the view switch, how many points the cloud has and how much its axes explain
-    const explained = cloud?.explainedVariance.reduce((a, b) => a + b, 0) ?? 0;
+    const explained =
+      cloud?.positions?.explainedVariance.reduce((a, b) => a + b, 0) ?? 0;
     showCloudInfo(
-      isCloudView(shownView),
+      shownView === "cloud",
       cloud?.positions
         ? `${cloud.points.count.toLocaleString("en")} points · axes explain ${Math.round(explained * 100)} %`
         : "Reading the points…",
@@ -1107,6 +1091,7 @@ async function main(): Promise<void> {
         swipe: transition?.swipe ?? [0, 0, 1],
         colorMix: state.colorMix,
         selectedPoint: id === "cloud" ? selectedPoint : -1,
+        centre: shown.positions?.centre ?? [0, 0, 0],
         halfWidth: cloudHalfWidth,
         pixelSize: shown.pixelSize,
       },
@@ -1126,27 +1111,53 @@ async function main(): Promise<void> {
     // The points appear once they exist, and only burst on the map once the switch begins
     if (cloud && (!transition || transition.burstStart !== null)) {
       layers.push(pointLayer("cloud", cloud, state, now, state.pointOpacity));
-      if (cloud.positions) {
+      const { positions } = cloud;
+      if (positions) {
         layers.push(
           ...cloudAxesLayers(
             cloudHalfWidth,
-            cloud.explainedVariance,
+            positions.explainedVariance,
+            positions.similarityUnit !== null,
             state.axesOpacity,
           ),
         );
+        // The plane at the slider's threshold, while the latest search is the one the
+        // cloud's similarity axis follows and the slider highlights something
+        const threshold = getThreshold(sliderPosition, search?.table ?? null);
+        if (
+          positions.similarityUnit !== null &&
+          search !== null &&
+          search.query === cloud.query &&
+          Number.isFinite(threshold)
+        ) {
+          // The threshold in cloud units along the first axis, around the cloud's centre
+          const x =
+            (threshold / positions.similarityUnit - positions.centre[0]) *
+            cloudHalfWidth;
+          layers.push(
+            ...cloudPlaneLayers(
+              x,
+              cloudHalfWidth,
+              VIEW_ACCENTS.cloud,
+              state.axesOpacity,
+            ),
+          );
+        }
       }
       // A ring marks the point under the pointer
-      if (!transition && hoveredPoint >= 0 && cloud.positions) {
+      if (!transition && hoveredPoint >= 0 && positions) {
         const { points } = cloud;
         layers.push(
           cloudHoverLayer(
             getCloudPlace(
-              cloud.positions,
+              positions.positions,
               metadata.stage1_codes,
               [
                 points.codes[2 * hoveredPoint],
                 points.codes[2 * hoveredPoint + 1],
               ],
+              points.inverseLengths[hoveredPoint],
+              positions.centre,
               [
                 points.stackOffsets[3 * hoveredPoint],
                 points.stackOffsets[3 * hoveredPoint + 1],
@@ -1281,7 +1292,7 @@ async function main(): Promise<void> {
 
   // SEARCH
 
-  /** Show a search's scores, fading its highlight in over the previous one's, and its natural breaks with a flash. */
+  /** Show a search's scores, fading its highlight in over the previous one's, and its class marks with a flash. */
   function showScores(readyDevice: Device, result: SearchResult): void {
     const now = clock();
     // The latest search becomes the one it fades from, as it looks at the slider's
@@ -1311,7 +1322,11 @@ async function main(): Promise<void> {
     fadesUntil = Math.max(fadesUntil, now + HIGHLIGHT_FADE_S);
     // The slider keeps its position, which now stands for this search's thresholds
     showReadout();
-    showShareBreaks(listSliderBreaks(search.table), glideSlider, true);
+    showShareBreaks(
+      listSliderBreaks(search.table, classNames),
+      glideSlider,
+      true,
+    );
     startSearchHint();
     showControls();
     animate();
@@ -1341,13 +1356,6 @@ async function main(): Promise<void> {
     showShareBreaks([], glideSlider, false);
     showControls();
     animate();
-  }
-
-  /** Return the outlines of all selected cells, level by level. */
-  function traceAllCells() {
-    return [...cells].flatMap(([cellLevel, levelCells]) =>
-      traceCellPolygons(metadata, cellLevel, levelCells),
-    );
   }
 
   /** Search for the mean of the selected pixels, or forget the search when nothing is selected. */
@@ -1648,21 +1656,12 @@ async function main(): Promise<void> {
 
   // CLOUD
 
-  /** Return the ground a cloud shows, and the selection its points are marked by. */
-  function getCloudShape(cloudView: CloudView): {
+  /** Return the ground in view that the cloud shows, and the selection its points are marked by, or null when the area is out of view. */
+  function getCloudShape(): {
     shape: SelectionShape;
     marks: SelectionShape | null;
     key: string;
   } | null {
-    if (cloudView === "selectionCloud") {
-      return hasSelection()
-        ? {
-            shape: { polygons, cells, similar },
-            marks: null,
-            key: `selection:${selectionVersion}`,
-          }
-        : null;
-    }
     const viewRing = viewport
       ? getViewRing(getViewCorners(viewport), rasterBounds)
       : null;
@@ -1676,15 +1675,13 @@ async function main(): Promise<void> {
         similar: null,
       },
       marks: hasSelection() ? { polygons, cells, similar } : null,
-      key: `view:${JSON.stringify(viewRing)}:${selectionVersion}`,
+      key: `${JSON.stringify(viewRing)}:${selectionVersion}`,
     };
   }
 
-  /** Return the points of a cloud, read again only when what they show has changed. */
-  function prepareCloudPoints(
-    cloudView: CloudView,
-  ): Promise<CloudPoints> | null {
-    const cloudShape = getCloudShape(cloudView);
+  /** Return the points of the cloud, read again only when what they show has changed. */
+  function prepareCloudPoints(): Promise<CloudPoints> | null {
+    const cloudShape = getCloudShape();
     if (!cloudShape) {
       return null;
     }
@@ -1692,7 +1689,6 @@ async function main(): Promise<void> {
       const points = buildCloudPoints(
         metadata,
         projection,
-        rasterBounds,
         AREA_ID,
         cloudShape.shape,
         cloudShape.marks,
@@ -1727,49 +1723,26 @@ async function main(): Promise<void> {
     retire(oldCloud.positionTexture);
   }
 
-  /** Switch from the map to a cloud at once: the points burst as soon as they are read and float while the API places them. Then they settle in the cloud while the camera glides to it. */
-  function showCloud(cloudView: CloudView): void {
+  /** Switch from the map to the cloud at once: the points burst as soon as they are read and float while the API places them. Then they settle in the cloud while the camera glides to it. */
+  function showCloud(): void {
     const readyDevice = device;
-    const problem = findCloudProblem(cloudView);
     if (!readyDevice || cloud || transition) {
       return;
     }
-    if (problem) {
-      showToast(`${VIEW_LABELS[cloudView]}: ${problem}`);
+    const points = prepareCloudPoints();
+    const cloudShape = getCloudShape();
+    if (!points || !cloudShape) {
+      showToast("Move the area into view to see its cloud");
       return;
     }
-    const points = prepareCloudPoints(cloudView);
-    if (!points) {
-      showToast(
-        cloudView === "viewCloud"
-          ? "Move the area into view to see its cloud"
-          : "Select something to see its cloud",
-      );
-      return;
-    }
-    const cloudShape = getCloudShape(cloudView);
-    // The API finds the pixels of a similar selection from its search, and reads the
-    // pixels of the view or of the polygons and cells from the code tiles
-    const cloudSimilar = cloudView === "selectionCloud" ? similar : null;
-    const positionsRequest = cloudSimilar
-      ? fetchHighlightCloud(
-          AREA_ID,
-          cloudSimilar.query,
-          cloudSimilar.threshold,
-          metadata,
-        )
-      : fetchCloud(
-          AREA_ID,
-          cloudView === "viewCloud" && cloudShape
-            ? buildSelection([cloudShape.shape.polygons[0].ring], [], metadata)
-                .polygons
-            : buildSelection(
-                polygons.map(({ ring }) => ring),
-                traceAllCells(),
-                metadata,
-              ).polygons,
-          metadata,
-        );
+    // With a search, the cloud's first axis is the similarity to its query
+    const query = search?.query ?? null;
+    const view = buildSelection(
+      [cloudShape.shape.polygons[0].ring],
+      [],
+      metadata,
+    ).polygons;
+    const positionsRequest = fetchCloud(AREA_ID, view, query, metadata);
     const request = ++latestCloud;
     const now = clock();
     mapCamera = scene.getCamera();
@@ -1795,7 +1768,7 @@ async function main(): Promise<void> {
     transition = started;
     hoveredPoint = -1;
     selectedPoint = -1;
-    shownView = cloudView;
+    shownView = "cloud";
     loading = "cloud";
     showView(shownView);
     showCloudTools(true);
@@ -1811,9 +1784,8 @@ async function main(): Promise<void> {
         return;
       }
       const texture = createPositionTexture(readyDevice, positions.positions);
-      cloud.positions = positions.positions;
+      cloud.positions = positions;
       cloud.positionTexture = texture;
-      cloud.explainedVariance = positions.explainedVariance;
       started.endTexture = texture;
       started.settleStart = Math.max(
         clock(),
@@ -1834,15 +1806,10 @@ async function main(): Promise<void> {
           points: result,
           pixelSize:
             metadata.pixel_size_m *
-            2 **
-              chooseCloudLevel(
-                metadata,
-                cloudShape?.shape ?? { polygons, cells, similar },
-              ),
-          view: cloudView,
+            2 ** chooseCloudLevel(metadata, cloudShape.shape),
+          query,
           positions: null,
           positionTexture: null,
-          explainedVariance: [],
         };
         started.burstStart = clock();
         settleWhenReady();
@@ -1977,14 +1944,14 @@ async function main(): Promise<void> {
     if (newView === shownView && !transition) {
       return;
     }
-    if (isCloudView(newView) && (cloud || transition)) {
+    if (newView === "cloud" && (cloud || transition)) {
       return;
     }
     if (transition) {
       if (
         transition.toCloud &&
         transition.settleStart === null &&
-        !isCloudView(newView)
+        newView !== "cloud"
       ) {
         reverseToMap(newView);
       } else {
@@ -1992,8 +1959,8 @@ async function main(): Promise<void> {
       }
       return;
     }
-    if (isCloudView(newView)) {
-      showCloud(newView);
+    if (newView === "cloud") {
+      showCloud();
     } else {
       showMap(newView);
     }
@@ -2015,7 +1982,7 @@ async function main(): Promise<void> {
         new Uint16Array(metadata.stage2_codes),
       );
       emptyMask = createSelectionMask(readyDevice, new Uint8Array(1), 1, 1);
-      emptyPositions = createPositionTexture(readyDevice, new Uint16Array(3));
+      emptyPositions = createPositionTexture(readyDevice, new Float32Array(3));
     },
     {
       // A click on a cloud point selects its pixel, a cell of the cloud's level
@@ -2176,9 +2143,9 @@ async function main(): Promise<void> {
   );
   // Reading a cloud's points starts when the pointer reaches its button, so they are
   // often ready when it is clicked
-  initViewSwitch(pickView, (cloudView) => {
-    if (!cloud && !transition && isCloudView(cloudView)) {
-      prepareCloudPoints(cloudView)?.catch(() => {});
+  initViewSwitch(pickView, () => {
+    if (!cloud && !transition) {
+      prepareCloudPoints()?.catch(() => {});
     }
   });
   initAboutPanel();

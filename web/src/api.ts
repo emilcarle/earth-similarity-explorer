@@ -3,7 +3,9 @@ import type { Selection, SelectionPolygons } from "./selection";
 import {
   API_URL,
   BODY_HASH_HEADER,
+  CLOUD_CENTRE_HEADER,
   CLOUD_EXPLAINED_VARIANCE_HEADER,
+  CLOUD_SIMILARITY_UNIT_HEADER,
   QUERY_HEADER,
   SELECTION_LEVEL_HEADER,
   SLIDER_MARKS_HEADER,
@@ -24,16 +26,24 @@ export type SearchResult = {
   query: number[];
 };
 
-/** The answer to one cloud request. */
+/** The answer to one cloud request. A pixel lies at its inverse length times the sum of its two codes' positions, minus the centre. */
 export type CloudResult = {
-  // Three 16-bit floats (x, y, z) per stage-1 code and then per stage-2 code, kept as
-  // their raw bits, which the GPU reads as half floats
-  positions: Uint16Array;
-  // Share of the selection's variance along each of the three axes
+  // Position (x, y, z) of every stage-1 code and then of every stage-2 code, in cloud
+  // units (about ±1 for nearly all pixels)
+  positions: Float32Array;
+  // The cloud's centre along each axis, in cloud units
+  centre: [number, number, number];
+  // Share of the pixels' variance along each of the three axes
   explainedVariance: number[];
-  // The pyramid level the API read the selection at
-  level: number;
+  // With a query, the similarity per cloud unit along the first axis, which places the
+  // slider's threshold in the cloud, and null without one
+  similarityUnit: number | null;
 };
+
+/** Return the numbers of a response header that lists them separated by commas. */
+function readNumbers(response: Response, header: string): number[] {
+  return (response.headers.get(header) ?? "").split(",").map(Number);
+}
 
 /** Return the SHA-256 of a request body as lowercase hexadecimal. */
 async function hashBody(body: string): Promise<string> {
@@ -122,7 +132,7 @@ export async function readSearchResult(
       marks,
     },
     // The API writes each number so that it reads back as exactly the same number
-    query: (response.headers.get(QUERY_HEADER) ?? "").split(",").map(Number),
+    query: readNumbers(response, QUERY_HEADER),
   };
 }
 
@@ -143,54 +153,40 @@ export async function fetchSelectionSearch(
   };
 }
 
-/** Read a cloud response, three 16-bit floats per stage-1 code and then per stage-2 code, with the explained variance and the level read from its headers. */
+/** Read a cloud response, three float32 positions per stage-1 code and then per stage-2 code, with the centre, the explained variance and the similarity unit read from its headers. */
 export async function readCloudResult(
   response: Response,
   release: ReleaseMetadata,
 ): Promise<CloudResult> {
   const buffer = await response.arrayBuffer();
-  // Three positions of two bytes per code. A different length means the API serves
+  // Three positions of four bytes per code. A different length means the API serves
   // another release than the page loaded.
   const codeCount = release.stage1_codes + release.stage2_codes;
-  if (buffer.byteLength !== 3 * 2 * codeCount) {
+  if (buffer.byteLength !== 3 * 4 * codeCount) {
     throw new Error("The cloud answer doesn't match the page's release");
   }
+  const [x, y, z] = readNumbers(response, CLOUD_CENTRE_HEADER);
+  const similarityUnit = response.headers.get(CLOUD_SIMILARITY_UNIT_HEADER);
   return {
-    positions: new Uint16Array(buffer),
-    explainedVariance: (
-      response.headers.get(CLOUD_EXPLAINED_VARIANCE_HEADER) ?? ""
-    )
-      .split(",")
-      .map(Number),
-    level: Number(response.headers.get(SELECTION_LEVEL_HEADER)),
+    // Little-endian float32, the byte order typed arrays read on every common processor
+    positions: new Float32Array(buffer),
+    centre: [x, y, z],
+    explainedVariance: readNumbers(response, CLOUD_EXPLAINED_VARIANCE_HEADER),
+    similarityUnit: similarityUnit === null ? null : Number(similarityUnit),
   };
 }
 
-/** Ask the API for the cloud of the pixels that an earlier search highlights at a threshold, across the whole area. */
-export async function fetchHighlightCloud(
-  area: string,
-  query: number[],
-  threshold: number,
-  release: ReleaseMetadata,
-): Promise<CloudResult> {
-  const response = await request(`/areas/${area}/cloud/highlight`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query, threshold }),
-  });
-  return readCloudResult(response, release);
-}
-
-/** Ask the API for the cloud of a selection, the position of every code from a PCA of the selected pixels. */
+/** Ask the API for the cloud of the pixels in view, the position of every code. With the query of a search, the cloud's first axis is the similarity to it. */
 export async function fetchCloud(
   area: string,
-  selection: SelectionPolygons,
+  view: SelectionPolygons,
+  query: number[] | null,
   release: ReleaseMetadata,
 ): Promise<CloudResult> {
   const response = await request(`/areas/${area}/cloud`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(selection),
+    body: JSON.stringify({ view, query }),
   });
   return readCloudResult(response, release);
 }
