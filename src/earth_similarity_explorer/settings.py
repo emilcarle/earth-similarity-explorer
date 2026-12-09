@@ -58,6 +58,7 @@ AREA_STATISTICS_FILE: str = "area_statistics.npz"
 RELEASE_DIR: Path = DATA_DIR / "release"
 RELEASE_METADATA_FILE: str = "metadata.json"
 CODEBOOK_BIN_FILE: str = "codebook.bin"
+AREA_STATISTICS_BIN_FILE: str = "area_statistics.bin"
 CODE_TILES_DIR: str = "codes"
 
 
@@ -110,6 +111,10 @@ CODES_GEOTIFF_OPTIONS: dict[str, str | int | bool] = {
 # 64 float32 values in little-endian byte order (the order a browser's Float32Array
 # reads)
 CODEBOOK_DTYPE: str = "<f4"
+# The release's area statistics file holds the area's mean and then its covariance row
+# by row as little-endian float64, since the API inverts the covariance and only the API
+# reads the file
+AREA_STATISTICS_DTYPE: str = "<f8"
 # Code tiles are square RGBA PNGs of this many pixels, named <col>_<row>.png after their
 # place in the code raster
 CODE_TILE_SIZE_PX: int = 500

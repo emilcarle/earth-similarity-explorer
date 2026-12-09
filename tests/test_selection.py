@@ -97,6 +97,7 @@ def build_metadata() -> ReleaseMetadata:
         inverse_length_max=1.1,
         stage1_score_bound=1.0,
         stage2_score_bound=0.1,
+        signature_alpha=0.003,
         size_bytes=1,
     )
 
@@ -223,6 +224,7 @@ def test_golden_polygon_weighs_each_code_by_the_inverse_lengths_of_its_pixels(
         inverse_length_max=1.155,
         stage1_score_bound=1.0,
         stage2_score_bound=0.1,
+        signature_alpha=0.003,
         size_bytes=1,
     )
     # Codes (2 bands × 2 × 2) and inverse length bytes of each tile. The selected pixels

@@ -15,9 +15,12 @@ from earth_similarity_explorer.pipeline.stages.release import (
     get_score_bound,
     pack_code_ids,
     read_tile_codes,
+    write_area_statistics,
     write_codebook,
 )
 from earth_similarity_explorer.settings import (
+    AREA_STATISTICS_BIN_FILE,
+    AREA_STATISTICS_DTYPE,
     CODE_TILE_SIZE_PX,
     CODE_TILES_DIR,
     CODEBOOK_BIN_FILE,
@@ -80,16 +83,37 @@ def test_codebook_file_holds_the_stage1_means_then_the_stage2_codes(
     np.testing.assert_array_equal(actual=stored[3:], desired=stage2_codes)
 
 
-def test_release_size_adds_up_the_codebook_and_every_code_tile(tmp_path: Path) -> None:
-    """The release size is the codebook file plus the code tiles of every level."""
+def test_release_size_adds_up_the_binary_files_and_every_code_tile(
+    tmp_path: Path,
+) -> None:
+    """The release size is the two binary files plus the code tiles of every level."""
     (tmp_path / CODEBOOK_BIN_FILE).write_bytes(data=bytes(100))
+    (tmp_path / AREA_STATISTICS_BIN_FILE).write_bytes(data=bytes(1000))
     for level, tile_bytes in [(0, 10), (1, 1)]:
         (tmp_path / CODE_TILES_DIR / str(level)).mkdir(parents=True)
         (tmp_path / CODE_TILES_DIR / str(level) / "0_0.png").write_bytes(
             data=bytes(tile_bytes)
         )
 
-    assert get_release_size(release_dir=tmp_path) == 111
+    assert get_release_size(release_dir=tmp_path) == 1111
+
+
+def test_area_statistics_file_holds_the_mean_and_then_the_covariance(
+    tmp_path: Path,
+) -> None:
+    """The area statistics file holds the mean and then the covariance row by row."""
+    rng: np.random.Generator = np.random.default_rng(seed=0)
+    area_mean: np.ndarray = rng.standard_normal(size=64)
+    covariance: np.ndarray = rng.standard_normal(size=(64, 64))
+    path: Path = tmp_path / AREA_STATISTICS_BIN_FILE
+
+    write_area_statistics(area_mean=area_mean, covariance=covariance, path=path)
+    stored: np.ndarray = np.fromfile(file=path, dtype=AREA_STATISTICS_DTYPE).reshape(
+        -1, 64
+    )
+
+    np.testing.assert_array_equal(actual=stored[0], desired=area_mean)
+    np.testing.assert_array_equal(actual=stored[1:], desired=covariance)
 
 
 def test_inverse_lengths_are_one_over_the_length_of_each_pair() -> None:

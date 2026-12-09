@@ -44,6 +44,7 @@ import numpy as np
 from pydantic import (
     BaseModel,
     ConfigDict,
+    NonNegativeFloat,
     NonNegativeInt,
     PositiveFloat,
     PositiveInt,
@@ -73,7 +74,9 @@ class ReleaseMetadata(BaseModel):
             for.
         stage1_score_bound: Score bound of the stage-1 codes.
         stage2_score_bound: Score bound of the stage-2 codes.
-        size_bytes: Total size in bytes of the codebook file and the code tiles.
+        signature_alpha: Alpha of the area's signature matrix.
+        size_bytes: Total size in bytes of the codebook file, the area statistics file
+            and the code tiles.
     """
 
     # Rejecting unknown fields, so a typo in a field name fails instead of being dropped
@@ -94,6 +97,7 @@ class ReleaseMetadata(BaseModel):
     inverse_length_max: PositiveFloat
     stage1_score_bound: PositiveFloat
     stage2_score_bound: PositiveFloat
+    signature_alpha: NonNegativeFloat
     size_bytes: PositiveInt
 
 

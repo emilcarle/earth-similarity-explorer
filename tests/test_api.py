@@ -78,6 +78,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
         inverse_length_max=1.1,
         stage1_score_bound=1.0,
         stage2_score_bound=0.1,
+        signature_alpha=0.003,
         size_bytes=1,
     )
     release_dir: Path = tmp_path / "test" / "v1"

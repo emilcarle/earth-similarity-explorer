@@ -384,12 +384,12 @@ stages:
       size: 4415
     - path: src/earth_similarity_explorer/pipeline/params.py
       hash: md5
-      md5: 260f84c67bd73ff62ef6f54f31265c3a
-      size: 9761
+      md5: d0f3ac445ef4a2175cc3597d8ec8e2a4
+      size: 10250
     - path: src/earth_similarity_explorer/pipeline/stages/assignment.py
       hash: md5
-      md5: d1f5b69d39cdfc22f02a103a397016ac
-      size: 25595
+      md5: 2648286c54e543af959dbc603176f1ad
+      size: 28874
     params:
       params.yaml:
         evaluation.band_percentiles:
@@ -420,6 +420,10 @@ stages:
         HNSW_SEARCH_CANDIDATES: 64
         STAGE1_CANDIDATES: 8
     outs:
+    - path: data/codebook/schlehdorf/area_statistics.npz
+      hash: md5
+      md5: 24318a4f292e0d41210a1233494c0915
+      size: 33804
     - path: data/codebook/schlehdorf/codes.tif
       hash: md5
       md5: 8a66cbcb090f02e3b7a8563b15512d2c
@@ -786,6 +790,10 @@ stages:
     cmd: uv run python -m earth_similarity_explorer.pipeline.stages.release 
       schlehdorf
     deps:
+    - path: data/codebook/schlehdorf/area_statistics.npz
+      hash: md5
+      md5: 24318a4f292e0d41210a1233494c0915
+      size: 33804
     - path: data/codebook/schlehdorf/codes.tif
       hash: md5
       md5: 8a66cbcb090f02e3b7a8563b15512d2c
@@ -806,16 +814,23 @@ stages:
       hash: md5
       md5: 9c1be4b41147aabdab2061ad38b10c5c
       size: 4268
+    - path: src/earth_similarity_explorer/pipeline/params.py
+      hash: md5
+      md5: d0f3ac445ef4a2175cc3597d8ec8e2a4
+      size: 10250
     - path: src/earth_similarity_explorer/pipeline/stages/release.py
       hash: md5
-      md5: 6d4307782000a13f60c7a0b9d97e432a
-      size: 16687
+      md5: 8d1e1ed288cd59bd5134390618209a11
+      size: 18385
     - path: src/earth_similarity_explorer/shared.py
       hash: md5
-      md5: c452deab258d53e1ed56a15b0baeeb2b
-      size: 3873
+      md5: 85760ffbe45c93f7c992808dbbf72005
+      size: 6914
     params:
+      params.yaml:
+        signature.alpha: 0.003
       src/earth_similarity_explorer/settings.py:
+        AREA_STATISTICS_DTYPE: <f8
         CODEBOOK_DTYPE: <f4
         CODES_NODATA: 65535
         CODE_TILE_SIZE_PX: 500
@@ -825,9 +840,9 @@ stages:
     outs:
     - path: data/release/schlehdorf
       hash: md5
-      md5: c72966ab9223bc24f394610b6f6ec6fb.dir
-      size: 690999
-      nfiles: 11
+      md5: df51908cad0b2d3968bde877e05df2e6.dir
+      size: 724303
+      nfiles: 12
   release@upper-bavaria:
     cmd: uv run python -m earth_similarity_explorer.pipeline.stages.release 
       upper-bavaria
