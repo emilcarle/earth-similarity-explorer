@@ -35,6 +35,7 @@ VALID_PARAMS: dict[str, Any] = {
         "bootstrap_resamples": 100,
         "confidence": 0.95,
     },
+    "signature": {"alpha": 0.003},
 }
 
 
@@ -81,6 +82,7 @@ def changed(section: str, **values: object) -> dict[str, Any]:
         # The top 1 % of pixels would fall into no band
         changed(section="evaluation", band_percentiles=[0, 50, 99]),
         changed(section="evaluation", max_queries_per_polygon=31),
+        changed(section="signature", alpha=-0.003),
     ],
     ids=[
         "tile-cuts-pixels",
@@ -99,6 +101,7 @@ def changed(section: str, **values: object) -> dict[str, Any]:
         "negative-alpha",
         "bands-miss-pixels",
         "polygon-queries-exceed-class",
+        "negative-signature-alpha",
     ],
 )
 def test_invalid_params_fail(tmp_path: Path, changes: dict[str, object]) -> None:

@@ -1,8 +1,9 @@
 """The release stage that writes the files that the search API and web page serve.
 
-The stage turns the winning codebook and the code raster of the assignment stage into a
-release. It writes the codebook as one binary file, the code tiles of every pyramid
-level as PNGs and the release metadata as JSON.
+The stage turns the winning codebook, the code raster and the area statistics of the
+assignment stage into a release. It writes the codebook and the area statistics as one
+binary file each, the code tiles of every pyramid level as PNGs and the release metadata
+as JSON.
 
 Terms of the release are defined in shared, those of the codebook in pipeline.codebook
 and those of the code grid in pipeline.stages.assignment.
@@ -26,7 +27,11 @@ from rasterio.enums import Resampling
 from rasterio.windows import Window
 
 from earth_similarity_explorer.pipeline.config import load_area_from_command_line
+from earth_similarity_explorer.pipeline.params import Params, load_params
 from earth_similarity_explorer.settings import (
+    AREA_STATISTICS_BIN_FILE,
+    AREA_STATISTICS_DTYPE,
+    AREA_STATISTICS_FILE,
     CODE_TILE_SIZE_PX,
     CODE_TILES_DIR,
     CODEBOOK_BIN_FILE,
@@ -57,6 +62,7 @@ def build_metadata(
     inverse_length_max: float,
     stage1_score_bound: float,
     stage2_score_bound: float,
+    signature_alpha: float,
     size_bytes: int,
 ) -> ReleaseMetadata:
     """Build the release metadata from the code raster and the codebook's values.
@@ -73,7 +79,9 @@ def build_metadata(
         inverse_length_max: Inverse length that the largest byte stands for.
         stage1_score_bound: Score bound of the stage-1 means.
         stage2_score_bound: Score bound of the stage-2 codes.
-        size_bytes: Total size in bytes of the codebook file and the code tiles.
+        signature_alpha: Alpha of the area's signature matrix.
+        size_bytes: Total size in bytes of the codebook file, the area statistics file
+            and the code tiles.
 
     Returns:
         The release metadata (ReleaseMetadata).
@@ -95,25 +103,27 @@ def build_metadata(
             inverse_length_max=inverse_length_max,
             stage1_score_bound=stage1_score_bound,
             stage2_score_bound=stage2_score_bound,
+            signature_alpha=signature_alpha,
             size_bytes=size_bytes,
         )
 
 
 def get_release_size(release_dir: Path) -> int:
-    """Add up the sizes of a release's codebook file and code tiles.
+    """Add up the sizes of a release's binary files and code tiles.
 
     Args:
         release_dir: Folder of the release.
 
     Returns:
-        Total size of the codebook file and the code tiles in bytes.
+        Total size of these files in bytes.
     """
     codebook_bytes: int = (release_dir / CODEBOOK_BIN_FILE).stat().st_size
+    statistics_bytes: int = (release_dir / AREA_STATISTICS_BIN_FILE).stat().st_size
     tile_bytes: int = sum(
         path.stat().st_size
         for path in (release_dir / CODE_TILES_DIR).rglob(pattern="*.png")
     )
-    return codebook_bytes + tile_bytes
+    return codebook_bytes + statistics_bytes + tile_bytes
 
 
 # CODEBOOK
@@ -132,6 +142,23 @@ def write_codebook(
     # bytes
     codebook: np.ndarray = np.concatenate([stage1_means, stage2_codes])
     path.write_bytes(data=codebook.astype(dtype=CODEBOOK_DTYPE).tobytes())
+
+
+# AREA STATISTICS
+def write_area_statistics(
+    area_mean: np.ndarray, covariance: np.ndarray, path: Path
+) -> None:
+    """Write the area's mean and then its covariance to one binary file.
+
+    Args:
+        area_mean: Mean of the area's approximations (float64 array, 64).
+        covariance: Covariance of the area's approximations (float64 array, 64 × 64).
+        path: Binary file to write. It holds 65 × 64 values of AREA_STATISTICS_DTYPE
+            row by row, the mean first.
+    """
+    # Stack the mean above the covariance (65 × 64) and write their bytes
+    statistics: np.ndarray = np.vstack([area_mean, covariance])
+    path.write_bytes(data=statistics.astype(dtype=AREA_STATISTICS_DTYPE).tobytes())
 
 
 # SCORES
@@ -359,8 +386,9 @@ def write_code_tiles(
 def main() -> None:
     """Write the release of the area named on the command line.
 
-    The stage reads the winner's code tables, split and code raster from the area's
-    codebook folder. It writes the codebook, the code tiles of every pyramid level and
+    The stage reads the winner's code tables, split, code raster and area statistics
+    from the area's codebook folder, and the signature's alpha from params.yaml. It
+    writes the codebook, the area statistics, the code tiles of every pyramid level and
     the release metadata to the area's release folder.
     """
     # Read the area config from the command line
@@ -370,6 +398,7 @@ def main() -> None:
     codebook_dir: Path = CODEBOOK_DIR / config.id
     out_dir: Path = RELEASE_DIR / config.id
     out_dir.mkdir(parents=True, exist_ok=True)
+    params: Params = load_params(overrides=config.overrides)
 
     # Read the winning codebook, the stage-1 means and the stage-2 codes in ID order
     # (K × 64)
@@ -390,6 +419,14 @@ def main() -> None:
         stage2_codes=stage2_codes,
         path=out_dir / CODEBOOK_BIN_FILE,
     )
+
+    # Write the area's mean and covariance
+    with np.load(file=codebook_dir / AREA_STATISTICS_FILE) as area_statistics:
+        write_area_statistics(
+            area_mean=area_statistics["area_mean"],
+            covariance=area_statistics["covariance"],
+            path=out_dir / AREA_STATISTICS_BIN_FILE,
+        )
 
     # Calculate the inverse length of every code pair. Its smallest and largest value
     # set the range of the code tiles' alpha byte
@@ -426,6 +463,7 @@ def main() -> None:
         inverse_length_max=inverse_length_max,
         stage1_score_bound=get_score_bound(codes=stage1_means),
         stage2_score_bound=get_score_bound(codes=stage2_codes),
+        signature_alpha=params.signature.alpha,
         size_bytes=get_release_size(release_dir=out_dir),
     )
     (out_dir / RELEASE_METADATA_FILE).write_text(

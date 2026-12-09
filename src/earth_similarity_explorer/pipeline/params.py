@@ -232,6 +232,19 @@ class EvaluationParams(BaseModel):
         return self
 
 
+class SignatureParams(BaseModel):
+    """Parameters of the signature that every search ranks the pixels by.
+
+    Attributes:
+        alpha: Share of the mean variance of the bands that is added to every band's
+            variance before the covariance is inverted (at least 0).
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    alpha: float = Field(ge=0)
+
+
 class Params(BaseModel):
     """All tuned parameters with one attribute per section of params.yaml.
 
@@ -242,6 +255,7 @@ class Params(BaseModel):
         sample: Parameters of the training samples (SampleParams).
         sweep: Parameters of the codebooks to train (SweepParams).
         evaluation: Parameters of the evaluation (EvaluationParams).
+        signature: Parameters of the signature (SignatureParams).
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -252,6 +266,7 @@ class Params(BaseModel):
     sample: SampleParams
     sweep: SweepParams
     evaluation: EvaluationParams
+    signature: SignatureParams
 
 
 def load_params(
@@ -263,8 +278,8 @@ def load_params(
     override that breaks a rule therefore fails like an invalid params.yaml.
 
     Args:
-        params_yaml_path: YAML file with the sections areas, export, scan, sample, sweep
-            and evaluation.
+        params_yaml_path: YAML file with the sections areas, export, scan, sample,
+            sweep, evaluation and signature.
         overrides: Values of params.yaml that differ for one area (ParamOverrides) or
             None.
 

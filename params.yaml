@@ -38,3 +38,7 @@ evaluation:
   score_bins: 16384                                # Bins of the scores from -1 to 1, so tied codebook scores share a bin
   bootstrap_resamples: 1000                        # Resamples of the queries for the confidence intervals
   confidence: 0.95                                 # Level of the confidence intervals
+
+# Search
+signature:
+  alpha: 0.003  # Share of the mean band variance that is added to every band's variance before the covariance is inverted

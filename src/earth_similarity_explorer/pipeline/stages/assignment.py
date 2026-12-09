@@ -4,7 +4,8 @@ The stage chooses the winner among the runs of the sweep. It gives every pixel o
 area the pair of codes whose approximation is most similar to the pixel. An HNSW graph
 finds each pixel's stage-1 candidates, and every candidate gets its exact stage-2 code.
 The stage also measures how faithful the winner is and writes these scores to the area's
-metrics.
+metrics. Last, it writes the area statistics, which every search's signature starts
+from.
 
 Terms:
     winner: The run with the lowest relative approximation error. Of several tied runs,
@@ -61,6 +62,8 @@ from earth_similarity_explorer.pipeline.embeddings import (
 from earth_similarity_explorer.pipeline.evaluation import get_rarity_bands
 from earth_similarity_explorer.pipeline.params import Params, load_params
 from earth_similarity_explorer.settings import (
+    AREA_STATISTICS_CHUNK_PAIRS,
+    AREA_STATISTICS_FILE,
     BENCHMARK_DIR,
     CLASS_LABELS_FILE,
     CLASS_QUERIES_FILE,
@@ -373,6 +376,58 @@ def build_code_tables(
     return stage1_table, stage2_table
 
 
+# AREA STATISTICS
+def get_area_statistics(
+    codes: np.ndarray, codebook: Codebook
+) -> tuple[np.ndarray, np.ndarray]:
+    """Get the mean and covariance of the approximations of all the area's pixels.
+
+    Args:
+        codes: The area's code grid (uint16 array, 2 × rows × columns).
+        codebook: The winning codebook (Codebook).
+
+    Returns:
+        area_mean: Mean of the pixels' approximations (float64 array, 64).
+        covariance: Covariance of the pixels' approximations (float64 array, 64 × 64).
+    """
+    # Number each code pair as stage-1 code × K2 + stage-2 code and count its pixels
+    # inside the area (K1 × K2 counts)
+    inside: np.ndarray = codes[0] != CODES_NODATA
+    stage2_count: int = len(codebook.stage2_codes)
+    pixels_per_pair: np.ndarray = np.bincount(
+        codes[0][inside].astype(np.int64) * stage2_count + codes[1][inside],
+        minlength=len(codebook.stage1_means) * stage2_count,
+    )
+    # Keep the pairs that at least one pixel uses
+    pair_numbers: np.ndarray = np.flatnonzero(pixels_per_pair)
+    # Add up the approximations and their outer products, weighted by each pair's
+    # pixels, for AREA_STATISTICS_CHUNK_PAIRS pairs at a time
+    approximation_sum: np.ndarray = np.zeros(shape=len(EMBEDDING_BANDS))
+    outer_product_sum: np.ndarray = np.zeros(
+        shape=(len(EMBEDDING_BANDS), len(EMBEDDING_BANDS))
+    )
+    for start in range(0, len(pair_numbers), AREA_STATISTICS_CHUNK_PAIRS):
+        chunk: np.ndarray = pair_numbers[start : start + AREA_STATISTICS_CHUNK_PAIRS]
+        # Split each pair number back into its stage-1 code and stage-2 code
+        stage1_ids, stage2_ids = np.divmod(chunk, stage2_count)
+        # Add each pair's stage-2 code to its stage-1 mean and scale the sum to unit
+        # length (float64, pairs × 64)
+        approximations: np.ndarray = codebook.stage1_means[stage1_ids].astype(
+            np.float64
+        ) + codebook.stage2_codes[stage2_ids].astype(np.float64)
+        approximations /= np.linalg.norm(x=approximations, axis=1, keepdims=True)
+        weights: np.ndarray = pixels_per_pair[chunk].astype(np.float64)
+        approximation_sum += weights @ approximations
+        outer_product_sum += (approximations * weights[:, None]).T @ approximations
+    # Calculate the mean (64) and the covariance (64 × 64) from the sums over all pixels
+    pixel_count: int = int(pixels_per_pair.sum())
+    area_mean: np.ndarray = approximation_sum / pixel_count
+    covariance: np.ndarray = outer_product_sum / pixel_count - np.outer(
+        a=area_mean, b=area_mean
+    )
+    return area_mean, covariance
+
+
 # CODE RASTER
 def write_codes(codes: np.ndarray, transform: Any, crs: Any, path: Path) -> None:
     """Write the area's code grid as a GeoTIFF.
@@ -407,9 +462,10 @@ def main() -> None:
     The stage checks how often the HNSW graph finds the same stage-1 code as exact
     search on the evaluation pixels. It measures the winner's approximation errors and
     overlap shares. It then gives every pixel of the area its codes, tile by tile. It
-    writes four kinds of files to the area's codebook folder. These are the metrics
-    (JSON), the overlap shares of every query (Parquet), the code raster (GeoTIFF) and
-    the two code tables (Parquet).
+    writes five kinds of files to the area's codebook folder. These are the metrics
+    (JSON), the overlap shares of every query (Parquet), the code raster (GeoTIFF), the
+    two code tables (Parquet) and the area statistics (NumPy archive with the arrays
+    area_mean and covariance).
     """
     # Read the area config from the command line
     config, _ = load_area_from_command_line(
@@ -617,6 +673,17 @@ def main() -> None:
     print(
         f"Wrote {len(stage1_table)} stage-1 and {len(stage2_table)} stage-2 codes "
         f"to {out_dir}",
+        flush=True,
+    )
+
+    # Write the mean and covariance of the approximations of all the area's pixels
+    area_mean, covariance = get_area_statistics(codes=codes, codebook=codebook)
+    np.savez(
+        file=out_dir / AREA_STATISTICS_FILE, area_mean=area_mean, covariance=covariance
+    )
+    print(
+        f"Wrote the area statistics, with a mean variance per band of "
+        f"{np.trace(a=covariance) / len(covariance):.2e}",
         flush=True,
     )
 

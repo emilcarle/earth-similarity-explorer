@@ -183,6 +183,7 @@ stages:
         - data/codebook/${item}/codes.tif
         - data/codebook/${item}/stage1_codes.parquet
         - data/codebook/${item}/stage2_codes.parquet
+        - data/codebook/${item}/area_statistics.npz
         - data/codebook/${item}/query_overlaps.parquet
       metrics:
         # The winner's settings, scores and fidelity, shown by dvc metrics show
@@ -198,14 +199,18 @@ stages:
         - src/earth_similarity_explorer/pipeline/stages/release.py
         - src/earth_similarity_explorer/shared.py
         - src/earth_similarity_explorer/pipeline/config.py
-        # The assignment stage's code raster and codebook, and the winner's split of the ID bits
+        - src/earth_similarity_explorer/pipeline/params.py
+        # The assignment stage's code raster, codebook and area statistics, and the winner's split of the ID bits
         - data/codebook/${item}/codes.tif
         - data/codebook/${item}/stage1_codes.parquet
         - data/codebook/${item}/stage2_codes.parquet
+        - data/codebook/${item}/area_statistics.npz
         - data/codebook/${item}/metrics.json
       params:
+        - signature.alpha
         - src/earth_similarity_explorer/settings.py:
             - CODEBOOK_DTYPE
+            - AREA_STATISTICS_DTYPE
             - CODE_TILE_SIZE_PX
             - CODES_NODATA
             - INVERSE_LENGTH_BYTE_MAX

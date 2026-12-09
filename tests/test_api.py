@@ -17,6 +17,8 @@ from earth_similarity_explorer.pipeline.stages.release import (
     pack_code_ids,
 )
 from earth_similarity_explorer.settings import (
+    AREA_STATISTICS_BIN_FILE,
+    AREA_STATISTICS_DTYPE,
     BODY_HASH_HEADER,
     CLOUD_EXPLAINED_VARIANCE_HEADER,
     CODE_TILES_DIR,
@@ -52,8 +54,9 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
         y 10–20  (0, 0)   (1, 1)
         y 0–10     ·      (2, 0)
 
-    Every pixel has the inverse length byte 12. The API serves the area's release v1,
-    which lies in tmp_path/test/v1.
+    Every pixel has the inverse length byte 12. The area statistics have the mean 0 and
+    the covariance I, so a selection's signature points along the selection's mean. The
+    API serves the area's release v1, which lies in tmp_path/test/v1.
 
     Yields:
         Test client of the running API (TestClient).
@@ -78,6 +81,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
         inverse_length_max=1.1,
         stage1_score_bound=1.0,
         stage2_score_bound=0.1,
+        signature_alpha=0.003,
         size_bytes=1,
     )
     release_dir: Path = tmp_path / "test" / "v1"
@@ -87,6 +91,14 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
     )
     (release_dir / RELEASE_METADATA_FILE).write_text(
         data=metadata.model_dump_json(), encoding="utf-8"
+    )
+    # The area's mean (a row of zeros) above its covariance (I, 64 × 64)
+    (release_dir / AREA_STATISTICS_BIN_FILE).write_bytes(
+        data=np.vstack(
+            [np.zeros(shape=len(EMBEDDING_BANDS)), np.eye(N=len(EMBEDDING_BANDS))]
+        )
+        .astype(dtype=AREA_STATISTICS_DTYPE)
+        .tobytes()
     )
     # The codes (2 bands × 2 × 2) of the only tile, with the same inverse length byte
     # for every pixel
@@ -245,8 +257,8 @@ def test_similar_to_selection_scores_the_codes_against_the_mean_of_its_pixels(
     """A selection is scored by its pixels' mean and names the level it was read at."""
     # The top row selects an east pixel (1.1, 0) and a north pixel (0, 1.1), whose mean
     # points north-east. The stage-1 means then score 0.707, 0.707 and −0.707 (bound 1),
-    # the stage-2 codes 0.0707 and 0.0707 (bound 0.1), so the levels are
-    # (1 ± 0.707) / 2 · SCORE_LEVEL_MAX
+    # the stage-2 codes 0.0707 and 0.0707 (bound 0.1). The score scale √2 stretches
+    # both stages to their bounds, so the levels are the highest and the lowest
     response: Response = client.post(
         url="/areas/test/similar",
         json={
@@ -259,16 +271,17 @@ def test_similar_to_selection_scores_the_codes_against_the_mean_of_its_pixels(
     levels: np.ndarray = np.frombuffer(
         buffer=response.content, dtype=SCORE_DTYPE, count=5
     )
-    assert levels.tolist() == [55938, 55938, 9597, 55938, 55938]
+    assert levels.tolist() == [65535, 65535, 0, 65535, 65535]
 
 
 def test_similar_to_highlight_scores_the_codes_against_the_mean_of_the_highlighted_pixels(
     client: TestClient,
 ) -> None:
     """The highlight of a search is scored by the mean of its highlighted pixels."""
-    # The top row's search has the query north-east, which scores the top row's pixels
-    # (1.1, 0) and (0, 1.1) at about 0.78 and the bottom pixel (−0.9, 0) at about −0.64.
-    # The threshold 0 therefore highlights the top row, whose mean is scored as above.
+    # The top row's search has the query north-east and the score scale √2, which
+    # scores the top row's pixels (1.1, 0) and (0, 1.1) at about 1.1 and the bottom
+    # pixel (−0.9, 0) at about −0.9. The threshold 0 therefore highlights the top row,
+    # whose mean is scored as above.
     search: Response = client.post(
         url="/areas/test/similar",
         json={
@@ -287,7 +300,7 @@ def test_similar_to_highlight_scores_the_codes_against_the_mean_of_the_highlight
     levels: np.ndarray = np.frombuffer(
         buffer=response.content, dtype=SCORE_DTYPE, count=5
     )
-    assert levels.tolist() == [55938, 55938, 9597, 55938, 55938]
+    assert levels.tolist() == [65535, 65535, 0, 65535, 65535]
 
 
 @pytest.mark.parametrize(
@@ -348,6 +361,38 @@ def test_similar_to_selection_rejects_selections_without_pixels_of_a_loaded_area
     )
 
     assert response.status_code == status_code
+
+
+@pytest.mark.parametrize(
+    argnames=("url", "body"),
+    argvalues=[
+        (
+            "/areas/test/similar",
+            {
+                "type": "MultiPolygon",
+                "coordinates": [[[[0, 10], [20, 10], [20, 20], [0, 20], [0, 10]]]],
+            },
+        ),
+        # A threshold below every pixel's similarity highlights the whole area
+        (
+            "/areas/test/similar/highlight",
+            {"query": [1.0] + [0.0] * (len(EMBEDDING_BANDS) - 1), "threshold": -2.0},
+        ),
+    ],
+)
+def test_searches_refuse_selections_that_hardly_differ_from_the_whole_area(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    url: str,
+    body: dict,
+) -> None:
+    """A selection or highlight whose mean lies near the area's mean is refused."""
+    # Every selection of the test area lies within this distance of the area's mean
+    monkeypatch.setattr(target=app_module, name="SIGNATURE_MIN_DIFFERENCE", value=10.0)
+
+    response: Response = client.post(url=url, json=body)
+
+    assert response.status_code == 422
 
 
 @pytest.mark.parametrize(

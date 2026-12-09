@@ -151,7 +151,6 @@ import {
 } from "./settings";
 import {
   describeShare,
-  describeThreshold,
   formatShare,
   getThreshold,
   listSliderBreaks,
@@ -484,7 +483,7 @@ async function main(): Promise<void> {
   function showReadout(): void {
     const table = search?.table ?? null;
     const share = describeShare(sliderPosition, table);
-    showShareReadout(share, describeThreshold(sliderPosition, table));
+    showShareReadout(share);
     placeSlider(sliderPosition, share);
   }
 

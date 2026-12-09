@@ -44,19 +44,21 @@ RUN_CODEBOOKS_DIR: str = "codebooks"
 CLASS_SCORES_FILE: str = "class_scores.parquet"
 # The assignment stage writes the winner's settings and scores (a DVC metrics file),
 # both searches' best-F1 thresholds per class query with the overlap of their retrieved
-# pixels, every pixel's two codes as a raster, and the winning codebook as one table per
-# stage whose row number is the code's ID
+# pixels, every pixel's two codes as a raster, the winning codebook as one table per
+# stage whose row number is the code's ID, and the area statistics
 CODEBOOK_DIR: Path = DATA_DIR / "codebook"
 METRICS_FILE: str = "metrics.json"
 QUERY_OVERLAPS_FILE: str = "query_overlaps.parquet"
 CODES_FILE: str = "codes.tif"
 STAGE1_CODES_FILE: str = "stage1_codes.parquet"
 STAGE2_CODES_FILE: str = "stage2_codes.parquet"
+AREA_STATISTICS_FILE: str = "area_statistics.npz"
 # The release stage writes the files that the API and the web page serve, in the layout
 # a published release keeps, with the code tiles in a subfolder
 RELEASE_DIR: Path = DATA_DIR / "release"
 RELEASE_METADATA_FILE: str = "metadata.json"
 CODEBOOK_BIN_FILE: str = "codebook.bin"
+AREA_STATISTICS_BIN_FILE: str = "area_statistics.bin"
 CODE_TILES_DIR: str = "codes"
 
 
@@ -109,6 +111,10 @@ CODES_GEOTIFF_OPTIONS: dict[str, str | int | bool] = {
 # 64 float32 values in little-endian byte order (the order a browser's Float32Array
 # reads)
 CODEBOOK_DTYPE: str = "<f4"
+# The release's area statistics file holds the area's mean and then its covariance row
+# by row as little-endian float64, since the API inverts the covariance and only the API
+# reads the file
+AREA_STATISTICS_DTYPE: str = "<f8"
 # Code tiles are square RGBA PNGs of this many pixels, named <col>_<row>.png after their
 # place in the code raster
 CODE_TILE_SIZE_PX: int = 500
@@ -140,6 +146,9 @@ HNSW_SEARCH_CANDIDATES: int = 64
 # A pixel tries this many of its most similar stage-1 codes, each with its best stage-2
 # code, and keeps the pair whose approximation is most similar to it
 STAGE1_CANDIDATES: int = 8
+# The area statistics add up the approximations of this many code pairs at a time, which
+# takes about 0.5 GB as float64
+AREA_STATISTICS_CHUNK_PAIRS: int = 1_000_000
 
 
 # SEARCH API
@@ -159,6 +168,10 @@ SITE_ORIGIN: str = "https://emilcarle.github.io"
 # read more coarsely instead of refused
 SELECTION_MAX_PIXELS: int = 1_000_000
 SELECTION_MAX_TILES: int = 30
+# A selection whose mean lies closer than this to the area's mean has no direction, and
+# the API refuses it. By chance alone the mean of SELECTION_MAX_PIXELS random pixels
+# lies about 0.0007 from the area's mean
+SIGNATURE_MIN_DIFFERENCE: float = 0.003
 # The API reads at most this many code tiles side by side, since a tile in a bucket
 # waits tens of milliseconds for its first byte
 TILE_READ_WORKERS: int = 16

@@ -15,6 +15,7 @@ import shapely
 from fastapi.testclient import TestClient
 from httpx import Response
 from obstore.store import LocalStore
+from scipy.stats import spearmanr
 
 from earth_similarity_explorer.api import app as app_module
 from earth_similarity_explorer.api.app import LoadedArea, app, load_area
@@ -44,11 +45,12 @@ from earth_similarity_explorer.settings import (
     INVERSE_LENGTH_BYTE_MAX,
     METRICS_FILE,
     NO_CODE_ID,
+    QUERY_HEADER,
     RELEASE_DIR,
     RELEASE_METADATA_FILE,
     SCORE_DTYPE,
 )
-from earth_similarity_explorer.shared import ReleaseMetadata
+from earth_similarity_explorer.shared import ReleaseMetadata, get_signature
 
 AREA_ID: str = "schlehdorf"
 
@@ -112,18 +114,38 @@ def get_pixel_scores(
     )
 
 
-def get_raw_scores(pixels: AreaPixels, query_vector: np.ndarray) -> np.ndarray:
-    """Return each pixel's cosine similarity to a query without the codebook.
+def get_unit_approximations(loaded: LoadedArea, pixels: AreaPixels) -> np.ndarray:
+    """Return each pixel's unit approximation as the release's code tiles give it.
+
+    The approximation's length comes from the pixel's inverse length byte, as the API
+    and the web page read it.
 
     Args:
+        loaded: The fixture's release (LoadedArea).
         pixels: Every pixel of the area (AreaPixels).
-        query_vector: Vector of any length that the pixels are compared with (float
-            array, 64).
 
     Returns:
-        Cosine similarity of each pixel to the query (float array, pixels).
+        Unit approximation of each pixel (float64 array, pixels × 64).
     """
-    return pixels.vectors @ (query_vector / np.linalg.norm(x=query_vector))
+    approximations: np.ndarray = (
+        loaded.stage1_means[pixels.codes.stage1_codes]
+        + loaded.stage2_codes[pixels.codes.stage2_codes]
+    ).astype(np.float64)
+    return approximations * pixels.codes.inverse_lengths[:, None]
+
+
+def read_query(response: Response) -> np.ndarray:
+    """Read the query of a search from its response's header QUERY_HEADER.
+
+    Args:
+        response: Search response of the API (Response).
+
+    Returns:
+        The search's query (float64 array, 64).
+    """
+    return np.array(
+        object=[float(value) for value in response.headers[QUERY_HEADER].split(",")]
+    )
 
 
 # FIXTURES
@@ -288,10 +310,10 @@ def test_inverse_length_byte_matches_the_approximation(
     assert differences.max() <= byte_step / 2 + 1e-6
 
 
-def test_click_scores_follow_the_raw_similarity(
+def test_click_scores_follow_the_codebook(
     client: TestClient, loaded: LoadedArea, pixels: AreaPixels
 ) -> None:
-    """Over ten clicks, scores lie on average within 0.06 of the raw similarity."""
+    """Over ten clicks, scores rank the pixels as their unit approximations do."""
     clicked: np.ndarray = np.random.default_rng(seed=0).choice(
         a=len(pixels.vectors), size=10, replace=False
     )
@@ -303,9 +325,10 @@ def test_click_scores_follow_the_raw_similarity(
         xmax=metadata.west + (pixels.cols[clicked] + 1) * metadata.pixel_size_m,
         ymax=metadata.north - pixels.rows[clicked] * metadata.pixel_size_m,
     )
+    approximations: np.ndarray = get_unit_approximations(loaded=loaded, pixels=pixels)
 
-    mean_differences: list[float] = []
-    for square, pixel in zip(squares, clicked, strict=True):
+    rank_correlations: list[float] = []
+    for square in squares:
         response: Response = client.post(
             url=f"/areas/{AREA_ID}/similar",
             json={
@@ -316,20 +339,18 @@ def test_click_scores_follow_the_raw_similarity(
         api_scores: np.ndarray = get_pixel_scores(
             response=response, metadata=loaded.metadata, pixels=pixels
         )
-        raw_scores: np.ndarray = get_raw_scores(
-            pixels=pixels, query_vector=pixels.vectors[pixel]
-        )
-        mean_differences.append(float(np.mean(np.abs(api_scores - raw_scores))))
+        exact_scores: np.ndarray = approximations @ read_query(response=response)
+        rank_correlations.append(float(spearmanr(a=api_scores, b=exact_scores)[0]))
 
-    # Averaged over the clicks, since a click on a poorly approximated pixel shifts all
-    # of its scores
-    assert np.mean(mean_differences) <= 0.06, mean_differences
+    # The score levels and the inverse length byte only swap pixels of nearly equal
+    # scores
+    assert min(rank_correlations) >= 0.999, rank_correlations
 
 
-def test_selection_scores_follow_the_raw_similarity(
+def test_selection_query_is_the_signature_of_its_pixels(
     client: TestClient, loaded: LoadedArea, pixels: AreaPixels
 ) -> None:
-    """Selection scores of a km² lie on average within 0.06 of the raw similarity."""
+    """A km² selection is scored by the signature of its pixels' mean."""
     # A square on the shore of Kochelsee in UTM metres, whose edges fall between pixel
     # centres
     square: shapely.Polygon = shapely.box(
@@ -348,11 +369,25 @@ def test_selection_scores_follow_the_raw_similarity(
             "coordinates": [[list(square.exterior.coords)]],
         },
     )
+    approximations: np.ndarray = get_unit_approximations(loaded=loaded, pixels=pixels)
     api_scores: np.ndarray = get_pixel_scores(
         response=response, metadata=loaded.metadata, pixels=pixels
     )
-    raw_scores: np.ndarray = get_raw_scores(
-        pixels=pixels, query_vector=pixels.vectors[is_selected].mean(axis=0)
-    )
 
-    assert np.mean(np.abs(api_scores - raw_scores)) <= 0.06
+    # The query is the signature of the selected pixels' mean. The test adds the float32
+    # codes in another order than the API, and the signature matrix enlarges that
+    # rounding to about 1e-7
+    np.testing.assert_allclose(
+        actual=read_query(response=response),
+        desired=get_signature(
+            selection_mean=approximations[is_selected].mean(axis=0),
+            area_mean=loaded.area_mean,
+            signature_matrix=loaded.signature_matrix,
+        ),
+        atol=1e-5,
+    )
+    # The scores rank the pixels as their unit approximations do under that query
+    rank_correlation: float = float(
+        spearmanr(a=api_scores, b=approximations @ read_query(response=response))[0]
+    )
+    assert rank_correlation >= 0.999

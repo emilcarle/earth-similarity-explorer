@@ -4,9 +4,13 @@ A search scores every stage-1 mean and every stage-2 code against a query. A pix
 similarity to the query is the sum of its two codes' scores times its inverse length.
 
 Terms:
-    query: Vector that the pixels are compared with.
+    query: Vector that the pixels are compared with. A search's query is the signature
+        of its selection.
     score: Inner product of a stage-1 mean or a stage-2 code with the unit-length
-        query.
+        query, times the search's score scale.
+    score scale: Factor that stretches all scores of a search until the stage closer to
+        its score bound reaches the bound. The factor keeps the order of the pixels and
+        uses the whole range of the score levels.
     score level: A score stored as a 16-bit integer. Minus the stage's score bound
         becomes 0 and plus the score bound becomes SCORE_LEVEL_MAX.
 
@@ -19,13 +23,14 @@ import numpy as np
 from earth_similarity_explorer.settings import SCORE_DTYPE, SCORE_LEVEL_MAX
 
 
-def get_selection_query(
+def get_selection_mean(
     stage1_means: np.ndarray,
     stage2_codes: np.ndarray,
     stage1_weights: np.ndarray,
     stage2_weights: np.ndarray,
+    pixel_count: int,
 ) -> np.ndarray:
-    """Return the query of a selection as the sum of its pixels' approximations.
+    """Return the mean of the selected pixels' approximations.
 
     The weight of a code is the sum of the inverse lengths of all selected pixels that
     use this code.
@@ -35,13 +40,14 @@ def get_selection_query(
         stage2_codes: Stage-2 codes (float32 array, K2 × 64).
         stage1_weights: Weight of each stage-1 code (float64 array, K1).
         stage2_weights: Weight of each stage-2 code (float64 array, K2).
+        pixel_count: Number of selected pixels.
 
     Returns:
-        The query (float64 array, 64).
+        The selection's mean (float64 array, 64).
     """
     # Calculate the weighted sum of the stage-1 means and of the stage-2 codes (by the
-    # summed inverse lengths of each code, 64)
-    return stage1_weights @ stage1_means + stage2_weights @ stage2_codes
+    # summed inverse lengths of each code, 64) and divide it by the number of pixels
+    return (stage1_weights @ stage1_means + stage2_weights @ stage2_codes) / pixel_count
 
 
 def score_codes(
@@ -62,6 +68,31 @@ def score_codes(
     query_vector = query_vector / np.linalg.norm(x=query_vector)
     # Calculate the dot product of every code with the query (K1 and K2 scores)
     return stage1_means @ query_vector, stage2_codes @ query_vector
+
+
+def get_score_scale(
+    stage1_scores: np.ndarray,
+    stage2_scores: np.ndarray,
+    stage1_score_bound: float,
+    stage2_score_bound: float,
+) -> float:
+    """Get the score scale of a search from its unscaled scores.
+
+    Args:
+        stage1_scores: Unscaled score of each stage-1 mean (float array, K1).
+        stage2_scores: Unscaled score of each stage-2 code (float array, K2).
+        stage1_score_bound: Score bound of the stage-1 codes.
+        stage2_score_bound: Score bound of the stage-2 codes.
+
+    Returns:
+        The score scale (at least 1).
+    """
+    # Calculate for each stage how far its largest score could stretch to the bound and
+    # keep the smaller stretch, so neither stage passes its bound
+    return min(
+        stage1_score_bound / float(np.abs(stage1_scores).max()),
+        stage2_score_bound / float(np.abs(stage2_scores).max()),
+    )
 
 
 def encode_scores(scores: np.ndarray, score_bound: float) -> bytes:

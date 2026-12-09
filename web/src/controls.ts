@@ -271,14 +271,9 @@ export function showShareBreaks(
   }
 }
 
-/** Show in the dock the share of the total area the slider highlights and its similarity threshold, or that no search has run yet. */
-export function showShareReadout(
-  share: string,
-  threshold: string | null,
-): void {
+/** Show in the dock the share of the total area the slider highlights. */
+export function showShareReadout(share: string): void {
   getElement("share-value").textContent = share;
-  getElement("share-threshold").textContent =
-    threshold === null ? "No search yet" : `Similarity ≥ ${threshold}`;
 }
 
 // QUERY CARD, HINT AND FEEDBACK
