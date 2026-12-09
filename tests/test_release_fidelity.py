@@ -40,15 +40,19 @@ from earth_similarity_explorer.pipeline.stages.assignment import get_pixel_error
 from earth_similarity_explorer.pipeline.stages.benchmark import find_polygon_ids
 from earth_similarity_explorer.pipeline.stages.release import get_inverse_lengths
 from earth_similarity_explorer.settings import (
+    CLOUD_CENTRE_HEADER,
+    CLOUD_SIMILARITY_UNIT_HEADER,
     CODEBOOK_DIR,
     EMBEDDING_BANDS,
     INVERSE_LENGTH_BYTE_MAX,
     METRICS_FILE,
     NO_CODE_ID,
+    POSITION_DTYPE,
     QUERY_HEADER,
     RELEASE_DIR,
     RELEASE_METADATA_FILE,
     SCORE_DTYPE,
+    SELECTION_LEVEL_HEADER,
 )
 from earth_similarity_explorer.shared import ReleaseMetadata, get_signature
 
@@ -431,3 +435,63 @@ def test_selection_query_is_the_signature_of_its_pixels(
         spearmanr(a=api_scores, b=approximations @ read_query(response=response))[0]
     )
     assert rank_correlation >= 0.999
+
+
+def test_cloud_places_a_selections_pixels_by_their_similarity_on_the_first_axis(
+    client: TestClient, loaded: LoadedArea, pixels: AreaPixels
+) -> None:
+    """With its search's query, a km² cloud places each pixel by its page similarity."""
+    # The square of the selection test, read at full resolution
+    square: shapely.Polygon = shapely.box(
+        xmin=674000, ymin=5280000, xmax=675000, ymax=5281000
+    )
+    is_selected: np.ndarray = (
+        find_polygon_ids(polygons=[square], tile_dirs=list_tile_dirs(area_id=AREA_ID))
+        == 0
+    )
+    selection: dict = {
+        "type": "MultiPolygon",
+        "coordinates": [[list(square.exterior.coords)]],
+    }
+    search: Response = client.post(url=f"/areas/{AREA_ID}/similar", json=selection)
+
+    response: Response = client.post(
+        url=f"/areas/{AREA_ID}/cloud",
+        json={
+            "selection": selection,
+            "query": read_query(response=search).tolist(),
+        },
+    )
+
+    # Place each selected pixel as the page will, at its inverse length times the sum
+    # of its two codes' positions, minus the centre
+    positions: np.ndarray = np.frombuffer(
+        buffer=response.content, dtype=POSITION_DTYPE
+    ).reshape(-1, 3)
+    centre: np.ndarray = np.array(
+        object=response.headers[CLOUD_CENTRE_HEADER].split(","), dtype=float
+    )
+    codes: PixelCounts = pixels.codes
+    places: np.ndarray = (
+        codes.inverse_lengths[is_selected, np.newaxis]
+        * (
+            positions[codes.stage1_codes[is_selected]]
+            + positions[loaded.metadata.stage1_codes + codes.stage2_codes[is_selected]]
+        )
+        - centre
+    )
+    similarities: np.ndarray = get_pixel_scores(
+        response=search, metadata=loaded.metadata, pixels=pixels
+    )[is_selected]
+    unit: float = float(response.headers[CLOUD_SIMILARITY_UNIT_HEADER])
+    assert response.headers[SELECTION_LEVEL_HEADER] == "0"
+    # Along the first axis each pixel lies at its similarity, so the slider's threshold
+    # is a plane across it. The 16-bit scores leave a difference of about 2e-5.
+    np.testing.assert_allclose(
+        actual=places[:, 0], desired=similarities / unit - centre[0], atol=1e-4
+    )
+    # The centre is the pixels' mean. The first axis's radius holds nearly all pixels
+    # within ±1, and so does the radius that the other two axes share.
+    np.testing.assert_allclose(actual=places.mean(axis=0), desired=0, atol=1e-6)
+    assert np.mean(np.abs(places[:, 0]) <= 1) >= 0.998
+    assert np.mean(np.abs(places[:, 1:]) <= 1) >= 0.998

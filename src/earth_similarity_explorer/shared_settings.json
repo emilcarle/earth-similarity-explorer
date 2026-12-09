@@ -8,6 +8,8 @@
   "SELECTION_LEVEL_HEADER": "Selection-Level",
   "SLIDER_BREAKS_HEADER": "Slider-Breaks",
   "CLOUD_EXPLAINED_VARIANCE_HEADER": "Explained-Variance",
+  "CLOUD_CENTRE_HEADER": "Cloud-Centre",
+  "CLOUD_SIMILARITY_UNIT_HEADER": "Cloud-Similarity-Unit",
   "QUERY_HEADER": "Query",
   "BODY_HASH_HEADER": "x-amz-content-sha256",
   "PINNED_RELEASES": {

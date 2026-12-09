@@ -6,6 +6,7 @@ import pytest
 from earth_similarity_explorer.api import cloud as cloud_module
 from earth_similarity_explorer.api.cloud import (
     PCA,
+    CloudPositions,
     CodePairs,
     count_code_pairs,
     fit_pca,
@@ -34,12 +35,16 @@ def build_codebook() -> tuple[np.ndarray, np.ndarray]:
     return stage1_means, stage2_codes
 
 
-def build_pairs(pixel_counts: list[int]) -> CodePairs:
+def build_pairs(
+    pixel_counts: list[int], inverse_lengths: list[float] | None = None
+) -> CodePairs:
     """Return the four code pairs of build_codebook with the given pixel counts.
 
     Args:
         pixel_counts: Pixels of the pairs (0, 0), (0, 1), (1, 0) and (1, 2) in that
             order (list of 4 ints).
+        inverse_lengths: Inverse lengths of the pairs in the same order (list of 4
+            floats). None gives each pair the inverse length 1.
 
     Returns:
         The four pairs and their pixel counts (CodePairs).
@@ -47,6 +52,7 @@ def build_pairs(pixel_counts: list[int]) -> CodePairs:
     return CodePairs(
         stage1_codes=np.array(object=[0, 0, 1, 1]),
         stage2_codes=np.array(object=[0, 1, 0, 2]),
+        inverse_lengths=np.array(object=inverse_lengths or [1.0] * 4),
         pixel_counts=np.array(object=pixel_counts),
     )
 
@@ -67,6 +73,7 @@ def build_random_selection() -> tuple[np.ndarray, np.ndarray, CodePairs]:
         CodePairs(
             stage1_codes=np.arange(50),
             stage2_codes=np.zeros(shape=50, dtype=int),
+            inverse_lengths=np.ones(shape=50),
             pixel_counts=np.ones(shape=50, dtype=int),
         ),
     )
@@ -75,16 +82,19 @@ def build_random_selection() -> tuple[np.ndarray, np.ndarray, CodePairs]:
 # TESTS
 def test_rows_with_the_same_code_pair_count_as_one_pair() -> None:
     """Each pair of stage-1 and stage-2 code appears once and sums its rows' pixels."""
-    # The pair (5, 2) appears in a single pixel and in a row of 3 counted pixels
+    # The pair (5, 2) appears in a single pixel and in a row of 3 counted pixels, both
+    # with the pair's inverse length
     pairs: CodePairs = count_code_pairs(
         stage1_codes=np.array(object=[5, 5, 9, 5]),
         stage2_codes=np.array(object=[2, 7, 2, 2]),
+        inverse_lengths=np.array(object=[1.1, 0.9, 1.0, 1.1]),
         pixel_counts=np.array(object=[1, 1, 1, 3]),
         stage2_count=8,
     )
 
     assert pairs.stage1_codes.tolist() == [5, 5, 9]
     assert pairs.stage2_codes.tolist() == [2, 7, 2]
+    assert pairs.inverse_lengths.tolist() == [1.1, 0.9, 1.0]
     assert pairs.pixel_counts.tolist() == [4, 1, 1]
 
 
@@ -118,6 +128,7 @@ def test_a_pair_holding_most_pixels_keeps_its_weight_in_a_sample(
     pairs: CodePairs = CodePairs(
         stage1_codes=np.arange(1000),
         stage2_codes=np.zeros(shape=1000, dtype=int),
+        inverse_lengths=np.ones(shape=1000),
         pixel_counts=np.array(object=[9000] + [1] * 999),
     )
 
@@ -131,6 +142,48 @@ def test_a_pair_holding_most_pixels_keeps_its_weight_in_a_sample(
     # 100 draws (0.03). A sample of 100 pairs would hold pair 0 only one time in ten
     # and put the centre near 0 or 1 instead.
     assert pca.mean[0] == pytest.approx(expected=0.9, abs=0.1)
+
+
+def test_pairs_enter_the_fit_as_unit_approximations() -> None:
+    """Each pair enters the fit as its inverse length times its two codes."""
+    stage1_means, stage2_codes = build_codebook()
+    # The pairs (1, 0) at (0.2, 1) and (1, 2) at (0.2, −1) shrink to half their length
+    pca: PCA = fit_pca(
+        stage1_means=stage1_means,
+        stage2_codes=stage2_codes,
+        pairs=build_pairs(pixel_counts=[1, 1, 1, 1], inverse_lengths=[1, 1, 0.5, 0.5]),
+    )
+
+    # The mean of (0.7, 0), (−0.3, 0), (0.1, 0.5) and (0.1, −0.5)
+    np.testing.assert_allclose(actual=pca.mean[:2], desired=[0.15, 0], atol=1e-12)
+
+
+def test_a_query_is_the_first_axis_and_the_principal_axes_ignore_it() -> None:
+    """A query is the first axis, and the principal axes leave out its direction."""
+    stage1_means, stage2_codes, pairs = build_random_selection()
+    rng: np.random.Generator = np.random.default_rng(seed=1)
+    query: np.ndarray = rng.standard_normal(size=len(EMBEDDING_BANDS))
+    query /= np.linalg.norm(x=query)
+
+    pca: PCA = fit_pca(
+        stage1_means=stage1_means, stage2_codes=stage2_codes, pairs=pairs, query=query
+    )
+
+    # The principal axes of the pixels after their part along the query is removed
+    centred: np.ndarray = stage1_means - stage1_means.mean(axis=0)
+    remaining: np.ndarray = centred - np.outer(centred @ query, query)
+    _, _, right_vectors = np.linalg.svd(a=remaining, full_matrices=False)
+    np.testing.assert_allclose(actual=pca.axes[0], desired=query)
+    np.testing.assert_allclose(
+        actual=np.abs(pca.axes[1:] @ right_vectors[:2].T),
+        desired=np.eye(N=2),
+        atol=1e-9,
+    )
+    # The share of the variance along the query is the variance of the pixels' scores
+    total_variance: float = float(np.sum(a=centred.var(axis=0)))
+    assert pca.explained_variance[0] == pytest.approx(
+        expected=(centred @ query).var() / total_variance
+    )
 
 
 def test_global_axes_have_a_positive_largest_component() -> None:
@@ -165,31 +218,37 @@ def test_axes_point_the_same_way_as_the_reference_axes() -> None:
     assert np.allclose(aligned.axes, reference_axes)
 
 
-def test_a_pixels_position_is_the_sum_of_its_two_codes_positions() -> None:
-    """A pair's offset from the cloud centre is the sum of its two codes' positions."""
+def test_a_pixel_lies_at_its_inverse_length_times_its_codes_minus_the_centre() -> None:
+    """A pixel lies at its inverse length times its codes' sum, minus the centre."""
     stage1_means, stage2_codes = build_codebook()
     # A centre at 0.2 along A00, and the bands A00, A01 and A02 as the axes
     pca: PCA = PCA(
         mean=np.eye(N=1, M=len(EMBEDDING_BANDS))[0] * 0.2,
         axes=np.eye(N=3, M=len(EMBEDDING_BANDS)),
         explained_variance=np.zeros(shape=3),
+        has_query_axis=False,
     )
+    # The pairs (1, 0) and (1, 2) shrink to half their length
+    inverse_lengths: np.ndarray = np.array(object=[1, 1, 0.5, 0.5])
 
-    positions: np.ndarray = get_cloud_positions(
+    cloud: CloudPositions = get_cloud_positions(
         pca=pca,
         stage1_means=stage1_means,
         stage2_codes=stage2_codes,
-        pairs=build_pairs(pixel_counts=[1, 1, 1, 1]),
+        pairs=build_pairs(pixel_counts=[1, 1, 1, 1], inverse_lengths=[1, 1, 0.5, 0.5]),
     )
 
-    # The pairs' offsets from the centre, within the radius of 1 that the pair at
-    # A01 = 1 sets, so they are not scaled. Subtracting the centre from both codes would
-    # move the pairs by −0.2 along A00.
-    pair_positions: np.ndarray = positions[[0, 0, 1, 1]] + positions[[2, 3, 2, 4]]
-    expected: np.ndarray = np.array(
-        object=[[0.5, 0, 0], [-0.5, 0, 0], [0, 1, 0], [0, -1, 0]]
+    # The pairs at (0.7, 0), (−0.3, 0), (0.1, 0.5) and (0.1, −0.5) lie at most 0.5 from
+    # the centre, which makes 0.5 the radius
+    pair_places: np.ndarray = (
+        inverse_lengths[:, np.newaxis]
+        * (cloud.code_positions[[0, 0, 1, 1]] + cloud.code_positions[[2, 3, 2, 4]])
+        - cloud.centre
     )
-    assert np.allclose(pair_positions, expected, atol=1e-3)
+    expected: np.ndarray = np.array(
+        object=[[1, 0, 0], [-1, 0, 0], [-0.2, 1, 0], [-0.2, -1, 0]]
+    )
+    np.testing.assert_allclose(actual=pair_places, desired=expected, atol=1e-6)
 
 
 def test_cloud_radius_holds_nearly_all_selected_pixels() -> None:
@@ -202,26 +261,61 @@ def test_cloud_radius_holds_nearly_all_selected_pixels() -> None:
         mean=np.zeros(shape=len(EMBEDDING_BANDS)),
         axes=np.eye(N=3, M=len(EMBEDDING_BANDS)),
         explained_variance=np.zeros(shape=3),
+        has_query_axis=False,
     )
 
-    positions: np.ndarray = get_cloud_positions(
+    cloud: CloudPositions = get_cloud_positions(
         pca=pca,
         stage1_means=stage1_means,
         stage2_codes=np.zeros(shape=(1, len(EMBEDDING_BANDS))),
         pairs=CodePairs(
             stage1_codes=np.array(object=[0, 1]),
             stage2_codes=np.array(object=[0, 0]),
+            inverse_lengths=np.ones(shape=2),
             pixel_counts=np.array(object=[999, 1]),
         ),
     )
 
     # A radius of 1 leaves the positions unscaled. Counted per pair instead of per
     # pixel, the far pair would be 1 in 6 coordinates and set the radius to 100.
-    assert positions[:2, 0].tolist() == [1, 100]
+    assert cloud.code_positions[:2, 0].tolist() == [1, 100]
+
+
+@pytest.mark.parametrize(
+    argnames=("has_query_axis", "expected_radii"),
+    argvalues=[(True, [0.1, 2, 2]), (False, [2, 2, 2])],
+)
+def test_a_query_axis_has_a_radius_of_its_own(
+    has_query_axis: bool, expected_radii: list[float]
+) -> None:
+    """A query's axis gets its own radius, and the principal axes share one."""
+    # Two pixels 0.1 from the centre along A00 and two 2 from it along A01
+    stage1_means: np.ndarray = np.zeros(shape=(4, len(EMBEDDING_BANDS)))
+    stage1_means[:, :2] = [[0.1, 0], [-0.1, 0], [0, 2], [0, -2]]
+    pca: PCA = PCA(
+        mean=np.zeros(shape=len(EMBEDDING_BANDS)),
+        axes=np.eye(N=3, M=len(EMBEDDING_BANDS)),
+        explained_variance=np.zeros(shape=3),
+        has_query_axis=has_query_axis,
+    )
+
+    cloud: CloudPositions = get_cloud_positions(
+        pca=pca,
+        stage1_means=stage1_means,
+        stage2_codes=np.zeros(shape=(1, len(EMBEDDING_BANDS))),
+        pairs=CodePairs(
+            stage1_codes=np.arange(4),
+            stage2_codes=np.zeros(shape=4, dtype=int),
+            inverse_lengths=np.ones(shape=4),
+            pixel_counts=np.ones(shape=4, dtype=int),
+        ),
+    )
+
+    np.testing.assert_allclose(actual=cloud.radii, desired=expected_radii)
 
 
 def test_cloud_places_every_code_scaled_by_the_radius_with_stage1_codes_first() -> None:
-    """The float16 positions are divided by the radius and list stage-1 codes first."""
+    """The positions are the codes divided by the radius, stage-1 codes first."""
     stage1_means, stage2_codes = build_codebook()
     # Nearly all pixels lie 0.5 from the centre along A00, which makes 0.5 the radius
     pairs: CodePairs = build_pairs(pixel_counts=[1000, 1000, 1, 1])
@@ -232,14 +326,14 @@ def test_cloud_places_every_code_scaled_by_the_radius_with_stage1_codes_first() 
         reference_axes=np.eye(N=3, M=len(EMBEDDING_BANDS)),
     )
 
-    positions: np.ndarray = get_cloud_positions(
+    cloud: CloudPositions = get_cloud_positions(
         pca=pca, stage1_means=stage1_means, stage2_codes=stage2_codes, pairs=pairs
     )
 
-    # The codes' offsets in A00 and A01 (the stage-1 means from the centre at 0.2 along
-    # A00) divided by 0.5
+    # The codes along A00 and A01 divided by 0.5, and the centre at 0.2 along A00
     expected: np.ndarray = np.array(
-        object=[[1, 0, 0], [0, 2, 0], [0, 0, 0], [-2, 0, 0], [0, -4, 0]]
+        object=[[1.4, 0, 0], [0.4, 2, 0], [0, 0, 0], [-2, 0, 0], [0, -4, 0]]
     )
-    assert positions.dtype == np.float16
-    assert np.allclose(positions, expected, atol=1e-3)
+    assert cloud.code_positions.dtype == np.float32
+    np.testing.assert_allclose(actual=cloud.code_positions, desired=expected, atol=1e-3)
+    np.testing.assert_allclose(actual=cloud.centre, desired=[0.4, 0, 0], atol=1e-3)
