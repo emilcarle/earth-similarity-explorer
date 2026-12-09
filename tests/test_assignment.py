@@ -6,16 +6,22 @@ import pytest
 
 from earth_similarity_explorer.pipeline.codebook import Codebook, find_pixel_codes
 from earth_similarity_explorer.pipeline.evaluation import get_class_retrieval
+from earth_similarity_explorer.pipeline.stages import assignment as assignment_module
 from earth_similarity_explorer.pipeline.stages.assignment import (
     build_code_tables,
     build_stage1_graph,
     find_tile_codes,
+    get_area_statistics,
     get_best_f1_threshold,
     get_best_model,
     get_overlap_shares,
     get_pixel_errors,
 )
-from earth_similarity_explorer.settings import CODES_NODATA, EXPORT_INT8_NODATA
+from earth_similarity_explorer.settings import (
+    CODES_NODATA,
+    EMBEDDING_BANDS,
+    EXPORT_INT8_NODATA,
+)
 
 
 # TESTS
@@ -170,3 +176,45 @@ def test_pixel_error_is_one_minus_the_cosine_of_pixel_and_approximation() -> Non
 
     # Same direction, 45 degrees apart and at a right angle
     np.testing.assert_allclose(actual=errors, desired=[0, 1 - np.sqrt(0.5), 1])
+
+
+@pytest.mark.parametrize(argnames="chunk_pairs", argvalues=[1, 2, 1_000_000])
+def test_area_statistics_describe_the_approximations_of_the_pixels_inside(
+    monkeypatch: pytest.MonkeyPatch, chunk_pairs: int
+) -> None:
+    """The area statistics hold for every pixel inside the area, in any chunk size."""
+    monkeypatch.setattr(
+        target=assignment_module, name="AREA_STATISTICS_CHUNK_PAIRS", value=chunk_pairs
+    )
+    rng: np.random.Generator = np.random.default_rng(seed=0)
+    codebook: Codebook = Codebook(
+        stage1_codes=np.zeros(shape=(2, len(EMBEDDING_BANDS)), dtype=np.float32),
+        stage1_means=rng.standard_normal(size=(2, len(EMBEDDING_BANDS))).astype(
+            np.float32
+        ),
+        stage2_codes=rng.standard_normal(size=(3, len(EMBEDDING_BANDS))).astype(
+            np.float32
+        ),
+    )
+    # A 2 × 3 raster with one pixel outside the area and the pair (1, 2) on two pixels
+    codes: np.ndarray = np.array(
+        object=[[[0, 1, 1], [1, CODES_NODATA, 0]], [[0, 2, 2], [0, CODES_NODATA, 1]]],
+        dtype=np.uint16,
+    )
+    # The unit approximations of the five pixels inside, one by one
+    pixels: np.ndarray = (
+        codebook.stage1_means[[0, 1, 1, 1, 0]] + codebook.stage2_codes[[0, 2, 2, 0, 1]]
+    ).astype(np.float64)
+    pixels /= np.linalg.norm(x=pixels, axis=1, keepdims=True)
+
+    area_mean, covariance = get_area_statistics(codes=codes, codebook=codebook)
+
+    # The test adds the float32 codes before it converts them to float64, so the values
+    # differ in their seventh digit
+    np.testing.assert_allclose(actual=area_mean, desired=pixels.mean(axis=0), rtol=1e-6)
+    np.testing.assert_allclose(
+        actual=covariance,
+        desired=np.cov(m=pixels, rowvar=False, bias=True),
+        rtol=1e-6,
+        atol=1e-9,
+    )

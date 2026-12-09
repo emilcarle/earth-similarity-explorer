@@ -183,6 +183,7 @@ stages:
         - data/codebook/${item}/codes.tif
         - data/codebook/${item}/stage1_codes.parquet
         - data/codebook/${item}/stage2_codes.parquet
+        - data/codebook/${item}/area_statistics.npz
         - data/codebook/${item}/query_overlaps.parquet
       metrics:
         # The winner's settings, scores and fidelity, shown by dvc metrics show
