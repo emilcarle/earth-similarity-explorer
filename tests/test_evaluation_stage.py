@@ -3,11 +3,16 @@
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
+import pytest
 import rasterio
 from rasterio.transform import from_origin
 
 from earth_similarity_explorer.pipeline.embeddings import get_pixel_offsets
-from earth_similarity_explorer.pipeline.stages.evaluation import read_pixel_codes
+from earth_similarity_explorer.pipeline.stages.evaluation import (
+    get_class_search_scores,
+    read_pixel_codes,
+)
 from earth_similarity_explorer.settings import CODES_NODATA
 
 
@@ -44,3 +49,33 @@ def test_pixel_codes_come_from_where_each_pixel_lies_in_the_code_raster(
     # row 2 and column 2
     np.testing.assert_array_equal(actual=stage1_ids, desired=[1, 1, 2])
     np.testing.assert_array_equal(actual=stage2_ids, desired=[4, 1, 2])
+
+
+def test_class_search_scores_cap_the_ratio_and_compare_at_each_best_threshold() -> None:
+    """A ratio is capped at 1, and each search retrieves at its own best threshold."""
+    # Pixels 0 and 1 belong to the class. The query scores each pixel by its first
+    # value. The raw search ranks pixel 2 above pixel 1 and retrieves pixels 0 to 2 at
+    # its best F1 of 0.8. The codebook search ranks the class first and retrieves
+    # pixels 0 and 1 at its best F1 of 1
+    vectors: np.ndarray = np.array(object=[[0.9, 0], [0.2, 0], [0.5, 0], [0.1, 0]])
+    approximations: np.ndarray = np.array(
+        object=[[0.9, 0], [0.6, 0], [0.5, 0], [0.1, 0]]
+    )
+
+    class_search_scores: pd.DataFrame = get_class_search_scores(
+        queries=np.array(object=[[1.0, 0.0]]),
+        vectors=vectors,
+        approximations=approximations,
+        class_masks=np.array(object=[[True, True, False, False]]),
+    )
+
+    assert class_search_scores.iloc[0].to_dict() == pytest.approx(
+        expected={
+            "raw_best_f1": 0.8,
+            "codebook_best_f1": 1,
+            "class_retrieval_ratio": 1,
+            "same_share": 2 / 3,
+            "raw_only_share": 1 / 3,
+            "codebook_only_share": 0,
+        }
+    )

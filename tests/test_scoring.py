@@ -9,6 +9,8 @@ from earth_similarity_explorer.pipeline.scoring import (
     get_approximation_errors,
     get_best_model,
     get_class_quality,
+    get_class_retrieval_interval,
+    get_overlap_shares,
     get_rarity_bands,
     get_relative_error,
 )
@@ -111,3 +113,36 @@ def test_probability_curve_never_falls() -> None:
         actual=np.interp(scores, curve_scores, curve_probabilities),
         desired=[0, 0.5, 0.5, 1, 1, 1],
     )
+
+
+def test_overlap_shares_split_the_pixels_that_either_search_retrieves() -> None:
+    """The overlap shares split the pixels that at least one search retrieves."""
+    # Five of six pixels are retrieved, two by both searches, one by the raw search
+    # alone and two by the codebook search alone
+    raw_retrieved: np.ndarray = np.array(object=[True, True, True, False, False, False])
+    codebook_retrieved: np.ndarray = np.array(
+        object=[False, True, True, True, True, False]
+    )
+
+    overlap_shares: dict[str, float] = get_overlap_shares(
+        raw_retrieved=raw_retrieved, codebook_retrieved=codebook_retrieved
+    )
+
+    assert overlap_shares == pytest.approx(
+        expected={"same_share": 0.4, "raw_only_share": 0.2, "codebook_only_share": 0.4}
+    )
+
+
+def test_class_retrieval_interval_surrounds_c_within_the_class_ratios() -> None:
+    """The interval of C holds C and lies between the lowest and highest class ratio."""
+    class_retrieval_ratios: np.ndarray = np.array(object=[0.7, 0.9, 0.95, 1, 1, 1])
+
+    low, high = get_class_retrieval_interval(
+        class_retrieval_ratios=class_retrieval_ratios,
+        resamples=1000,
+        confidence=0.95,
+        rng=np.random.default_rng(seed=0),
+    )
+
+    # C is the mean ratio 0.925
+    assert 0.7 <= low < 0.925 < high <= 1

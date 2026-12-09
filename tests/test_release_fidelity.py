@@ -40,23 +40,32 @@ from earth_similarity_explorer.pipeline.embeddings import (
 )
 from earth_similarity_explorer.pipeline.stages.release import get_inverse_lengths
 from earth_similarity_explorer.settings import (
+    CLASS_MEANS_BIN_FILE,
+    CLASS_MEANS_DTYPE,
+    CLASSES_FILE,
     CLOUD_CENTRE_HEADER,
     CLOUD_SIMILARITY_UNIT_HEADER,
     CODEBOOK_DIR,
     CODES_FILE,
     EMBEDDING_BANDS,
     INVERSE_LENGTH_BYTE_MAX,
+    LABELS_DIR,
     NO_CODE_ID,
     POSITION_DTYPE,
     QUERY_HEADER,
     RELEASE_DIR,
+    RELEASE_LABELS_FILE,
     RELEASE_METADATA_FILE,
     SCORE_DTYPE,
     SELECTION_LEVEL_HEADER,
     STAGE1_CODES_FILE,
     STAGE2_CODES_FILE,
 )
-from earth_similarity_explorer.shared import ReleaseMetadata, get_signature
+from earth_similarity_explorer.shared import (
+    ReleaseLabels,
+    ReleaseMetadata,
+    get_signature,
+)
 
 AREA_ID: str = "schlehdorf"
 
@@ -313,6 +322,29 @@ def test_release_holds_the_assigned_codebook(
     )
 
     np.testing.assert_allclose(actual=approximation_errors, desired=assigned_errors)
+
+
+def test_class_means_follow_the_classes_of_the_labels_file() -> None:
+    """Each row of the class means file is the labels stage's mean of the same class."""
+    labels: ReleaseLabels = ReleaseLabels.model_validate_json(
+        json_data=(RELEASE_DIR / AREA_ID / RELEASE_LABELS_FILE).read_text(
+            encoding="utf-8"
+        )
+    )
+    class_means: np.ndarray = np.fromfile(
+        file=RELEASE_DIR / AREA_ID / CLASS_MEANS_BIN_FILE, dtype=CLASS_MEANS_DTYPE
+    ).reshape(-1, len(EMBEDDING_BANDS))
+    classes: pd.DataFrame = pd.read_parquet(path=LABELS_DIR / AREA_ID / CLASSES_FILE)
+
+    # The labels file names the class table's classes in the same order
+    assert [label_class.key for label_class in labels.classes] == [
+        f"{label_set}:{code}"
+        for label_set, code in zip(classes["label_set"], classes["code"], strict=True)
+    ]
+    # The file stores the means as float32
+    np.testing.assert_allclose(
+        actual=class_means, desired=classes[EMBEDDING_BANDS].to_numpy(), atol=1e-7
+    )
 
 
 def test_inverse_length_byte_matches_the_approximation(

@@ -49,9 +49,11 @@ AREA_STATISTICS_FILE: str = "area_statistics.npz"
 LABELS_DIR: Path = DATA_DIR / "labels"
 CLASSES_FILE: str = "classes.parquet"
 EVALUATION_CLASSES_FILE: str = "evaluation_classes.parquet"
-# The evaluation stage writes the winner's settings and scores (a DVC metrics file)
+# The evaluation stage writes the winner's settings and scores (a DVC metrics file), and
+# the scores of both searches for every class and similarity
 EVALUATION_DIR: Path = DATA_DIR / "evaluation"
 METRICS_FILE: str = "metrics.json"
+CLASS_SCORES_FILE: str = "class_scores.parquet"
 # The release stage writes the files that the API and the web page serve, in the layout
 # a published release keeps, with the code tiles in a subfolder
 RELEASE_DIR: Path = DATA_DIR / "release"
@@ -59,6 +61,8 @@ RELEASE_METADATA_FILE: str = "metadata.json"
 CODEBOOK_BIN_FILE: str = "codebook.bin"
 AREA_STATISTICS_BIN_FILE: str = "area_statistics.bin"
 CODE_PIXEL_COUNTS_FILE: str = "code_pixel_counts.bin"
+RELEASE_LABELS_FILE: str = "labels.json"
+CLASS_MEANS_BIN_FILE: str = "class_means.bin"
 CODE_TILES_DIR: str = "codes"
 
 
@@ -115,6 +119,9 @@ CODEBOOK_DTYPE: str = "<f4"
 # by row as little-endian float64, since the API inverts the covariance and only the API
 # reads the file
 AREA_STATISTICS_DTYPE: str = "<f8"
+# The release's class means file holds each class's mean approximation as 64 float32
+# values in little-endian byte order, one class after the other in class ID order
+CLASS_MEANS_DTYPE: str = "<f4"
 # The release's code pixel counts file holds one record of 9 bytes per combination of
 # packed ID and inverse length byte, with the number of the area's pixels that have it
 # (as a numpy dtype of named fields in lists, which DVC reads back unchanged)
@@ -138,10 +145,11 @@ INVERSE_LENGTH_BYTE_MAX: int = 255
 # Longest area name an area config may give, since the web page shows it
 AREA_NAME_MAX_LENGTH: int = 100
 # Seeds of the stages that draw at random, so a rerun gives the same outputs. Sampling
-# draws the evaluation pixels, the pilot, the scan codes and the sample pools, and
-# training trains k-means.
+# draws the evaluation pixels, the pilot, the scan codes and the sample pools. Training
+# trains k-means, and evaluation draws the bootstrap resamples of the classes.
 SAMPLING_SEED: int = 0
 TRAINING_SEED: int = 0
+EVALUATION_SEED: int = 0
 # Smallest rarity in the sample weight rarity^alpha, so a pixel identical to its scan
 # code (rarity 0) can still be drawn
 MIN_RARITY: float = 1e-4

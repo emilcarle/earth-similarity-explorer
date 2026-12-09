@@ -1,8 +1,8 @@
 """Release metadata and the signature, which both the pipeline and the API use.
 
 A release holds the files that the search API and the web page serve for one area. These
-are the metadata as a JSON file, the codebook, the area statistics and the code pixel
-counts as binary files and the code tiles as PNG files.
+are the metadata and the labels as JSON files, the codebook, the area statistics, the
+code pixel counts and the class means as binary files and the code tiles as PNG files.
 
 Every search ranks the area's pixels by a signature. get_signature_matrix turns the
 area's covariance into the signature matrix once per area. get_signature then finds the
@@ -39,8 +39,11 @@ Terms:
     code pixel counts: Number of the area's pixels that have each combination of packed
         ID and inverse length byte. The pixels are those of the code tiles at one
         pyramid level.
+    class key: A class's label set id and its code joined by a colon. The API and the
+        web page name a class by its key.
 
-Terms of the codebook are defined in pipeline.codebook.
+Terms of the codebook are defined in pipeline.codebook, those of the label sets in
+pipeline.label_sets and those of the classes in pipeline.stages.labels.
 """
 
 import numpy as np
@@ -80,7 +83,7 @@ class ReleaseMetadata(BaseModel):
         signature_alpha: Alpha of the area's signature matrix.
         code_pixel_counts_level: Pyramid level whose code tiles the code pixel counts
             come from.
-        size_bytes: Total size in bytes of the release's binary files and code tiles.
+        size_bytes: Total size in bytes of the release's files except the metadata file.
     """
 
     # Rejecting unknown fields, so a typo in a field name fails instead of being dropped
@@ -104,6 +107,79 @@ class ReleaseMetadata(BaseModel):
     signature_alpha: NonNegativeFloat
     code_pixel_counts_level: NonNegativeInt
     size_bytes: PositiveInt
+
+
+class ReleaseLabelSet(BaseModel):
+    """A label set as the release's labels file describes it.
+
+    Attributes:
+        id: The label set's id.
+        name: Short name that the web page shows beside the label set's classes.
+        source: Title of the map.
+        producer: Who made the map.
+        url: Web page of the map.
+        license: License of the map.
+        attribution: Text that the license asks every user of the map to show.
+        changes: What was changed in the map when the label set was prepared.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    id: str
+    name: str
+    source: str
+    producer: str
+    url: str
+    license: str
+    attribution: str
+    changes: str
+
+
+class ReleaseClass(BaseModel):
+    """A class as the release's labels file describes it.
+
+    Attributes:
+        key: The class's key.
+        label_set: Id of the class's label set.
+        name: The class's English name.
+        pixels: Number of the area's pixels that the label set's map labels as the
+            class.
+        best_f1: Best F1 of the search by the class's signature over the evaluation
+            pixels.
+        threshold: Score at which the search reaches its best F1.
+        curve_scores: Scores where the class's probability curve changes its slope,
+            lowest first (list of float).
+        curve_probabilities: Probability that a pixel belongs to the class at each of
+            these scores (list of float).
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    key: str
+    label_set: str
+    name: str
+    pixels: PositiveInt
+    best_f1: NonNegativeFloat
+    threshold: float
+    curve_scores: list[float]
+    curve_probabilities: list[float]
+
+
+class ReleaseLabels(BaseModel):
+    """The label sets and classes of an area's release as its labels file holds them.
+
+    The classes are in class ID order, which is also the order of the class means file.
+
+    Attributes:
+        label_sets: The area's label sets in the order of the area config (list of
+            ReleaseLabelSet).
+        classes: The area's classes (list of ReleaseClass).
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    label_sets: list[ReleaseLabelSet]
+    classes: list[ReleaseClass]
 
 
 # SIGNATURE

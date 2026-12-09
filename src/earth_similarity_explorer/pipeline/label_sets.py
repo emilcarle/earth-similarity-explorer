@@ -49,6 +49,7 @@ class LabelSet(BaseModel):
     Every label set has the same fields, so the release can describe each one alike.
 
     Attributes:
+        name: Short name that the web page shows beside the label set's classes.
         source: Title of the map.
         producer: Who made the map.
         reference_year: Year that the map shows.
@@ -65,6 +66,7 @@ class LabelSet(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    name: str = Field(min_length=1)
     source: str
     producer: str
     reference_year: int

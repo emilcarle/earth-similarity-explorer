@@ -22,8 +22,8 @@ stages:
       size: 4059
     - path: src/earth_similarity_explorer/pipeline/params.py
       hash: md5
-      md5: 1d66dfe2bb8292b753e59c43b1c13d48
-      size: 8989
+      md5: c7ee74ec757bd862cf4b705646b744c8
+      size: 9500
     - path: src/earth_similarity_explorer/pipeline/stages/export.py
       hash: md5
       md5: 0d914ffc6d617fe2fd4c6643db81300d
@@ -125,8 +125,8 @@ stages:
       size: 4415
     - path: src/earth_similarity_explorer/pipeline/params.py
       hash: md5
-      md5: 1d66dfe2bb8292b753e59c43b1c13d48
-      size: 8989
+      md5: c7ee74ec757bd862cf4b705646b744c8
+      size: 9500
     - path: src/earth_similarity_explorer/pipeline/stages/sampling.py
       hash: md5
       md5: 8d38a19103e2a9949f8bb85ce10a9968
@@ -193,12 +193,12 @@ stages:
       size: 4415
     - path: src/earth_similarity_explorer/pipeline/params.py
       hash: md5
-      md5: 1d66dfe2bb8292b753e59c43b1c13d48
-      size: 8989
+      md5: c7ee74ec757bd862cf4b705646b744c8
+      size: 9500
     - path: src/earth_similarity_explorer/pipeline/scoring.py
       hash: md5
-      md5: c49241ccfbba6cb6a33f88b361c220ea
-      size: 7432
+      md5: 8297192aa065ee6db21ef2b06efa6fc8
+      size: 10832
     - path: src/earth_similarity_explorer/pipeline/stages/training.py
       hash: md5
       md5: ec12e974f0060b36cdebda16b2796750
@@ -244,8 +244,8 @@ stages:
       size: 6509
     - path: data/training/schlehdorf/runs.csv
       hash: md5
-      md5: 50faf4f490baf0239ad8be0254a8b481
-      size: 1648
+      md5: 44401f845dcebc1050aaa322f3ab0fe7
+      size: 1645
   assignment@schlehdorf:
     cmd: uv run python -m earth_similarity_explorer.pipeline.stages.assignment 
       schlehdorf
@@ -262,8 +262,8 @@ stages:
       nfiles: 6
     - path: data/training/schlehdorf/runs.csv
       hash: md5
-      md5: 50faf4f490baf0239ad8be0254a8b481
-      size: 1648
+      md5: 44401f845dcebc1050aaa322f3ab0fe7
+      size: 1645
     - path: inputs/areas/schlehdorf.yaml
       hash: md5
       md5: 73d5dc6e9b2791eec9ad9092633cbbf3
@@ -294,12 +294,12 @@ stages:
       size: 4415
     - path: src/earth_similarity_explorer/pipeline/params.py
       hash: md5
-      md5: 1d66dfe2bb8292b753e59c43b1c13d48
-      size: 8989
+      md5: c7ee74ec757bd862cf4b705646b744c8
+      size: 9500
     - path: src/earth_similarity_explorer/pipeline/scoring.py
       hash: md5
-      md5: c49241ccfbba6cb6a33f88b361c220ea
-      size: 7432
+      md5: 8297192aa065ee6db21ef2b06efa6fc8
+      size: 10832
     - path: src/earth_similarity_explorer/pipeline/stages/assignment.py
       hash: md5
       md5: 14da0c55d8abcae5d9115c196b030655
@@ -641,29 +641,47 @@ stages:
       size: 42092
     - path: data/evaluation/schlehdorf/metrics.json
       hash: md5
-      md5: 3eb0e84c768482bb01f8141e48d7cca5
-      size: 751
+      md5: a530a4ad94353665ae471d1a28aed33a
+      size: 7147
+    - path: data/labels/schlehdorf/classes.parquet
+      hash: md5
+      md5: d338fbaec4d23fde2a1ee6a65375bce1
+      size: 71674
+    - path: inputs/areas/schlehdorf.yaml
+      hash: md5
+      md5: 73d5dc6e9b2791eec9ad9092633cbbf3
+      size: 642
+    - path: inputs/labels/schlehdorf
+      hash: md5
+      md5: d72e3ab182053d89375875cf2af473c4.dir
+      size: 1208220
+      nfiles: 6
     - path: src/earth_similarity_explorer/pipeline/config.py
       hash: md5
       md5: f5622b4b640359c38c3b59afa5499db2
       size: 4059
+    - path: src/earth_similarity_explorer/pipeline/label_sets.py
+      hash: md5
+      md5: 18437bf2efd2560b027e8248a12767af
+      size: 6856
     - path: src/earth_similarity_explorer/pipeline/params.py
       hash: md5
-      md5: 1d66dfe2bb8292b753e59c43b1c13d48
-      size: 8989
+      md5: c7ee74ec757bd862cf4b705646b744c8
+      size: 9500
     - path: src/earth_similarity_explorer/pipeline/stages/release.py
       hash: md5
-      md5: 97728dcffe010be8965740b8b1502994
-      size: 23192
+      md5: cdc467c6e736cb1979aa1063e143bcd4
+      size: 25963
     - path: src/earth_similarity_explorer/shared.py
       hash: md5
-      md5: 7454aad008dfacccf0ceda3d1f292cfe
-      size: 7273
+      md5: 42b0a324bb7691f61ece5f4380c3728b
+      size: 9804
     params:
       params.yaml:
         signature.alpha: 0.003
       src/earth_similarity_explorer/settings.py:
         AREA_STATISTICS_DTYPE: <f8
+        CLASS_MEANS_DTYPE: <f4
         CODEBOOK_DTYPE: <f4
         CODES_NODATA: 65535
         CODE_PIXEL_COUNTS_DTYPE:
@@ -683,9 +701,9 @@ stages:
     outs:
     - path: data/release/schlehdorf
       hash: md5
-      md5: 34e825648542df0385225ccda7ba7dcb.dir
-      size: 841457
-      nfiles: 13
+      md5: 19baf0c283469ef99f28ca574281835f.dir
+      size: 915181
+      nfiles: 15
   release@upper-bavaria:
     cmd: uv run python -m earth_similarity_explorer.pipeline.stages.release 
       upper-bavaria
@@ -736,6 +754,10 @@ stages:
     cmd: uv run python -m earth_similarity_explorer.pipeline.stages.evaluation 
       schlehdorf
     deps:
+    - path: data/codebook/schlehdorf/area_statistics.npz
+      hash: md5
+      md5: 24318a4f292e0d41210a1233494c0915
+      size: 33804
     - path: data/codebook/schlehdorf/codes.tif
       hash: md5
       md5: 8a66cbcb090f02e3b7a8563b15512d2c
@@ -744,6 +766,11 @@ stages:
       hash: md5
       md5: 0c3130bbc0260797871e964cb8124fbd.dir
       size: 9189170
+      nfiles: 2
+    - path: data/labels/schlehdorf
+      hash: md5
+      md5: 307a399220ebd441d6c50441be9c3b10.dir
+      size: 212124
       nfiles: 2
     - path: data/samples/schlehdorf/evaluation.parquet
       hash: md5
@@ -756,8 +783,8 @@ stages:
       nfiles: 6
     - path: data/training/schlehdorf/runs.csv
       hash: md5
-      md5: 50faf4f490baf0239ad8be0254a8b481
-      size: 1648
+      md5: 44401f845dcebc1050aaa322f3ab0fe7
+      size: 1645
     - path: inputs/areas/schlehdorf.yaml
       hash: md5
       md5: 73d5dc6e9b2791eec9ad9092633cbbf3
@@ -780,35 +807,54 @@ stages:
       size: 4415
     - path: src/earth_similarity_explorer/pipeline/params.py
       hash: md5
-      md5: 1d66dfe2bb8292b753e59c43b1c13d48
-      size: 8989
+      md5: c7ee74ec757bd862cf4b705646b744c8
+      size: 9500
     - path: src/earth_similarity_explorer/pipeline/scoring.py
       hash: md5
-      md5: c49241ccfbba6cb6a33f88b361c220ea
-      size: 7432
+      md5: 8297192aa065ee6db21ef2b06efa6fc8
+      size: 10832
     - path: src/earth_similarity_explorer/pipeline/stages/evaluation.py
       hash: md5
-      md5: d15f0825f702ab9868aab5ad4a120a71
-      size: 7448
+      md5: 03ae1f5030e58bded56789876f180a0b
+      size: 19154
+    - path: src/earth_similarity_explorer/shared.py
+      hash: md5
+      md5: 42b0a324bb7691f61ece5f4380c3728b
+      size: 9804
     params:
       params.yaml:
-        evaluation.band_percentiles:
-        - 0
-        - 50
-        - 90
-        - 99
-        - 99.9
-        - 100
+        evaluation:
+          band_percentiles:
+          - 0
+          - 50
+          - 90
+          - 99
+          - 99.9
+          - 100
+          signature_alphas:
+          - 0
+          - 0.001
+          - 0.003
+          - 0.01
+          - 0.03
+          bootstrap_resamples: 1000
+          confidence: 0.95
+        signature.alpha: 0.003
       src/earth_similarity_explorer/settings.py:
         EMBEDDING_PIXEL_SIZE_M: 10
+        EVALUATION_SEED: 0
         EXPORT_INT8_NODATA: -128
         EXPORT_INT8_SCALE: 127.5
         STAGE1_CANDIDATES: 8
     outs:
+    - path: data/evaluation/schlehdorf/class_scores.parquet
+      hash: md5
+      md5: 7eb6ac80975b8b2522a7d727b041de15
+      size: 10135
     - path: data/evaluation/schlehdorf/metrics.json
       hash: md5
-      md5: 3eb0e84c768482bb01f8141e48d7cca5
-      size: 751
+      md5: a530a4ad94353665ae471d1a28aed33a
+      size: 7147
   labels@schlehdorf:
     cmd: uv run python -m earth_similarity_explorer.pipeline.stages.labels 
       schlehdorf
@@ -844,8 +890,8 @@ stages:
       size: 642
     - path: inputs/labels/schlehdorf
       hash: md5
-      md5: f2175d44b554efa6e8bcda357d316b5d.dir
-      size: 1208177
+      md5: d72e3ab182053d89375875cf2af473c4.dir
+      size: 1208220
       nfiles: 6
     - path: src/earth_similarity_explorer/pipeline/config.py
       hash: md5
@@ -857,24 +903,24 @@ stages:
       size: 11207
     - path: src/earth_similarity_explorer/pipeline/label_sets.py
       hash: md5
-      md5: f29936d12d486356a467b114d773d89f
-      size: 6739
+      md5: 18437bf2efd2560b027e8248a12767af
+      size: 6856
     - path: src/earth_similarity_explorer/pipeline/params.py
       hash: md5
-      md5: 1d66dfe2bb8292b753e59c43b1c13d48
-      size: 8989
+      md5: c7ee74ec757bd862cf4b705646b744c8
+      size: 9500
     - path: src/earth_similarity_explorer/pipeline/scoring.py
       hash: md5
-      md5: c49241ccfbba6cb6a33f88b361c220ea
-      size: 7432
+      md5: 8297192aa065ee6db21ef2b06efa6fc8
+      size: 10832
     - path: src/earth_similarity_explorer/pipeline/stages/labels.py
       hash: md5
       md5: ea5463b48669e41b7e3d1a9f2383303b
       size: 13904
     - path: src/earth_similarity_explorer/shared.py
       hash: md5
-      md5: 7454aad008dfacccf0ceda3d1f292cfe
-      size: 7273
+      md5: 42b0a324bb7691f61ece5f4380c3728b
+      size: 9804
     params:
       params.yaml:
         signature.alpha: 0.003

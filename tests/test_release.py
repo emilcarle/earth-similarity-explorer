@@ -3,12 +3,15 @@
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
 import rasterio
 from rasterio.transform import from_origin
 
+from earth_similarity_explorer.pipeline.label_sets import LabelClass, LabelSet
 from earth_similarity_explorer.pipeline.stages import release as release_module
 from earth_similarity_explorer.pipeline.stages.release import (
+    build_release_labels,
     choose_code_pixel_counts_level,
     count_code_pixels,
     get_inverse_length_bytes,
@@ -31,7 +34,9 @@ from earth_similarity_explorer.settings import (
     CODEBOOK_DTYPE,
     CODES_NODATA,
     NO_CODE_ID,
+    RELEASE_METADATA_FILE,
 )
+from earth_similarity_explorer.shared import ReleaseLabels
 
 
 # HELPER FUNCTIONS
@@ -98,10 +103,9 @@ def test_codebook_file_holds_the_stage1_means_then_the_stage2_codes(
     np.testing.assert_array_equal(actual=stored[3:], desired=stage2_codes)
 
 
-def test_release_size_adds_up_the_binary_files_and_every_code_tile(
-    tmp_path: Path,
-) -> None:
-    """The release size is the three binary files plus the code tiles of every level."""
+def test_release_size_adds_up_every_file_except_the_metadata(tmp_path: Path) -> None:
+    """The release size adds up every file and code tile except the metadata."""
+    (tmp_path / RELEASE_METADATA_FILE).write_bytes(data=bytes(100000))
     (tmp_path / CODEBOOK_BIN_FILE).write_bytes(data=bytes(100))
     (tmp_path / AREA_STATISTICS_BIN_FILE).write_bytes(data=bytes(1000))
     (tmp_path / CODE_PIXEL_COUNTS_FILE).write_bytes(data=bytes(10000))
@@ -112,6 +116,46 @@ def test_release_size_adds_up_the_binary_files_and_every_code_tile(
         )
 
     assert get_release_size(release_dir=tmp_path) == 11111
+
+
+def test_class_keys_join_label_set_and_code_in_class_table_order() -> None:
+    """A class's key joins its label set id and code, in the class table's order."""
+    label_set: LabelSet = LabelSet(
+        name="Test",
+        source="Test map",
+        producer="Test producer",
+        reference_year=2024,
+        url="https://example.org",
+        license="CC BY 4.0",
+        attribution="Test attribution",
+        changes="None",
+        source_crs="EPSG:32632",
+        file="map.gpkg",
+        class_column="code",
+        classes=[LabelClass(code="B311", name="Broad-leaved trees")],
+    )
+    classes: pd.DataFrame = pd.DataFrame(
+        data={
+            "label_set": ["crops", "land-cover"],
+            "code": ["1", "B311"],
+            "name": ["Maize", "Broad-leaved trees"],
+            "pixels": [500, 300],
+            "best_f1": [0.8, 0.6],
+            "threshold": [0.1, -0.05],
+            "curve_scores": [np.array([0.0, 0.2]), np.array([-0.1, 0.1])],
+            "curve_probabilities": [np.array([0.0, 1.0]), np.array([0.2, 0.9])],
+        }
+    )
+
+    labels: ReleaseLabels = build_release_labels(
+        classes=classes, label_sets={"crops": label_set, "land-cover": label_set}
+    )
+
+    assert [label_class.key for label_class in labels.classes] == [
+        "crops:1",
+        "land-cover:B311",
+    ]
+    assert [label_set.id for label_set in labels.label_sets] == ["crops", "land-cover"]
 
 
 def test_area_statistics_file_holds_the_mean_and_then_the_covariance(
