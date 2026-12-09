@@ -18,6 +18,7 @@
   "approximation_error_90-99": 0.0339564085,
   "approximation_error_99-99.9": 0.044780191,
   "approximation_error_99.9-100": 0.0461723022,
+  "explained_variance": 0.9324216205,
   "hnsw_agreement": 1.0,
   "scan_error_0-50": 0.0122646512,
   "scan_error_50-90": 0.0365284346,
