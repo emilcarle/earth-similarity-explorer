@@ -10,9 +10,6 @@ from earth_similarity_explorer.pipeline.scoring import (
     get_best_f1,
     get_best_model,
     get_class_answers,
-    get_class_ratios,
-    get_class_retrieval_interval,
-    get_class_retrieval_score,
     get_precision_recall,
     get_rarity_bands,
     get_relative_error,
@@ -129,49 +126,6 @@ def test_relative_error_weighs_each_band_by_the_scan_error() -> None:
 
     # (0.5 + 0.55) / 2 against (1 + 0.5) / 2
     np.testing.assert_allclose(actual=[common, rare], desired=[0.525, 0.75])
-
-
-def test_class_retrieval_caps_each_class_at_one() -> None:
-    """A class where the model beats the raw search counts as 1 and no more."""
-    # Bogs: raw mean 0.3, model mean 0.4, a ratio of 1.33. Ponds: 0.5 and 0.25, a ratio
-    # of 0.5
-    class_scores: pd.DataFrame = pd.DataFrame(
-        data={
-            "class_name": ["bogs", "bogs", "ponds"],
-            "raw_best_f1": [0.2, 0.4, 0.5],
-            "model_best_f1": [0.3, 0.5, 0.25],
-        }
-    )
-
-    class_ratios: pd.Series = get_class_ratios(class_scores=class_scores)
-    class_retrieval: float = get_class_retrieval_score(class_scores=class_scores)
-
-    assert class_ratios.to_dict() == pytest.approx(expected={"bogs": 1, "ponds": 0.5})
-    # (1 + 0.5) / 2, where 1.33 would give 0.92 without the cap
-    assert class_retrieval == pytest.approx(expected=0.75)
-
-
-def test_bootstrap_keeps_every_class_in_each_resample() -> None:
-    """Resampling within classes keeps every class, so equal scores give no spread."""
-    # Bogs have a ratio of 0.5 on both queries and ponds 1 on their only query, so
-    # C = 0.75
-    class_scores: pd.DataFrame = pd.DataFrame(
-        data={
-            "class_name": ["bogs", "bogs", "ponds"],
-            "raw_best_f1": [0.4, 0.4, 0.5],
-            "model_best_f1": [0.2, 0.2, 0.5],
-        }
-    )
-
-    interval: tuple[float, float] = get_class_retrieval_interval(
-        class_scores=class_scores,
-        resamples=50,
-        confidence=0.95,
-        rng=np.random.default_rng(seed=0),
-    )
-
-    # A resample across all queries would sometimes drop ponds and move C
-    assert interval == pytest.approx(expected=(0.75, 0.75))
 
 
 def test_class_answers_score_each_query_against_its_own_class() -> None:

@@ -36,8 +36,6 @@ evaluation:
   max_queries_per_polygon: 3                       # Most queries from one polygon
   band_percentiles: [0, 50, 90, 99, 99.9, 100]     # Edges of the rarity bands as percentiles of the evaluation pixels' rarity
   score_bins: 16384                                # Bins of the scores from -1 to 1, so tied codebook scores share a bin
-  bootstrap_resamples: 1000                        # Resamples of the queries for the confidence intervals
-  confidence: 0.95                                 # Level of the confidence intervals
 
 # Search
 signature:

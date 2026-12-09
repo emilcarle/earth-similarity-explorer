@@ -32,8 +32,6 @@ VALID_PARAMS: dict[str, Any] = {
         "max_queries_per_polygon": 3,
         "band_percentiles": [0, 50, 90, 100],
         "score_bins": 1024,
-        "bootstrap_resamples": 100,
-        "confidence": 0.95,
     },
     "signature": {"alpha": 0.003},
 }

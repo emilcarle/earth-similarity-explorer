@@ -95,7 +95,7 @@ stages:
   training:
     foreach: ${areas}
     do:
-      desc: Train one two-stage codebook per split and sample pool (the sweep) and score each by its approximation error and its class retrieval
+      desc: Train one two-stage codebook per split and sample pool (the sweep) and score each by its approximation error
       cmd: uv run python -m earth_similarity_explorer.pipeline.stages.training ${item}
       deps:
         - src/earth_similarity_explorer/pipeline/stages/training.py
@@ -107,18 +107,14 @@ stages:
         - src/earth_similarity_explorer/pipeline/params.py
         # For the area's overrides of the parameters
         - inputs/areas/${item}.yaml
-        # The evaluation pixels and sample pools, and the benchmark's queries and labels
+        # The evaluation pixels and sample pools
         - data/samples/${item}
-        - data/benchmark/${item}
       params:
         - sample.points_per_code
         - sample.alphas
         - sweep
         # The rarity bands that the approximation error is averaged over
         - evaluation.band_percentiles
-        - evaluation.score_bins
-        - evaluation.bootstrap_resamples
-        - evaluation.confidence
         - src/earth_similarity_explorer/settings.py:
             - TRAINING_SEED
             - STAGE1_CANDIDATES
@@ -126,7 +122,6 @@ stages:
             - EXPORT_INT8_NODATA
       outs:
         - data/training/${item}/codebooks
-        - data/training/${item}/class_scores.parquet
         # Every run's k-means error per stage and iteration, kept in git like runs.csv
         - data/training/${item}/kmeans_errors.csv:
             cache: false

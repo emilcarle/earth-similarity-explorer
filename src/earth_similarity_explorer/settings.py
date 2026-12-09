@@ -36,13 +36,12 @@ BENCHMARK_DIR: Path = DATA_DIR / "benchmark"
 CLASS_QUERIES_FILE: str = "class_queries.parquet"
 CLASS_LABELS_FILE: str = "class_labels.parquet"
 # The training stage writes the table of all runs (a DVC plots file), every run's
-# k-means error at every iteration of both stages, every run's codebook named after the
-# run, and every run's answer to every class query
+# k-means error at every iteration of both stages, and every run's codebook named after
+# the run
 TRAINING_DIR: Path = DATA_DIR / "training"
 RUNS_FILE: str = "runs.csv"
 KMEANS_ERRORS_FILE: str = "kmeans_errors.csv"
 RUN_CODEBOOKS_DIR: str = "codebooks"
-CLASS_SCORES_FILE: str = "class_scores.parquet"
 # The assignment stage writes every pixel's two codes as a raster, the winning codebook
 # as one table per stage whose row number is the code's ID, and the area statistics
 CODEBOOK_DIR: Path = DATA_DIR / "codebook"
@@ -140,8 +139,7 @@ INVERSE_LENGTH_BYTE_MAX: int = 255
 AREA_NAME_MAX_LENGTH: int = 100
 # Seeds of the stages that draw at random, so a rerun gives the same outputs. Sampling
 # draws the evaluation pixels, the pilot, the scan codes and the sample pools, the
-# benchmark draws the queries, and training trains k-means and draws the bootstrap
-# resamples.
+# benchmark draws the queries, and training trains k-means.
 SAMPLING_SEED: int = 0
 BENCHMARK_SEED: int = 0
 TRAINING_SEED: int = 0

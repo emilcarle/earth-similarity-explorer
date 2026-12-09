@@ -3,8 +3,7 @@
 get_approximation_errors and get_relative_error measure how far the approximations of
 the evaluation pixels lie from the pixels in each rarity band. get_class_answers
 measures how well a search from each class query retrieves the pixels of the query's
-class. get_class_retrieval_score compares the answers of the model with the answers of
-the raw search. get_best_model chooses the winner among the runs of a sweep.
+class. get_best_model chooses the winner among the runs of a sweep.
 
 Terms:
     raw search: A search that compares the query with each pixel's own unit vector.
@@ -22,9 +21,6 @@ Terms:
         codebook.
     winner: The run with the lowest relative error. Of several tied runs, the first
         listed wins.
-    class retrieval score C: The mean over the classes of the model's best F1 divided by
-        the raw search's best F1. Each class's ratio is capped at 1. A score of 1 means
-        that the model finds every class as well as the raw search.
 
 Terms of the codebook are defined in pipeline.codebook, those of the sampling in
 pipeline.stages.sampling and those of the sweep in pipeline.stages.training.
@@ -274,76 +270,3 @@ def get_best_model(runs: pd.DataFrame) -> pd.Series:
     """
     # argmin gives the position of the first lowest error
     return runs.iloc[int(runs["relative_approximation_error"].to_numpy().argmin())]
-
-
-# CLASS RETRIEVAL SCORE
-def get_class_ratios(class_scores: pd.DataFrame) -> pd.Series:
-    """Return how well the model finds each class compared with the raw search.
-
-    A class's ratio is the model's mean best F1 over the class's queries divided by the
-    raw search's mean best F1. A ratio above 1 is capped at 1.
-
-    Args:
-        class_scores: Table with one row per class query and at least the columns
-            class_name (str), raw_best_f1 and model_best_f1 (float64).
-
-    Returns:
-        Ratio of each class from 0 to 1 (float Series indexed by class name).
-    """
-    # Average the best F1 of the raw search and of the model over each class's queries
-    class_means: pd.DataFrame = class_scores.groupby(by="class_name")[
-        ["raw_best_f1", "model_best_f1"]
-    ].mean()
-    # Divide the model's by the raw search's, capped at 1
-    return (class_means["model_best_f1"] / class_means["raw_best_f1"]).clip(upper=1)
-
-
-def get_class_retrieval_score(class_scores: pd.DataFrame) -> float:
-    """Return the class retrieval score C of a model.
-
-    Args:
-        class_scores: Table with one row per class query and at least the columns
-            class_name (str), raw_best_f1 and model_best_f1 (float64).
-
-    Returns:
-        C from 0 to 1.
-    """
-    return float(get_class_ratios(class_scores=class_scores).mean())
-
-
-def get_class_retrieval_interval(
-    class_scores: pd.DataFrame,
-    resamples: int,
-    confidence: float,
-    rng: np.random.Generator,
-) -> tuple[float, float]:
-    """Return the range that C would likely fall in if other queries had been drawn.
-
-    Each resample draws the queries of every class again with replacement and keeps each
-    class's number of queries. The interval holds the middle share of the resampled
-    scores that the confidence asks for (a bootstrap confidence interval).
-
-    Args:
-        class_scores: Table with one row per class query and at least the columns
-            class_name (str), raw_best_f1 and model_best_f1 (float64).
-        resamples: Number of resamples.
-        confidence: Share of the resampled scores inside the interval (0 to 1).
-        rng: Random generator that draws the resamples (numpy Generator).
-
-    Returns:
-        class_retrieval_low: Lower end of the interval.
-        class_retrieval_high: Upper end of the interval.
-    """
-    # Calculate C on resamples that draw each class's queries again with replacement
-    resampled_scores: list[float] = [
-        get_class_retrieval_score(
-            class_scores=class_scores.groupby(by="class_name").sample(
-                frac=1, replace=True, random_state=rng
-            )
-        )
-        for _ in range(resamples)
-    ]
-    # Keep the middle share of the resampled scores that the confidence level sets
-    tail_percent: float = (1 - confidence) / 2 * 100
-    low, high = np.percentile(a=resampled_scores, q=[tail_percent, 100 - tail_percent])
-    return float(low), float(high)

@@ -171,7 +171,7 @@ class SweepParams(BaseModel):
 
 
 class EvaluationParams(BaseModel):
-    """Parameters of the class queries, the rarity bands and the bootstrap of C.
+    """Parameters of the class queries and the rarity bands.
 
     Attributes:
         max_queries_per_class: Most class queries per class.
@@ -181,9 +181,6 @@ class EvaluationParams(BaseModel):
             pixels' rarity (list of floats from 0 to 100, increasing).
         score_bins: Number of equal bins from -1 to 1 that a search's similarities are
             counted in.
-        bootstrap_resamples: Number of resamples of the queries for the confidence
-            intervals.
-        confidence: Level of the confidence intervals (0 to 1).
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -192,8 +189,6 @@ class EvaluationParams(BaseModel):
     max_queries_per_polygon: PositiveInt
     band_percentiles: IncreasingList[float]
     score_bins: PositiveInt
-    bootstrap_resamples: PositiveInt
-    confidence: float = Field(gt=0, lt=1)
 
     @field_validator("band_percentiles")
     @classmethod
