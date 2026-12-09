@@ -1,8 +1,8 @@
 """Release metadata and the signature, which both the pipeline and the API use.
 
 A release holds the files that the search API and the web page serve for one area. These
-are the metadata as a JSON file, the codebook as a binary file and the code tiles as PNG
-files.
+are the metadata as a JSON file, the codebook, the area statistics and the code pixel
+counts as binary files and the code tiles as PNG files.
 
 Every search ranks the area's pixels by a signature. get_signature_matrix turns the
 area's covariance into the signature matrix once per area. get_signature then finds the
@@ -36,6 +36,9 @@ Terms:
         counts more the less the area varies along it.
     signature matrix: Inverse of the area's covariance after alpha times the mean
         variance of the bands is added to the variance of every band.
+    code pixel counts: Number of the area's pixels that have each combination of packed
+        ID and inverse length byte. The pixels are those of the code tiles at one
+        pyramid level.
 
 Terms of the codebook are defined in pipeline.codebook.
 """
@@ -75,8 +78,9 @@ class ReleaseMetadata(BaseModel):
         stage1_score_bound: Score bound of the stage-1 codes.
         stage2_score_bound: Score bound of the stage-2 codes.
         signature_alpha: Alpha of the area's signature matrix.
-        size_bytes: Total size in bytes of the codebook file, the area statistics file
-            and the code tiles.
+        code_pixel_counts_level: Pyramid level whose code tiles the code pixel counts
+            come from.
+        size_bytes: Total size in bytes of the release's binary files and code tiles.
     """
 
     # Rejecting unknown fields, so a typo in a field name fails instead of being dropped
@@ -98,6 +102,7 @@ class ReleaseMetadata(BaseModel):
     stage1_score_bound: PositiveFloat
     stage2_score_bound: PositiveFloat
     signature_alpha: NonNegativeFloat
+    code_pixel_counts_level: NonNegativeInt
     size_bytes: PositiveInt
 
 

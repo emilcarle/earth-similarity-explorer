@@ -1,9 +1,9 @@
 """Thresholds of the similarity slider and the natural breaks of a search.
 
-The area's pixels are counted once per combination of codes and inverse length. For each
-search, the similarities of these combinations give a histogram of the area's pixels by
-similarity. This histogram gives the threshold at every slider position and the search's
-natural breaks.
+The release counts the area's pixels once per combination of codes and inverse length.
+For each search, the similarities of these combinations give a histogram of the area's
+pixels by similarity. This histogram gives the threshold at every slider position and
+the search's natural breaks.
 
 Terms:
     slider position: One step of the similarity slider. Position 0 stands for the whole
@@ -28,24 +28,21 @@ Terms of the release are defined in shared and those of the search in api.search
 from dataclasses import dataclass
 
 import numpy as np
+import obstore
 from obstore.store import ObjectStore
 from scipy.ndimage import gaussian_filter1d
 from scipy.signal import find_peaks
 
-from earth_similarity_explorer.api.tiles import (
-    decode_inverse_lengths,
-    read_code_tiles,
-    split_code_ids,
-)
+from earth_similarity_explorer.api.tiles import decode_inverse_lengths, split_code_ids
 from earth_similarity_explorer.settings import (
-    NO_CODE_ID,
+    CODE_PIXEL_COUNTS_DTYPE,
+    CODE_PIXEL_COUNTS_FILE,
     SLIDER_BEND_MIN_CURVATURE,
     SLIDER_BEND_SMOOTHING_BINS,
     SLIDER_BREAK_BINS,
     SLIDER_BREAK_MAX_SHARE,
     SLIDER_BREAK_MIN_GAP,
     SLIDER_HISTOGRAM_BINS,
-    SLIDER_MAX_TILE_PIXELS,
     SLIDER_MIN_SHARE,
     SLIDER_STEPS_PER_DECADE,
     SLIDER_VALLEY_MIN_DEPTH,
@@ -75,66 +72,37 @@ class PixelCounts:
     pixel_counts: np.ndarray
 
 
-def choose_slider_level(metadata: ReleaseMetadata) -> int:
-    """Return the finest pyramid level whose code tiles fit the slider's pixel budget.
-
-    The budget counts all pixels of a level's tiles, including those outside the area.
-    The tiles fit when they hold at most SLIDER_MAX_TILE_PIXELS pixels. If no level
-    fits, the function returns the coarsest level.
-
-    Args:
-        metadata: Metadata of the release (ReleaseMetadata).
-
-    Returns:
-        Pyramid level at which to count the area's pixels.
-    """
-    for level, tiles in enumerate(metadata.tiles):
-        # Count every pixel of the level's tiles, also those outside the area, since the
-        # area's own pixels are known only once the tiles are read
-        if len(tiles) * metadata.tile_size_px**2 <= SLIDER_MAX_TILE_PIXELS:
-            return level
-    # The coarsest level holds the whole raster in one tile, so it is within the budget
-    # unless SLIDER_MAX_TILE_PIXELS is set below one tile's pixels
-    return len(metadata.tiles) - 1
-
-
-def count_code_combinations(
-    release: ObjectStore, metadata: ReleaseMetadata, level: int
+def read_code_pixel_counts(
+    release: ObjectStore, metadata: ReleaseMetadata
 ) -> PixelCounts:
-    """Count the area's pixels in each combination of codes and inverse length.
+    """Read the area's pixels per combination from the release's code pixel counts.
 
     Args:
         release: Storage of the area's release folder (obstore ObjectStore).
         metadata: Metadata of the release (ReleaseMetadata).
-        level: Pyramid level whose code tiles are read.
 
     Returns:
         The combinations and their pixel counts (PixelCounts).
+
+    Raises:
+        ValueError: The code pixel counts file doesn't hold whole records.
     """
-    tile_keys: list[np.ndarray] = []
-    for packed_ids, inverse_length_bytes in read_code_tiles(
-        release=release, level=level, tiles=metadata.tiles[level]
-    ):
-        # Keep the pixels of the area
-        is_in_area: np.ndarray = packed_ids != NO_CODE_ID
-        # Join each pixel's packed ID and inverse length byte (8 bits) into one key,
-        # since counting single numbers is 30 times faster than counting pairs
-        tile_keys.append(packed_ids[is_in_area] << 8 | inverse_length_bytes[is_in_area])
-    # Count the pixels with each key
-    keys, pixel_counts = np.unique(
-        ar=np.concatenate(tile_keys, dtype=np.uint32), return_counts=True
+    code_pixel_counts: np.ndarray = np.frombuffer(
+        buffer=obstore.get(store=release, path=CODE_PIXEL_COUNTS_FILE).bytes(),
+        dtype=CODE_PIXEL_COUNTS_DTYPE,
     )
-    # Split the keys back into the two codes and the inverse length
+    # Split each packed ID into its two codes
     stage1_codes, stage2_codes = split_code_ids(
-        packed_ids=keys >> 8, stage2_bits=metadata.stage2_bits
+        packed_ids=code_pixel_counts["packed_id"], stage2_bits=metadata.stage2_bits
     )
     return PixelCounts(
         stage1_codes=stage1_codes,
         stage2_codes=stage2_codes,
         inverse_lengths=decode_inverse_lengths(
-            inverse_length_bytes=keys & 255, metadata=metadata
+            inverse_length_bytes=code_pixel_counts["inverse_length_byte"],
+            metadata=metadata,
         ),
-        pixel_counts=pixel_counts,
+        pixel_counts=code_pixel_counts["pixel_count"].astype(dtype=np.int64),
     )
 
 

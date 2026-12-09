@@ -27,7 +27,11 @@ export type ReleaseMetadata = {
   // A search's stage-1 and stage-2 scores lie between minus and plus these bounds
   stage1_score_bound: number;
   stage2_score_bound: number;
-  // Total size in bytes of the codebook file and the code tiles
+  // Alpha of the area's signature matrix, which only the API uses
+  signature_alpha: number;
+  // Pyramid level whose code tiles the API's code pixel counts come from
+  code_pixel_counts_level: number;
+  // Total size in bytes of the release's binary files and code tiles
   size_bytes: number;
 };
 

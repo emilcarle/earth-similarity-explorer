@@ -7,7 +7,10 @@ import pytest
 import rasterio
 from rasterio.transform import from_origin
 
+from earth_similarity_explorer.pipeline.stages import release as release_module
 from earth_similarity_explorer.pipeline.stages.release import (
+    choose_code_pixel_counts_level,
+    count_code_pixels,
     get_inverse_length_bytes,
     get_inverse_lengths,
     get_level_count,
@@ -21,6 +24,7 @@ from earth_similarity_explorer.pipeline.stages.release import (
 from earth_similarity_explorer.settings import (
     AREA_STATISTICS_BIN_FILE,
     AREA_STATISTICS_DTYPE,
+    CODE_PIXEL_COUNTS_FILE,
     CODE_TILE_SIZE_PX,
     CODE_TILES_DIR,
     CODEBOOK_BIN_FILE,
@@ -31,11 +35,34 @@ from earth_similarity_explorer.settings import (
 
 
 # HELPER FUNCTIONS
+def write_codes(path: Path, codes: np.ndarray) -> None:
+    """Write codes as a code raster of 10 m pixels with its top-left corner at (0, 0).
+
+    Args:
+        path: Path of the GeoTIFF to write (two uint16 bands with the stage-1 and the
+            stage-2 codes in EPSG:32632).
+        codes: Stage-1 and stage-2 code of each pixel (uint16 array, 2 × rows ×
+            columns).
+    """
+    with rasterio.open(
+        fp=path,
+        mode="w",
+        driver="GTiff",
+        width=codes.shape[2],
+        height=codes.shape[1],
+        count=2,
+        dtype="uint16",
+        crs="EPSG:32632",
+        transform=from_origin(west=0, north=0, xsize=10, ysize=10),
+        nodata=CODES_NODATA,
+    ) as destination:
+        destination.write(codes)
+
+
 def write_code_raster(path: Path, size: int) -> np.ndarray:
     """Write a square code raster whose pixels all have different pairs of codes.
 
-    Each pixel's stage-1 code is its row and its stage-2 code is its column. The raster
-    has 10 m pixels in EPSG:32632 and its top-left corner at (0, 0).
+    Each pixel's stage-1 code is its row and its stage-2 code is its column.
 
     Args:
         path: Path of the GeoTIFF to write (two uint16 bands with the stage-1 and the
@@ -49,19 +76,7 @@ def write_code_raster(path: Path, size: int) -> np.ndarray:
     # tells where it lies
     rows, cols = np.indices(dimensions=(size, size))
     codes: np.ndarray = np.stack(arrays=[rows, cols]).astype(dtype=np.uint16)
-    with rasterio.open(
-        fp=path,
-        mode="w",
-        driver="GTiff",
-        width=size,
-        height=size,
-        count=2,
-        dtype="uint16",
-        crs="EPSG:32632",
-        transform=from_origin(west=0, north=0, xsize=10, ysize=10),
-        nodata=CODES_NODATA,
-    ) as destination:
-        destination.write(codes)
+    write_codes(path=path, codes=codes)
     return codes
 
 
@@ -86,16 +101,17 @@ def test_codebook_file_holds_the_stage1_means_then_the_stage2_codes(
 def test_release_size_adds_up_the_binary_files_and_every_code_tile(
     tmp_path: Path,
 ) -> None:
-    """The release size is the two binary files plus the code tiles of every level."""
+    """The release size is the three binary files plus the code tiles of every level."""
     (tmp_path / CODEBOOK_BIN_FILE).write_bytes(data=bytes(100))
     (tmp_path / AREA_STATISTICS_BIN_FILE).write_bytes(data=bytes(1000))
+    (tmp_path / CODE_PIXEL_COUNTS_FILE).write_bytes(data=bytes(10000))
     for level, tile_bytes in [(0, 10), (1, 1)]:
         (tmp_path / CODE_TILES_DIR / str(level)).mkdir(parents=True)
         (tmp_path / CODE_TILES_DIR / str(level) / "0_0.png").write_bytes(
             data=bytes(tile_bytes)
         )
 
-    assert get_release_size(release_dir=tmp_path) == 1111
+    assert get_release_size(release_dir=tmp_path) == 11111
 
 
 def test_area_statistics_file_holds_the_mean_and_then_the_covariance(
@@ -219,3 +235,71 @@ def test_tile_beyond_the_raster_edge_is_outside_the_area(tmp_path: Path) -> None
     )
     assert np.all(tile[:, inside:, :] == CODES_NODATA)
     assert np.all(tile[:, :, inside:] == CODES_NODATA)
+
+
+@pytest.mark.parametrize(
+    argnames=("max_tile_pixels", "expected_level"),
+    argvalues=[
+        # The full-resolution tiles fit exactly
+        (4 * CODE_TILE_SIZE_PX**2, 0),
+        (4 * CODE_TILE_SIZE_PX**2 - 1, 1),
+        (2 * CODE_TILE_SIZE_PX**2, 1),
+        (2 * CODE_TILE_SIZE_PX**2 - 1, 2),
+        # Below the coarsest level's single tile the coarsest level is still counted
+        (1, 2),
+    ],
+)
+def test_counts_level_is_the_finest_whose_tiles_fit_the_budget(
+    max_tile_pixels: int, expected_level: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The finest level whose tiles fit the budget is counted or else the coarsest."""
+    monkeypatch.setattr(
+        target=release_module,
+        name="CODE_PIXEL_COUNTS_MAX_TILE_PIXELS",
+        value=max_tile_pixels,
+    )
+
+    # 4, 2 and 1 tiles on the three levels
+    level: int = choose_code_pixel_counts_level(
+        tiles=[[(0, 0), (1, 0), (0, 1), (1, 1)], [(0, 0), (1, 0)], [(0, 0)]]
+    )
+
+    assert level == expected_level
+
+
+def test_code_pixel_counts_count_the_area_pixels_per_packed_id_and_byte(
+    tmp_path: Path,
+) -> None:
+    """Pixels inside the area are counted per packed ID and inverse length byte."""
+    # A raster of 2 × 3 pixels with one pixel outside the area. The pair (0, 1) lies on
+    # 3 pixels and the pair (2, 0) on 2.
+    write_codes(
+        path=tmp_path / "codes.tif",
+        codes=np.array(
+            object=[[[0, 0, 2], [0, CODES_NODATA, 2]], [[1, 1, 0], [1, 0, 0]]],
+            dtype=np.uint16,
+        ),
+    )
+    # The pair (0, 1) has the largest inverse length and the pair (2, 0) the smallest
+    inverse_lengths: np.ndarray = np.full(shape=(3, 2), fill_value=1.5)
+    inverse_lengths[0, 1] = 2.0
+    inverse_lengths[2, 0] = 1.0
+
+    code_pixel_counts: np.ndarray = count_code_pixels(
+        codes_path=tmp_path / "codes.tif",
+        level=0,
+        tiles=[(0, 0)],
+        stage2_bits=1,
+        inverse_lengths=inverse_lengths,
+        inverse_length_min=1.0,
+        inverse_length_max=2.0,
+    )
+
+    # The packed IDs of (0, 1) and (2, 0) with one stage-2 bit are 1 and 4
+    np.testing.assert_array_equal(actual=code_pixel_counts["packed_id"], desired=[1, 4])
+    np.testing.assert_array_equal(
+        actual=code_pixel_counts["inverse_length_byte"], desired=[255, 0]
+    )
+    np.testing.assert_array_equal(
+        actual=code_pixel_counts["pixel_count"], desired=[3, 2]
+    )

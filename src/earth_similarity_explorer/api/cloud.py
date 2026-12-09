@@ -104,6 +104,46 @@ def count_code_pairs(
 
 
 # PCA
+def get_cloud_axes(
+    covariance: np.ndarray, reference_axes: np.ndarray | None = None
+) -> tuple[np.ndarray, np.ndarray]:
+    """Find the three principal axes of a covariance and the variance along each.
+
+    The sign of each axis is set in one of two ways. With reference axes, each axis
+    points the same way as the reference axis of the same rank. Without them, the
+    largest component of each axis is positive.
+
+    Args:
+        covariance: Covariance between the bands of some pixels (float64 array, 64 ×
+            64).
+        reference_axes: Axes for the found axes to point along (float64 array, 3 × 64).
+            None leaves the sign of each axis to its largest component.
+
+    Returns:
+        axes: The three principal axes as unit vectors in rows, the largest first
+            (float64 array, 3 × 64).
+        explained_variance: Share of the total variance along each axis (float64 array,
+            3).
+    """
+    # Calculate the eigenvectors and their variances
+    variances, eigenvectors = np.linalg.eigh(a=covariance)
+    # Keep the three eigenvectors with the highest variance
+    axes: np.ndarray = eigenvectors[:, :-4:-1].T
+    # Calculate the explained variance captured by the first three principal components
+    explained_variance: np.ndarray = variances[:-4:-1] / variances.sum()
+
+    # Without reference axes, the largest value of each axis sets its positive direction
+    if reference_axes is None:
+        signed_by: np.ndarray = axes[np.arange(3), np.argmax(a=np.abs(axes), axis=1)]
+    # With reference axes, follow their orientation, so the clouds of different
+    # selections don't appear mirrored
+    else:
+        signed_by = np.vecdot(axes, reference_axes)
+    # Multiply each axis whose chosen value is negative by −1 to flip it
+    signs: np.ndarray = np.where(signed_by < 0, -1.0, 1.0)
+    return axes * signs[:, None], explained_variance
+
+
 def fit_pca(
     stage1_means: np.ndarray,
     stage2_codes: np.ndarray,
@@ -114,11 +154,8 @@ def fit_pca(
 
     Each code pair counts by its number of pixels. For a selection of more than
     CLOUD_FIT_SAMPLE_SIZE pixels, the fit uses a random sample of that many pixels drawn
-    with a fixed seed. Each drawn pair then counts by its number of draws.
-
-    The sign of each axis is set in one of two ways. With reference axes, each axis
-    points the same way as the reference axis of the same rank. Without them, the
-    largest component of each axis is positive.
+    with a fixed seed. Each drawn pair then counts by its number of draws. The axes are
+    signed as get_cloud_axes describes.
 
     Args:
         stage1_means: Stage-1 means (float32 array, K1 × 64).
@@ -160,25 +197,11 @@ def fit_pca(
     covariance: np.ndarray = np.cov(
         m=vectors, rowvar=False, aweights=weights, bias=True
     )
-    # Calculate the eigenvectors and their variances
-    variances, eigenvectors = np.linalg.eigh(a=covariance)
-    # Keep the three eigenvectors with the highest variance
-    axes: np.ndarray = eigenvectors[:, :-4:-1].T
-    # Calculate the explained variance captured by the first three principal components
-    explained_variance: np.ndarray = variances[:-4:-1] / variances.sum()
-
-    # Without reference axes, the largest value of each axis sets its positive direction
-    if reference_axes is None:
-        signed_by: np.ndarray = axes[np.arange(3), np.argmax(a=np.abs(axes), axis=1)]
-    # With reference axes, follow their orientation, so the clouds of different
-    # selections don't appear mirrored
-    else:
-        signed_by = np.vecdot(axes, reference_axes)
-    # Multiply each axis whose chosen value is negative by −1 to flip it
-    signs: np.ndarray = np.where(signed_by < 0, -1.0, 1.0)
-    return PCA(
-        mean=mean, axes=axes * signs[:, None], explained_variance=explained_variance
+    # Find the three principal axes, signed along the reference axes if there are any
+    axes, explained_variance = get_cloud_axes(
+        covariance=covariance, reference_axes=reference_axes
     )
+    return PCA(mean=mean, axes=axes, explained_variance=explained_variance)
 
 
 # POSITIONS

@@ -310,6 +310,46 @@ def test_inverse_length_byte_matches_the_approximation(
     assert differences.max() <= byte_step / 2 + 1e-6
 
 
+def test_code_pixel_counts_count_the_pixels_of_their_level(loaded: LoadedArea) -> None:
+    """The API's code pixel counts are those of the code tiles at their level."""
+    metadata: ReleaseMetadata = loaded.metadata
+    level: int = metadata.code_pixel_counts_level
+    # Keep the packed ID and the inverse length byte of each pixel inside the area
+    tile_ids: list[np.ndarray] = []
+    tile_bytes: list[np.ndarray] = []
+    for packed_ids, inverse_length_bytes in read_code_tiles(
+        release=loaded.release, level=level, tiles=metadata.tiles[level]
+    ):
+        is_in_area: np.ndarray = packed_ids != NO_CODE_ID
+        tile_ids.append(packed_ids[is_in_area])
+        tile_bytes.append(inverse_length_bytes[is_in_area])
+    # Count the pixels of each different packed ID and byte, sorted by ID and then byte
+    combinations, pixel_counts = np.unique(
+        ar=np.stack(arrays=[np.concatenate(tile_ids), np.concatenate(tile_bytes)]),
+        axis=1,
+        return_counts=True,
+    )
+    stage1_codes, stage2_codes = split_code_ids(
+        packed_ids=combinations[0], stage2_bits=metadata.stage2_bits
+    )
+
+    np.testing.assert_array_equal(
+        actual=loaded.combinations.stage1_codes, desired=stage1_codes
+    )
+    np.testing.assert_array_equal(
+        actual=loaded.combinations.stage2_codes, desired=stage2_codes
+    )
+    np.testing.assert_array_equal(
+        actual=loaded.combinations.inverse_lengths,
+        desired=decode_inverse_lengths(
+            inverse_length_bytes=combinations[1], metadata=metadata
+        ),
+    )
+    np.testing.assert_array_equal(
+        actual=loaded.combinations.pixel_counts, desired=pixel_counts
+    )
+
+
 def test_click_scores_follow_the_codebook(
     client: TestClient, loaded: LoadedArea, pixels: AreaPixels
 ) -> None:
