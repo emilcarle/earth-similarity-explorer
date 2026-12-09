@@ -232,9 +232,13 @@ stages:
       cmd: uv run python -m earth_similarity_explorer.pipeline.stages.release ${item}
       deps:
         - src/earth_similarity_explorer/pipeline/stages/release.py
+        - src/earth_similarity_explorer/pipeline/label_sets.py
         - src/earth_similarity_explorer/shared.py
         - src/earth_similarity_explorer/pipeline/config.py
         - src/earth_similarity_explorer/pipeline/params.py
+        # For the area's label sets, whose YAML files describe each source
+        - inputs/areas/${item}.yaml
+        - inputs/labels/${item}
         # The assignment stage's code raster, codebook and area statistics
         - data/codebook/${item}/codes.tif
         - data/codebook/${item}/stage1_codes.parquet
@@ -242,11 +246,14 @@ stages:
         - data/codebook/${item}/area_statistics.npz
         # The evaluation stage's metrics, for the winner's split of the ID bits
         - data/evaluation/${item}/metrics.json
+        # The labels stage's class table
+        - data/labels/${item}/classes.parquet
       params:
         - signature.alpha
         - src/earth_similarity_explorer/settings.py:
             - CODEBOOK_DTYPE
             - AREA_STATISTICS_DTYPE
+            - CLASS_MEANS_DTYPE
             - CODE_PIXEL_COUNTS_DTYPE
             - CODE_PIXEL_COUNTS_MAX_TILE_PIXELS
             - CODE_TILE_SIZE_PX

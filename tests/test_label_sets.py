@@ -39,6 +39,7 @@ def build_label_set(file: str, class_column: str, codes: list[int | str]) -> Lab
         The label set (LabelSet).
     """
     return LabelSet(
+        name="Test",
         source="Test map",
         producer="Test producer",
         reference_year=2024,

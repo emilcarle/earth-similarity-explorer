@@ -1,12 +1,14 @@
 """The release stage that writes the files that the search API and web page serve.
 
 The stage turns the winning codebook, the code raster and the area statistics of the
-assignment stage into a release. It writes the codebook, the area statistics and the
-code pixel counts as one binary file each, the code tiles of every pyramid level as PNGs
-and the release metadata as JSON.
+assignment stage and the classes of the labels stage into a release. It writes the
+codebook, the area statistics, the code pixel counts and the class means as one binary
+file each, the code tiles of every pyramid level as PNGs, and the labels and the release
+metadata as JSON.
 
-Terms of the release are defined in shared, those of the codebook in pipeline.codebook
-and those of the code grid in pipeline.stages.assignment.
+Terms of the release are defined in shared, those of the codebook in pipeline.codebook,
+those of the code grid in pipeline.stages.assignment, those of the label sets in
+pipeline.label_sets and those of the classes in pipeline.stages.labels.
 
 Run from the project root with
     uv run python -m earth_similarity_explorer.pipeline.stages.release <area id>
@@ -27,11 +29,15 @@ from rasterio.enums import Resampling
 from rasterio.windows import Window
 
 from earth_similarity_explorer.pipeline.config import load_area_from_command_line
+from earth_similarity_explorer.pipeline.label_sets import LabelSet, load_label_set
 from earth_similarity_explorer.pipeline.params import Params, load_params
 from earth_similarity_explorer.settings import (
     AREA_STATISTICS_BIN_FILE,
     AREA_STATISTICS_DTYPE,
     AREA_STATISTICS_FILE,
+    CLASS_MEANS_BIN_FILE,
+    CLASS_MEANS_DTYPE,
+    CLASSES_FILE,
     CODE_PIXEL_COUNTS_DTYPE,
     CODE_PIXEL_COUNTS_FILE,
     CODE_PIXEL_COUNTS_MAX_TILE_PIXELS,
@@ -45,14 +51,21 @@ from earth_similarity_explorer.settings import (
     EMBEDDING_BANDS,
     EVALUATION_DIR,
     INVERSE_LENGTH_BYTE_MAX,
+    LABELS_DIR,
     METRICS_FILE,
     NO_CODE_ID,
     RELEASE_DIR,
+    RELEASE_LABELS_FILE,
     RELEASE_METADATA_FILE,
     STAGE1_CODES_FILE,
     STAGE2_CODES_FILE,
 )
-from earth_similarity_explorer.shared import ReleaseMetadata
+from earth_similarity_explorer.shared import (
+    ReleaseClass,
+    ReleaseLabels,
+    ReleaseLabelSet,
+    ReleaseMetadata,
+)
 
 
 # METADATA
@@ -87,7 +100,7 @@ def build_metadata(
         signature_alpha: Alpha of the area's signature matrix.
         code_pixel_counts_level: Pyramid level whose code tiles the code pixel counts
             come from.
-        size_bytes: Total size in bytes of the release's binary files and code tiles.
+        size_bytes: Total size in bytes of the release's files except the metadata file.
 
     Returns:
         The release metadata (ReleaseMetadata).
@@ -116,7 +129,7 @@ def build_metadata(
 
 
 def get_release_size(release_dir: Path) -> int:
-    """Add up the sizes of a release's binary files and code tiles.
+    """Add up the sizes of a release's files except the metadata file.
 
     Args:
         release_dir: Folder of the release.
@@ -124,19 +137,11 @@ def get_release_size(release_dir: Path) -> int:
     Returns:
         Total size of these files in bytes.
     """
-    binary_bytes: int = sum(
-        (release_dir / file).stat().st_size
-        for file in [
-            CODEBOOK_BIN_FILE,
-            AREA_STATISTICS_BIN_FILE,
-            CODE_PIXEL_COUNTS_FILE,
-        ]
-    )
-    tile_bytes: int = sum(
+    return sum(
         path.stat().st_size
-        for path in (release_dir / CODE_TILES_DIR).rglob(pattern="*.png")
+        for path in release_dir.rglob(pattern="*")
+        if path.is_file() and path.name != RELEASE_METADATA_FILE
     )
-    return binary_bytes + tile_bytes
 
 
 # CODEBOOK
@@ -172,6 +177,53 @@ def write_area_statistics(
     # Stack the mean above the covariance (65 × 64) and write their bytes
     statistics: np.ndarray = np.vstack([area_mean, covariance])
     path.write_bytes(data=statistics.astype(dtype=AREA_STATISTICS_DTYPE).tobytes())
+
+
+# LABELS
+def build_release_labels(
+    classes: pd.DataFrame, label_sets: dict[str, LabelSet]
+) -> ReleaseLabels:
+    """Describe the area's label sets and classes for the release's labels file.
+
+    Args:
+        classes: The class table of the labels stage, one row per class in class ID
+            order. The columns used are label_set, code and name (str), pixels (int64),
+            best_f1 and threshold (float64), and curve_scores and curve_probabilities
+            (arrays of float64).
+        label_sets: The area's label sets in the order of the area config, keyed by
+            their id (dict of str to LabelSet).
+
+    Returns:
+        The release's labels (ReleaseLabels).
+    """
+    return ReleaseLabels(
+        label_sets=[
+            ReleaseLabelSet(
+                id=label_set_id,
+                name=label_set.name,
+                source=label_set.source,
+                producer=label_set.producer,
+                url=label_set.url,
+                license=label_set.license,
+                attribution=label_set.attribution,
+                changes=label_set.changes,
+            )
+            for label_set_id, label_set in label_sets.items()
+        ],
+        classes=[
+            ReleaseClass(
+                key=f"{row['label_set']}:{row['code']}",
+                label_set=row["label_set"],
+                name=row["name"],
+                pixels=row["pixels"],
+                best_f1=row["best_f1"],
+                threshold=row["threshold"],
+                curve_scores=row["curve_scores"].tolist(),
+                curve_probabilities=row["curve_probabilities"].tolist(),
+            )
+            for row in classes.to_dict(orient="records")
+        ],
+    )
 
 
 # SCORES
@@ -485,10 +537,11 @@ def main() -> None:
     """Write the release of the area named on the command line.
 
     The stage reads the winner's code tables, code raster and area statistics from the
-    area's codebook folder, the winner's split from the area's metrics, and the
-    signature's alpha from params.yaml. It
-    writes the codebook, the area statistics, the code tiles of every pyramid level, the
-    code pixel counts and the release metadata to the area's release folder.
+    area's codebook folder, the winner's split from the area's metrics, the class table
+    from the area's labels folder, the label sets that the area config names, and the
+    signature's alpha from params.yaml. It writes the codebook, the area statistics, the
+    labels, the class means, the code tiles of every pyramid level, the code pixel
+    counts and the release metadata to the area's release folder.
     """
     # Read the area config from the command line
     config, _ = load_area_from_command_line(
@@ -526,6 +579,21 @@ def main() -> None:
             covariance=area_statistics["covariance"],
             path=out_dir / AREA_STATISTICS_BIN_FILE,
         )
+
+    # Write the label sets and classes as JSON. The label sets are named by their YAML
+    # file, as in the labels stage
+    classes: pd.DataFrame = pd.read_parquet(path=LABELS_DIR / config.id / CLASSES_FILE)
+    labels: ReleaseLabels = build_release_labels(
+        classes=classes,
+        label_sets={path.stem: load_label_set(path=path) for path in config.labels},
+    )
+    (out_dir / RELEASE_LABELS_FILE).write_text(
+        data=labels.model_dump_json(), encoding="utf-8"
+    )
+    # Write the class means in class ID order (classes × 64)
+    (out_dir / CLASS_MEANS_BIN_FILE).write_bytes(
+        data=classes[EMBEDDING_BANDS].to_numpy(dtype=CLASS_MEANS_DTYPE).tobytes()
+    )
 
     # Calculate the inverse length of every code pair. Its smallest and largest value
     # set the range of the code tiles' alpha byte
@@ -584,8 +652,9 @@ def main() -> None:
     )
     print(
         f"Wrote the metadata, a codebook of {metadata.stage1_codes} stage-1 and "
-        f"{metadata.stage2_codes} stage-2 codes and {sum(map(len, tiles))} code tiles "
-        f"on {level_count} levels to {out_dir}, {metadata.size_bytes / 1e6:.0f} MB in all",
+        f"{metadata.stage2_codes} stage-2 codes, {len(labels.classes)} classes and "
+        f"{sum(map(len, tiles))} code tiles on {level_count} levels to {out_dir}, "
+        f"{metadata.size_bytes / 1e6:.0f} MB in all",
         flush=True,
     )
 
