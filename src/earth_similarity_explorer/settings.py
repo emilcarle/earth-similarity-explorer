@@ -234,6 +234,12 @@ CLASS_MARK_MIN_GAIN: float = 0.25
 # The slider's thresholds come from a histogram of the area's similarities with this
 # many bins
 SLIDER_HISTOGRAM_BINS: int = 65_536
+# The information on a pixel lists this many of its most probable classes
+PIXEL_INFO_CLASS_COUNT: int = 10
+# An answer to a GET whose URL names the release never changes, since a published
+# release never changes. Browsers and CloudFront may keep it for a year without asking
+# again.
+IMMUTABLE_CACHE_CONTROL: str = "public, max-age=31536000, immutable"
 
 
 # VALUES SHARED WITH THE WEB PAGE
@@ -256,19 +262,25 @@ SCORE_LEVEL_MAX: int = SHARED_SETTINGS["SCORE_LEVEL_MAX"]
 # drawing.
 SELECTION_MAX_POLYGONS: int = SHARED_SETTINGS["SELECTION_MAX_POLYGONS"]
 SELECTION_MAX_VERTICES: int = SHARED_SETTINGS["SELECTION_MAX_VERTICES"]
+# A selection holds at most this many clicked cells, so merging them stays within a few
+# tenths of a second. It holds at most this many similar parts and class parts
+# together, since each of them is a search over the area's code pixel counts.
+SELECTION_MAX_CELLS: int = SHARED_SETTINGS["SELECTION_MAX_CELLS"]
+SELECTION_MAX_HIGHLIGHTS: int = SHARED_SETTINGS["SELECTION_MAX_HIGHLIGHTS"]
 # The slider's positions stand for shares of the area on a log scale, from the whole
 # area down to SLIDER_MIN_SHARE in SLIDER_STEPS_PER_DECADE steps per factor of ten. The
 # API sends one threshold per position and the page picks them by position.
 SLIDER_MIN_SHARE: float = SHARED_SETTINGS["SLIDER_MIN_SHARE"]
 SLIDER_STEPS_PER_DECADE: int = SHARED_SETTINGS["SLIDER_STEPS_PER_DECADE"]
 # Response headers that name the pyramid level a selection was read at, the class marks
-# of a search, the query of a search, the share of a
-# selection's variance along each of its cloud's three axes, the cloud's centre along
-# them, and the page's similarity per unit along a query's axis (lists separated by
-# commas)
+# of a search, the query of a search, the threshold of a class's own search, the share
+# of a selection's variance along each of its cloud's three axes, the cloud's centre
+# along them, and the page's similarity per unit along a query's axis (lists separated
+# by commas)
 SELECTION_LEVEL_HEADER: str = SHARED_SETTINGS["SELECTION_LEVEL_HEADER"]
 SLIDER_MARKS_HEADER: str = SHARED_SETTINGS["SLIDER_MARKS_HEADER"]
 QUERY_HEADER: str = SHARED_SETTINGS["QUERY_HEADER"]
+CLASS_THRESHOLD_HEADER: str = SHARED_SETTINGS["CLASS_THRESHOLD_HEADER"]
 CLOUD_EXPLAINED_VARIANCE_HEADER: str = SHARED_SETTINGS[
     "CLOUD_EXPLAINED_VARIANCE_HEADER"
 ]

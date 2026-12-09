@@ -11,6 +11,7 @@ import {
   findSelectionParts,
   getRingArea,
   getViewRing,
+  listCells,
   type Polygon,
   type Ring,
   traceCellPolygons,
@@ -68,9 +69,9 @@ test("drawn polygons reach the API closed and in UTM metres", () => {
     ],
   ];
 
-  const { selection } = buildSelection(rings, [], metadata);
+  const { polygons } = buildSelection(rings, [], metadata);
 
-  expect(selection).toEqual({
+  expect(polygons).toEqual({
     type: "MultiPolygon",
     coordinates: [
       [
@@ -91,6 +92,20 @@ test("drawn polygons reach the API closed and in UTM metres", () => {
       ],
     ],
   });
+});
+
+test("clicked cells are listed as level, column and row on their level's grid", () => {
+  // Cell 6 at level 0 lies in column 2 of row 1. Level 1 has 2 × 2 cells, so its cell
+  // 3 lies in column 1 of row 1.
+  const cells: Cells = new Map([
+    [0, new Map([[6, 0]])],
+    [1, new Map([[3, 1]])],
+  ]);
+
+  expect(listCells(cells, createMetadata())).toEqual([
+    [0, 2, 1],
+    [1, 1, 1],
+  ]);
 });
 
 test("groups of selected cells beyond the API's polygon cap are dropped, the smallest first", () => {
@@ -118,14 +133,14 @@ test("groups of selected cells beyond the API's polygon cap are dropped, the sma
     ],
   ];
 
-  const { selection, droppedParts } = buildSelection(
+  const { polygons, droppedParts } = buildSelection(
     rings,
     [small, large],
     createMetadata(),
   );
 
-  expect(selection.coordinates).toHaveLength(SELECTION_MAX_POLYGONS);
-  expect(selection.coordinates.at(-1)?.[0]).toHaveLength(large[0].length + 1);
+  expect(polygons.coordinates).toHaveLength(SELECTION_MAX_POLYGONS);
+  expect(polygons.coordinates.at(-1)?.[0]).toHaveLength(large[0].length + 1);
   expect(droppedParts).toBe(1);
 });
 

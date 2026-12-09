@@ -12,7 +12,6 @@ import {
   type CloudResult,
   fetchCloud,
   fetchHighlightCloud,
-  fetchHighlightSearch,
   fetchSelectionSearch,
   type Scores,
   type SearchResult,
@@ -101,6 +100,7 @@ import {
   buildSelection,
   type Cells,
   countCellPixels,
+  countCells,
   type DrawnPolygon,
   fillRectangle,
   findCell,
@@ -111,7 +111,9 @@ import {
   getCellBounds,
   getRingBounds,
   getViewRing,
+  listCells,
   type Ring,
+  type Selection,
   type SelectionPart,
   type SimilarSelection,
   traceCellPolygons,
@@ -134,6 +136,7 @@ import {
   POLYGON_CURSOR,
   SEARCH_HINT_S,
   SELECTION_LABEL_MAX,
+  SELECTION_MAX_CELLS,
   SLIDER_GLIDE_MS,
   SLIDER_SHARE_POSITIONS,
   SMALL_SCREEN_WIDTH_PX,
@@ -1357,25 +1360,25 @@ async function main(): Promise<void> {
       clearSearch();
       return;
     }
-    const built = buildSelection(
+    // The drawn polygons stay within the API's caps while they are drawn, so none drop
+    const drawn = buildSelection(
       polygons.map(({ ring }) => ring),
-      traceAllCells(),
+      [],
       metadata,
-    );
-    if (built.droppedParts > 0) {
-      showToast(
-        `Searching from the ${built.selection.coordinates.length} largest parts of the selection`,
-      );
-    }
+    ).polygons;
+    const selection: Selection = {
+      cells: listCells(cells, metadata),
+      polygons: drawn.coordinates.length > 0 ? drawn : null,
+      similar: similar
+        ? [{ query: similar.query, threshold: similar.threshold }]
+        : [],
+      classes: [],
+    };
     const searchNumber = ++latestSearch;
     loading = "search";
     showControls();
     try {
-      const result = await fetchSelectionSearch(
-        AREA_ID,
-        built.selection,
-        metadata,
-      );
+      const result = await fetchSelectionSearch(AREA_ID, selection, metadata);
       if (searchNumber === latestSearch) {
         showScores(readyDevice, result);
       }
@@ -1470,7 +1473,18 @@ async function main(): Promise<void> {
       redrawMasks(getRingBounds([removed.ring]));
     } else {
       const index = isInArea(point) ? findCell(metadata, 0, point) : null;
-      if (index !== null && addCell(cells, metadata, 0, index, clock())) {
+      // The API reads at most SELECTION_MAX_CELLS clicked cells
+      const isFull = countCells(cells) >= SELECTION_MAX_CELLS;
+      if (index !== null && isFull) {
+        showToast(
+          `At most ${SELECTION_MAX_CELLS} clicked pixels. Draw a polygon to select more`,
+        );
+      }
+      if (
+        index !== null &&
+        !isFull &&
+        addCell(cells, metadata, 0, index, clock())
+      ) {
         writeIntoMasks(getCellBounds(metadata, 0, index));
       } else if (!replaced) {
         return false;
@@ -1552,10 +1566,14 @@ async function main(): Promise<void> {
     loading = "search";
     showControls();
     try {
-      const result = await fetchHighlightSearch(
+      const result = await fetchSelectionSearch(
         AREA_ID,
-        current.query,
-        threshold,
+        {
+          cells: [],
+          polygons: null,
+          similar: [{ query: current.query, threshold }],
+          classes: [],
+        },
         metadata,
       );
       if (searchNumber !== latestSearch) {
@@ -1744,12 +1762,12 @@ async function main(): Promise<void> {
           AREA_ID,
           cloudView === "viewCloud" && cloudShape
             ? buildSelection([cloudShape.shape.polygons[0].ring], [], metadata)
-                .selection
+                .polygons
             : buildSelection(
                 polygons.map(({ ring }) => ring),
                 traceAllCells(),
                 metadata,
-              ).selection,
+              ).polygons,
           metadata,
         );
     const request = ++latestCloud;

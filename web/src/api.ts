@@ -1,5 +1,5 @@
 import type { ReleaseMetadata } from "./release";
-import type { Selection } from "./selection";
+import type { Selection, SelectionPolygons } from "./selection";
 import {
   API_URL,
   BODY_HASH_HEADER,
@@ -143,21 +143,6 @@ export async function fetchSelectionSearch(
   };
 }
 
-/** Search an area for the codes similar to the mean of the pixels that an earlier search highlights at a threshold, across the whole area. */
-export async function fetchHighlightSearch(
-  area: string,
-  query: number[],
-  threshold: number,
-  release: ReleaseMetadata,
-): Promise<SearchResult> {
-  const response = await request(`/areas/${area}/similar/highlight`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query, threshold }),
-  });
-  return readSearchResult(response, release);
-}
-
 /** Read a cloud response, three 16-bit floats per stage-1 code and then per stage-2 code, with the explained variance and the level read from its headers. */
 export async function readCloudResult(
   response: Response,
@@ -199,7 +184,7 @@ export async function fetchHighlightCloud(
 /** Ask the API for the cloud of a selection, the position of every code from a PCA of the selected pixels. */
 export async function fetchCloud(
   area: string,
-  selection: Selection,
+  selection: SelectionPolygons,
   release: ReleaseMetadata,
 ): Promise<CloudResult> {
   const response = await request(`/areas/${area}/cloud`, {

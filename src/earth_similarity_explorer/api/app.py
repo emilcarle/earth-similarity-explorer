@@ -1,31 +1,38 @@
-"""Search API that scores an area's codes against a selection or a highlight.
+"""Search API that scores an area's codes against a selection.
 
 At start-up the API loads the pinned release of every area. It answers a selection of
-polygons or the highlight of an earlier search with the score of every code and the
-thresholds of the similarity slider. It answers a request for the cloud of a
-selection, with or without the query of a search, with the cloud position of every
-code.
+cells, polygons, similar parts and classes with the score of every code and the
+thresholds of the similarity slider. It answers a request for the cloud of a view,
+with or without the query of a search, with the cloud position of every code. It
+answers a request for a class with the score of every code in the class's
+own search, and a request for the information on a pixel with the pixel's most probable
+classes.
 
 Terms of the release are defined in shared, those of the search in api.search, those
 of the slider and the class marks in api.thresholds, those of the selection in
-api.selection and those of the cloud in api.cloud.
+api.selection, those of the cloud in api.cloud and those of the class probabilities in
+api.classes.
 
 Run from the project root with
     uv run uvicorn earth_similarity_explorer.api.app:app
 """
 
 import json
+import math
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from typing import Annotated
 
 import numpy as np
 import obstore
-from fastapi import FastAPI, HTTPException, Response, status
+from fastapi import FastAPI, HTTPException, Query, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from obstore.store import ObjectStore, from_url
 from pydantic import BaseModel, ConfigDict, Field
+from shapely.geometry.base import BaseGeometry
 
+from earth_similarity_explorer.api.classes import get_class_probabilities
 from earth_similarity_explorer.api.cloud import (
     PCA,
     CloudPositions,
@@ -43,16 +50,17 @@ from earth_similarity_explorer.api.search import (
     score_codes,
 )
 from earth_similarity_explorer.api.selection import (
+    HighlightQuery,
     Selection,
+    SelectionPolygons,
+    build_ground,
     choose_selection_level,
     find_selected_pixels,
-    get_code_weights,
 )
 from earth_similarity_explorer.api.thresholds import (
     LabelledPixels,
     PixelCounts,
     find_class_marks,
-    find_highlighted_combinations,
     get_combination_code_weights,
     get_combination_similarities,
     get_similarity_histogram,
@@ -60,10 +68,14 @@ from earth_similarity_explorer.api.thresholds import (
     read_code_pixel_counts,
     read_labelled_pixels,
 )
+from earth_similarity_explorer.api.tiles import decode_inverse_lengths, split_code_ids
 from earth_similarity_explorer.settings import (
     AREA_STATISTICS_BIN_FILE,
     AREA_STATISTICS_DTYPE,
     BODY_HASH_HEADER,
+    CLASS_MEANS_BIN_FILE,
+    CLASS_MEANS_DTYPE,
+    CLASS_THRESHOLD_HEADER,
     CLOUD_CENTRE_HEADER,
     CLOUD_EXPLAINED_VARIANCE_HEADER,
     CLOUD_MIN_PAIRS,
@@ -71,7 +83,10 @@ from earth_similarity_explorer.settings import (
     CODEBOOK_BIN_FILE,
     CODEBOOK_DTYPE,
     EMBEDDING_BANDS,
+    IMMUTABLE_CACHE_CONTROL,
+    INVERSE_LENGTH_BYTE_MAX,
     PINNED_RELEASES,
+    PIXEL_INFO_CLASS_COUNT,
     QUERY_HEADER,
     RELEASE_LABELS_FILE,
     RELEASE_METADATA_FILE,
@@ -93,17 +108,20 @@ from earth_similarity_explorer.shared import (
 
 # RESPONSE MODELS
 class ReleaseSummary(BaseModel):
-    """Name and codebook size of one area's loaded release.
+    """Name, codebook size and label sets of one area's loaded release.
 
     Attributes:
         release: Name of the pinned release.
         stage1_codes: Number of stage-1 codes (K1).
         stage2_codes: Number of stage-2 codes (K2).
+        label_sets: Ids of the release's label sets in the order of its labels file
+            (list of str).
     """
 
     release: str
     stage1_codes: int
     stage2_codes: int
+    label_sets: list[str]
 
 
 class Health(BaseModel):
@@ -118,34 +136,38 @@ class Health(BaseModel):
     areas: dict[str, ReleaseSummary]
 
 
-# REQUEST MODELS
-class HighlightQuery(BaseModel):
-    """The query of an earlier search and the threshold at which the page highlights.
-
-    All values are finite.
+class ClassProbability(BaseModel):
+    """A class and its class probability for a pixel.
 
     Attributes:
-        query: Query of the search as its response's header QUERY_HEADER gives it (list
-            of 64 floats).
-        threshold: Similarity at or above which the page highlights a pixel.
+        key: The class's key.
+        probability: The class probability, rounded to three decimals.
     """
 
-    # Reject NaN and infinite values, which JSON parsing in Python lets through
-    model_config = ConfigDict(allow_inf_nan=False)
-
-    query: list[float] = Field(
-        min_length=len(EMBEDDING_BANDS), max_length=len(EMBEDDING_BANDS)
-    )
-    threshold: float
+    key: str
+    probability: float
 
 
-class CloudSelection(BaseModel):
-    """A selection whose pixels make a cloud, and the query of the search it follows.
+class PixelInfo(BaseModel):
+    """Information on a pixel, which depends only on its codes and inverse length.
+
+    Attributes:
+        classes: The PIXEL_INFO_CLASS_COUNT most probable classes of the pixel, most
+            probable first (list of ClassProbability).
+    """
+
+    classes: list[ClassProbability]
+
+
+# REQUEST MODELS
+class CloudView(BaseModel):
+    """The view whose pixels make a cloud, and the query of the search it follows.
 
     All values are finite.
 
     Attributes:
-        selection: Polygons that select the cloud's pixels (Selection).
+        view: Polygons of the view, which select the cloud's pixels
+            (SelectionPolygons).
         query: Query of the search as its response's header QUERY_HEADER gives it (list
             of 64 floats). None for a cloud without a search.
     """
@@ -153,7 +175,7 @@ class CloudSelection(BaseModel):
     # Reject NaN and infinite values, which JSON parsing in Python lets through
     model_config = ConfigDict(allow_inf_nan=False)
 
-    selection: Selection
+    view: SelectionPolygons
     query: list[float] | None = Field(
         default=None, min_length=len(EMBEDDING_BANDS), max_length=len(EMBEDDING_BANDS)
     )
@@ -174,6 +196,7 @@ class LoadedArea:
         combinations: Pixel counts of the area per combination of codes and inverse
             length (PixelCounts).
         labels: Label sets and classes of the release (ReleaseLabels).
+        class_signatures: Signature of each class's mean (float64 array, classes × 64).
         labelled_pixels: The release's labelled pixels with their classes
             (LabelledPixels).
         global_axes: Principal axes of the area's approximations, which every
@@ -188,6 +211,7 @@ class LoadedArea:
     signature_matrix: np.ndarray
     combinations: PixelCounts
     labels: ReleaseLabels
+    class_signatures: np.ndarray
     labelled_pixels: LabelledPixels
     global_axes: np.ndarray
 
@@ -195,9 +219,10 @@ class LoadedArea:
 def load_area(release: ObjectStore) -> LoadedArea:
     """Load an area's release into memory.
 
-    The metadata, the labels, the codebook, the area statistics, the code pixel counts
-    and the labelled pixels come from their files. The signature matrix and the area's
-    principal axes are computed from the area's covariance.
+    The metadata, the labels, the codebook, the area statistics, the class means, the
+    code pixel counts and the labelled pixels come from their files. The signature
+    matrix and the area's principal axes are computed from the area's covariance. The
+    class signatures are computed from the class means.
 
     Args:
         release: Storage of the area's release folder (obstore ObjectStore).
@@ -209,8 +234,9 @@ def load_area(release: ObjectStore) -> LoadedArea:
         pydantic.ValidationError: The metadata file or the labels file misses a field or
             holds an invalid or unknown field.
         ValueError: The codebook file doesn't hold exactly K1 + K2 codes, the area
-            statistics file doesn't hold one mean and one covariance, or a file of the
-            code pixel counts or the labelled pixels doesn't hold whole records.
+            statistics file doesn't hold one mean and one covariance, the class means
+            file doesn't hold one mean per class, or a file of the code pixel counts or
+            the labelled pixels doesn't hold whole records.
     """
     # Read and check the metadata, which gives the number of codes in each stage
     metadata: ReleaseMetadata = ReleaseMetadata.model_validate_json(
@@ -236,10 +262,23 @@ def load_area(release: ObjectStore) -> LoadedArea:
         ),
         shape=(1 + len(EMBEDDING_BANDS), len(EMBEDDING_BANDS)),
     )
-    # Read and check the labels, which give the number of label sets of the labelled
-    # pixels' classes
+    # Calculate the signature matrix from the area's covariance (64 × 64)
+    signature_matrix: np.ndarray = get_signature_matrix(
+        covariance=area_statistics[1:], alpha=metadata.signature_alpha
+    )
+    # Read and check the labels, which give the number of classes in the class means
+    # and the number of label sets of the labelled pixels' classes
     labels: ReleaseLabels = ReleaseLabels.model_validate_json(
         json_data=bytes(obstore.get(store=release, path=RELEASE_LABELS_FILE).bytes())
+    )
+    # Read the class means as one class per row (classes × 64)
+    # The reshape fails if the file doesn't hold exactly one mean per class
+    class_means: np.ndarray = np.reshape(
+        np.frombuffer(
+            buffer=obstore.get(store=release, path=CLASS_MEANS_BIN_FILE).bytes(),
+            dtype=CLASS_MEANS_DTYPE,
+        ),
+        shape=(len(labels.classes), len(EMBEDDING_BANDS)),
     )
     # Find the area's principal axes without reference axes, so each axis points along
     # its largest component
@@ -250,11 +289,15 @@ def load_area(release: ObjectStore) -> LoadedArea:
         stage1_means=stage1_means,
         stage2_codes=stage2_codes,
         area_mean=area_statistics[0],
-        signature_matrix=get_signature_matrix(
-            covariance=area_statistics[1:], alpha=metadata.signature_alpha
-        ),
+        signature_matrix=signature_matrix,
         combinations=read_code_pixel_counts(release=release, metadata=metadata),
         labels=labels,
+        # Find every class's signature at once, as the labels stage found it
+        class_signatures=get_signature(
+            selection_mean=class_means.astype(dtype=np.float64),
+            area_mean=area_statistics[0],
+            signature_matrix=signature_matrix,
+        ),
         labelled_pixels=read_labelled_pixels(
             release=release,
             metadata=metadata,
@@ -299,6 +342,7 @@ app.add_middleware(
         SELECTION_LEVEL_HEADER,
         SLIDER_MARKS_HEADER,
         QUERY_HEADER,
+        CLASS_THRESHOLD_HEADER,
         CLOUD_EXPLAINED_VARIANCE_HEADER,
         CLOUD_CENTRE_HEADER,
         CLOUD_SIMILARITY_UNIT_HEADER,
@@ -326,80 +370,174 @@ def get_area(area: str) -> LoadedArea:
     return loaded
 
 
-def read_selection(
-    loaded: LoadedArea, selection: Selection
-) -> tuple[int, np.ndarray, np.ndarray, np.ndarray]:
-    """Read the codes and inverse lengths of a selection's pixels from the code tiles.
+def check_release(area: str, release: str) -> None:
+    """Refuse a request for a release of an area that the API doesn't serve.
+
+    Args:
+        area: ID of a loaded area.
+        release: Name of the release that the request is for.
+
+    Raises:
+        HTTPException: 404 if the release isn't the area's pinned release.
+    """
+    if release != PINNED_RELEASES[area]:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Unknown release of {area}: {release}",
+        )
+
+
+def get_highlights(loaded: LoadedArea, selection: Selection) -> list[HighlightQuery]:
+    """Return the highlight parts of a selection, the similar parts first.
 
     Args:
         loaded: The area that the selection lies in (LoadedArea).
-        selection: Polygons that select pixels (Selection).
+        selection: The selection (Selection).
+
+    Returns:
+        The query and threshold of each highlight part (list of HighlightQuery).
+
+    Raises:
+        HTTPException: 422 if the release has no class with one of the keys.
+    """
+    class_highlights: list[HighlightQuery] = []
+    for key in selection.classes:
+        class_id: int | None = find_class_id(loaded=loaded, key=key)
+        if class_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"Unknown class: {key}",
+            )
+        class_highlights.append(get_class_highlight(loaded=loaded, class_id=class_id))
+    return selection.similar + class_highlights
+
+
+def read_ground(loaded: LoadedArea, selection: Selection) -> tuple[int, PixelCounts]:
+    """Read the pixels of a selection's ground from the code tiles.
+
+    Each pixel counts the full-resolution pixels that it stands for, 4^L at pyramid
+    level L.
+
+    Args:
+        loaded: The area that the selection lies in (LoadedArea).
+        selection: The selection (Selection).
 
     Returns:
         level: Pyramid level at which the pixels were read.
-        stage1_codes: Stage-1 code of each selected pixel (uint32 array, pixels).
-        stage2_codes: Stage-2 code of each selected pixel (uint32 array, pixels).
-        inverse_lengths: Inverse length of each selected pixel (float64 array, pixels).
+        ground_pixels: The ground's pixels, one combination per pixel (PixelCounts).
 
     Raises:
-        HTTPException: 422 if the selection holds no pixel of the area.
+        HTTPException: 422 if a cell lies outside the grid of its pyramid level.
     """
-    # Read the selected pixels at the finest level within the budgets
-    level: int = choose_selection_level(
-        metadata=loaded.metadata, geometry=selection.geometry
-    )
+    # Refuse cells at a level that the pyramid lacks or beyond the code raster's edge.
+    # A level L has the code raster's width and height divided by 2^L as its grid.
+    metadata: ReleaseMetadata = loaded.metadata
+    for level, col, row in selection.cells:
+        if (
+            level >= len(metadata.tiles)
+            or col >= math.ceil(metadata.width / 2**level)
+            or row >= math.ceil(metadata.height / 2**level)
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"No cell at level {level}, column {col}, row {row}",
+            )
+    # Read the ground's pixels at the finest level within the budgets
+    ground: BaseGeometry = build_ground(metadata=loaded.metadata, selection=selection)
+    level: int = choose_selection_level(metadata=loaded.metadata, geometry=ground)
     stage1_codes, stage2_codes, inverse_lengths = find_selected_pixels(
-        release=loaded.release,
-        metadata=loaded.metadata,
-        geometry=selection.geometry,
-        level=level,
+        release=loaded.release, metadata=loaded.metadata, geometry=ground, level=level
     )
-    # Refuse a selection without a pixel of the area, which has neither a mean nor axes
-    if len(inverse_lengths) == 0:
+    # A pixel at level L stands for 2^L × 2^L full-resolution pixels
+    return level, PixelCounts(
+        stage1_codes=stage1_codes,
+        stage2_codes=stage2_codes,
+        inverse_lengths=inverse_lengths,
+        pixel_counts=np.full(
+            shape=len(inverse_lengths), fill_value=4**level, dtype=np.int64
+        ),
+    )
+
+
+def read_selection(loaded: LoadedArea, selection: Selection) -> tuple[int, PixelCounts]:
+    """Find the pixels of a selection, counting each pixel once.
+
+    The ground's pixels come from the code tiles and the highlight parts' pixels from
+    the code pixel counts. A ground pixel that a highlight part also holds counts only
+    in the highlight part. Each pixel counts the full-resolution pixels that it stands
+    for, so pixels from different pyramid levels weigh alike.
+
+    Args:
+        loaded: The area that the selection lies in (LoadedArea).
+        selection: The selection (Selection).
+
+    Returns:
+        level: Pyramid level at which the ground was read. For a selection without
+            ground pixels, the pyramid level of the code pixel counts.
+        selected_pixels: The selection's pixels counted per combination, in
+            full-resolution pixels (PixelCounts).
+
+    Raises:
+        HTTPException: 422 if a cell lies outside the grid of its pyramid level, a class
+            is unknown or the selection holds no pixel of the area.
+    """
+    highlights: list[HighlightQuery] = get_highlights(
+        loaded=loaded, selection=selection
+    )
+    ground_level, ground_pixels = read_ground(loaded=loaded, selection=selection)
+    # Mark the area's pixels and the ground's pixels that any highlight part holds
+    area_pixels: PixelCounts = loaded.combinations
+    area_highlighted: np.ndarray = np.zeros(
+        shape=len(area_pixels.pixel_counts), dtype=bool
+    )
+    ground_highlighted: np.ndarray = np.zeros(
+        shape=len(ground_pixels.pixel_counts), dtype=bool
+    )
+    for highlight in highlights:
+        area_highlighted |= is_highlighted(
+            loaded=loaded, highlight=highlight, combinations=area_pixels
+        )
+        ground_highlighted |= is_highlighted(
+            loaded=loaded, highlight=highlight, combinations=ground_pixels
+        )
+    # Join the highlighted pixels of the area and the ground's other pixels. The code
+    # pixel counts count pixels at level P, each standing for 4^P full-resolution
+    # pixels.
+    counts_level: int = loaded.metadata.code_pixel_counts_level
+    selected_pixels: PixelCounts = PixelCounts(
+        stage1_codes=np.concatenate(
+            [
+                area_pixels.stage1_codes[area_highlighted],
+                ground_pixels.stage1_codes[~ground_highlighted],
+            ]
+        ),
+        stage2_codes=np.concatenate(
+            [
+                area_pixels.stage2_codes[area_highlighted],
+                ground_pixels.stage2_codes[~ground_highlighted],
+            ]
+        ),
+        inverse_lengths=np.concatenate(
+            [
+                area_pixels.inverse_lengths[area_highlighted],
+                ground_pixels.inverse_lengths[~ground_highlighted],
+            ]
+        ),
+        pixel_counts=np.concatenate(
+            [
+                area_pixels.pixel_counts[area_highlighted] * 4**counts_level,
+                ground_pixels.pixel_counts[~ground_highlighted],
+            ]
+        ),
+    )
+    # Refuse a selection without a pixel of the area, which has no mean
+    if len(selected_pixels.pixel_counts) == 0:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="The selection holds no pixel of the area",
         )
-    return level, stage1_codes, stage2_codes, inverse_lengths
-
-
-def read_highlight(loaded: LoadedArea, highlight: HighlightQuery) -> PixelCounts:
-    """Find the area's pixels that an earlier search highlights at a threshold.
-
-    The pixels are those of the code pixel counts, like the shares of the slider.
-
-    Args:
-        loaded: The searched area (LoadedArea).
-        highlight: Query of the earlier search and the threshold of its highlight
-            (HighlightQuery).
-
-    Returns:
-        The highlighted pixels counted per combination (PixelCounts).
-
-    Raises:
-        HTTPException: 422 if the threshold highlights no pixel of the area.
-    """
-    # Find the similarity of the area's pixels to the earlier query as the page does
-    encoded_stage1_scores, encoded_stage2_scores = encode_code_scores(
-        loaded=loaded, query_vector=np.array(object=highlight.query)
-    )
-    highlighted: PixelCounts = find_highlighted_combinations(
-        combinations=loaded.combinations,
-        similarities=get_page_similarities(
-            loaded=loaded,
-            combinations=loaded.combinations,
-            encoded_stage1_scores=encoded_stage1_scores,
-            encoded_stage2_scores=encoded_stage2_scores,
-        ),
-        threshold=highlight.threshold,
-    )
-    # Refuse a threshold above every pixel's similarity, which leaves no pixel
-    if len(highlighted.pixel_counts) == 0:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="The threshold highlights no pixel of the area",
-        )
-    return highlighted
+    level: int = ground_level if len(ground_pixels.pixel_counts) > 0 else counts_level
+    return level, selected_pixels
 
 
 def get_selection_signature(
@@ -430,6 +568,29 @@ def get_selection_signature(
         selection_mean=selection_mean,
         area_mean=loaded.area_mean,
         signature_matrix=loaded.signature_matrix,
+    )
+
+
+def get_search_scale(loaded: LoadedArea, query_vector: np.ndarray) -> float:
+    """Get the score scale of the search for a query.
+
+    Args:
+        loaded: The area to search (LoadedArea).
+        query_vector: Query of any length (float array, 64).
+
+    Returns:
+        The score scale.
+    """
+    stage1_scores, stage2_scores = score_codes(
+        stage1_means=loaded.stage1_means,
+        stage2_codes=loaded.stage2_codes,
+        query_vector=query_vector,
+    )
+    return get_score_scale(
+        stage1_scores=stage1_scores,
+        stage2_scores=stage2_scores,
+        stage1_score_bound=loaded.metadata.stage1_score_bound,
+        stage2_score_bound=loaded.metadata.stage2_score_bound,
     )
 
 
@@ -508,6 +669,77 @@ def get_page_similarities(
             encoded_scores=encoded_stage2_scores,
             score_bound=loaded.metadata.stage2_score_bound,
         ),
+    )
+
+
+def find_class_id(loaded: LoadedArea, key: str) -> int | None:
+    """Return the class ID of the class with a key.
+
+    Args:
+        loaded: The area of the class (LoadedArea).
+        key: The class's key.
+
+    Returns:
+        The class ID, or None if the release has no class with the key.
+    """
+    # A class's ID is its position in the labels file
+    class_ids: dict[str, int] = {
+        release_class.key: class_id
+        for class_id, release_class in enumerate(loaded.labels.classes)
+    }
+    return class_ids.get(key)
+
+
+def get_class_highlight(loaded: LoadedArea, class_id: int) -> HighlightQuery:
+    """Return the query and threshold of a class's own search, as the page uses them.
+
+    Args:
+        loaded: The area of the class (LoadedArea).
+        class_id: The class's ID.
+
+    Returns:
+        The class's signature as the query and its threshold as a similarity that the
+        page decodes from the scores (HighlightQuery).
+    """
+    signature: np.ndarray = loaded.class_signatures[class_id]
+    # Stretch the class's threshold by the search's score scale, as the scores are
+    # stretched, so the page compares both in the same unit
+    scale: float = get_search_scale(loaded=loaded, query_vector=signature)
+    return HighlightQuery(
+        query=signature.tolist(),
+        threshold=loaded.labels.classes[class_id].threshold * scale,
+    )
+
+
+def is_highlighted(
+    loaded: LoadedArea, highlight: HighlightQuery, combinations: PixelCounts
+) -> np.ndarray:
+    """Return whether a highlight holds the pixels of each combination.
+
+    A pixel is highlighted when its similarity, as the page decodes it from the
+    scores, lies at or above the threshold.
+
+    Args:
+        loaded: The searched area (LoadedArea).
+        highlight: Query and threshold of the highlight (HighlightQuery).
+        combinations: Pixels counted per combination of codes and inverse length
+            (PixelCounts).
+
+    Returns:
+        Whether the highlight holds each combination's pixels (bool array,
+        combinations).
+    """
+    encoded_stage1_scores, encoded_stage2_scores = encode_code_scores(
+        loaded=loaded, query_vector=np.array(object=highlight.query)
+    )
+    return (
+        get_page_similarities(
+            loaded=loaded,
+            combinations=combinations,
+            encoded_stage1_scores=encoded_stage1_scores,
+            encoded_stage2_scores=encoded_stage2_scores,
+        )
+        >= highlight.threshold
     )
 
 
@@ -661,19 +893,9 @@ def build_cloud_response(
     # page can place the slider's threshold in the cloud. The page's similarity is the
     # score stretched by the search's score scale.
     if query_vector is not None:
-        stage1_scores, stage2_scores = score_codes(
-            stage1_means=loaded.stage1_means,
-            stage2_codes=loaded.stage2_codes,
-            query_vector=query_vector,
-        )
-        scale: float = get_score_scale(
-            stage1_scores=stage1_scores,
-            stage2_scores=stage2_scores,
-            stage1_score_bound=loaded.metadata.stage1_score_bound,
-            stage2_score_bound=loaded.metadata.stage2_score_bound,
-        )
         headers[CLOUD_SIMILARITY_UNIT_HEADER] = str(
-            scale * float(cloud_positions.radii[0])
+            get_search_scale(loaded=loaded, query_vector=query_vector)
+            * float(cloud_positions.radii[0])
         )
     return Response(
         content=cloud_positions.code_positions.tobytes(),
@@ -685,7 +907,7 @@ def build_cloud_response(
 # ENDPOINTS
 @app.get(path="/health")
 def health() -> Health:
-    """Report that the API runs and the release of each loaded area.
+    """Report that the API runs, and the release and label sets of each loaded area.
 
     \f
 
@@ -699,6 +921,7 @@ def health() -> Health:
                 release=PINNED_RELEASES[area],
                 stage1_codes=loaded.metadata.stage1_codes,
                 stage2_codes=loaded.metadata.stage2_codes,
+                label_sets=[label_set.id for label_set in loaded.labels.label_sets],
             )
             for area, loaded in app.state.areas.items()
         },
@@ -710,43 +933,41 @@ def health() -> Health:
 def similar_to_selection(area: str, selection: Selection) -> Response:
     """Score every code of an area against the selected pixels.
 
-    The query is the signature of the selected pixels. The API refuses a request body
-    larger than SELECTION_MAX_BODY_BYTES with 413.
+    The query is the signature of the selected pixels. A pixel that lies in several
+    parts of the selection counts once. The API refuses a request body larger than
+    SELECTION_MAX_BODY_BYTES with 413.
 
     \f
 
     Args:
         area: ID of a loaded area.
-        selection: Polygons that select pixels (Selection).
+        selection: The selection (Selection).
 
     Returns:
         The binary response of build_score_response. Its header SELECTION_LEVEL_HEADER
-        names the pyramid level at which the pixels were read.
+        names the pyramid level at which the ground was read, or the level of the code
+        pixel counts for a selection without ground pixels.
 
     Raises:
-        HTTPException: 404 if the area isn't loaded, and 422 if the selection holds no
+        HTTPException: 404 if the area isn't loaded, and 422 if a cell lies outside the
+            grid of its pyramid level, a class is unknown, or the selection holds no
             pixel of the area or hardly differs from the whole area.
     """
     loaded: LoadedArea = get_area(area=area)
-    level, stage1_codes, stage2_codes, inverse_lengths = read_selection(
-        loaded=loaded, selection=selection
-    )
+    level, selected_pixels = read_selection(loaded=loaded, selection=selection)
     # Average the selected pixels' unit approximations, summed per code from the
     # inverse lengths of its pixels
+    stage1_weights, stage2_weights = get_combination_code_weights(
+        combinations=selected_pixels,
+        stage1_count=loaded.metadata.stage1_codes,
+        stage2_count=loaded.metadata.stage2_codes,
+    )
     selection_mean: np.ndarray = get_selection_mean(
         stage1_means=loaded.stage1_means,
         stage2_codes=loaded.stage2_codes,
-        stage1_weights=get_code_weights(
-            codes=stage1_codes,
-            inverse_lengths=inverse_lengths,
-            code_count=loaded.metadata.stage1_codes,
-        ),
-        stage2_weights=get_code_weights(
-            codes=stage2_codes,
-            inverse_lengths=inverse_lengths,
-            code_count=loaded.metadata.stage2_codes,
-        ),
-        pixel_count=len(inverse_lengths),
+        stage1_weights=stage1_weights,
+        stage2_weights=stage2_weights,
+        pixel_count=int(selected_pixels.pixel_counts.sum()),
     )
     # Score every code against the selection's signature
     response: Response = build_score_response(
@@ -759,59 +980,8 @@ def similar_to_selection(area: str, selection: Selection) -> Response:
     return response
 
 
-@app.post(path="/areas/{area}/similar/highlight")
-def similar_to_highlight(area: str, highlight: HighlightQuery) -> Response:
-    """Score every code of an area against the pixels that an earlier search highlights.
-
-    The query is the signature of the highlighted pixels. The pixels are those of the
-    code pixel counts, like the shares of the slider.
-
-    \f
-
-    Args:
-        area: ID of a loaded area.
-        highlight: Query of the earlier search and the threshold of its highlight
-            (HighlightQuery).
-
-    Returns:
-        The binary response of build_score_response. Its header SELECTION_LEVEL_HEADER
-        names the pyramid level at which the pixels were counted.
-
-    Raises:
-        HTTPException: 404 if the area isn't loaded, and 422 if the threshold
-            highlights no pixel of the area or highlights pixels that hardly differ
-            from the whole area.
-    """
-    loaded: LoadedArea = get_area(area=area)
-    highlighted: PixelCounts = read_highlight(loaded=loaded, highlight=highlight)
-    stage1_weights, stage2_weights = get_combination_code_weights(
-        combinations=highlighted,
-        stage1_count=loaded.metadata.stage1_codes,
-        stage2_count=loaded.metadata.stage2_codes,
-    )
-    # Average the highlighted pixels' unit approximations
-    selection_mean: np.ndarray = get_selection_mean(
-        stage1_means=loaded.stage1_means,
-        stage2_codes=loaded.stage2_codes,
-        stage1_weights=stage1_weights,
-        stage2_weights=stage2_weights,
-        pixel_count=int(highlighted.pixel_counts.sum()),
-    )
-    # Score every code against the signature of the highlighted pixels
-    response: Response = build_score_response(
-        loaded=loaded,
-        query_vector=get_selection_signature(
-            loaded=loaded, selection_mean=selection_mean
-        ),
-    )
-    response.headers[SELECTION_LEVEL_HEADER] = str(
-        loaded.metadata.code_pixel_counts_level
-    )
-    return response
-
-
 @app.post(path="/areas/{area}/cloud", max_body_size=SELECTION_MAX_BODY_BYTES)
-def cloud(area: str, cloud_selection: CloudSelection) -> Response:
+def cloud(area: str, cloud_view: CloudView) -> Response:
     """Place every code of an area in the point cloud of the pixels in view.
 
     With the query of a search, the cloud's first axis is the similarity to the query.
@@ -821,24 +991,27 @@ def cloud(area: str, cloud_selection: CloudSelection) -> Response:
 
     Args:
         area: ID of a loaded area.
-        cloud_selection: Polygons of the view and the query of the search that the
-            cloud follows, if any (CloudSelection).
+        cloud_view: Polygons of the view and the query of the search that the cloud
+            follows, if any (CloudView).
 
     Returns:
         The binary response of build_cloud_response.
 
     Raises:
-        HTTPException: 404 if the area isn't loaded and 422 if the selection holds no
-            pixel of the area or fewer than CLOUD_MIN_PAIRS different code pairs.
+        HTTPException: 404 if the area isn't loaded and 422 if the view holds fewer
+            than CLOUD_MIN_PAIRS different code pairs of the area.
     """
     loaded: LoadedArea = get_area(area=area)
-    level, stage1_codes, stage2_codes, inverse_lengths = read_selection(
-        loaded=loaded, selection=cloud_selection.selection
+    # Read the view's pixels at the finest level within the budgets
+    view: BaseGeometry = cloud_view.view.geometry
+    level: int = choose_selection_level(metadata=loaded.metadata, geometry=view)
+    stage1_codes, stage2_codes, inverse_lengths = find_selected_pixels(
+        release=loaded.release, metadata=loaded.metadata, geometry=view, level=level
     )
     # Scale the query to unit length, since the cloud axes are unit vectors
     query_vector: np.ndarray | None = None
-    if cloud_selection.query is not None:
-        query_vector = np.array(object=cloud_selection.query)
+    if cloud_view.query is not None:
+        query_vector = np.array(object=cloud_view.query)
         query_vector = query_vector / np.linalg.norm(x=query_vector)
     # Count the selected pixels of each code pair, one pixel per row
     return build_cloud_response(
@@ -852,4 +1025,126 @@ def cloud(area: str, cloud_selection: CloudSelection) -> Response:
         ),
         level=level,
         query_vector=query_vector,
+    )
+
+
+@app.get(path="/areas/{area}/classes/{key}")
+def class_scores(area: str, key: str, release: str) -> Response:
+    """Score every code of an area in a class's own search, to draw the class's pixels.
+
+    The class's own search ranks the area's pixels by the class's signature. The pixels
+    at or above the class's threshold are the class's pixels in a selection. The answer
+    may be cached for good, since it depends only on the class and the release.
+
+    \f
+
+    Args:
+        area: ID of a loaded area.
+        key: Key of one of the release's classes.
+        release: Name of the area's pinned release.
+
+    Returns:
+        HTTP response of the type application/octet-stream. Its body holds the score
+        level of every stage-1 code and then of every stage-2 code (little-endian
+        uint16 each). The header CLASS_THRESHOLD_HEADER holds the class's threshold as
+        a similarity that the page decodes from these scores, written so that it reads
+        back as exactly the same number.
+
+    Raises:
+        HTTPException: 404 if the area isn't loaded, the release isn't the pinned one or
+            the release has no class with the key.
+    """
+    loaded: LoadedArea = get_area(area=area)
+    check_release(area=area, release=release)
+    class_id: int | None = find_class_id(loaded=loaded, key=key)
+    if class_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"Unknown class: {key}"
+        )
+    # Score every code against the class's signature
+    highlight: HighlightQuery = get_class_highlight(loaded=loaded, class_id=class_id)
+    encoded_stage1_scores, encoded_stage2_scores = encode_code_scores(
+        loaded=loaded, query_vector=np.array(object=highlight.query)
+    )
+    return Response(
+        content=encoded_stage1_scores + encoded_stage2_scores,
+        media_type="application/octet-stream",
+        headers={
+            CLASS_THRESHOLD_HEADER: str(highlight.threshold),
+            "Cache-Control": IMMUTABLE_CACHE_CONTROL,
+        },
+    )
+
+
+@app.get(path="/areas/{area}/pixel-info")
+def pixel_info(
+    area: str,
+    release: str,
+    packed_id: Annotated[int, Query(ge=0)],
+    inverse_length_byte: Annotated[int, Query(ge=0, le=INVERSE_LENGTH_BYTE_MAX)],
+    response: Response,
+) -> PixelInfo:
+    """Give the information on a pixel of an area, such as its most probable classes.
+
+    The pixel is given by its packed ID and inverse length byte, as a code tile holds
+    them. The answer may be cached for good, since it depends only on the pixel's codes,
+    its inverse length and the release.
+
+    \f
+
+    Args:
+        area: ID of a loaded area.
+        release: Name of the area's pinned release.
+        packed_id: Packed ID of the pixel.
+        inverse_length_byte: Inverse length byte of the pixel.
+        response: The response, whose headers the function sets.
+
+    Returns:
+        The information on the pixel (PixelInfo).
+
+    Raises:
+        HTTPException: 404 if the area isn't loaded or the release isn't the pinned
+            one, and 422 if the packed ID holds no code pair of the area.
+    """
+    loaded: LoadedArea = get_area(area=area)
+    check_release(area=area, release=release)
+    # Split the packed ID into the pixel's two codes
+    stage1_code, stage2_code = split_code_ids(
+        packed_ids=np.array(object=packed_id), stage2_bits=loaded.metadata.stage2_bits
+    )
+    # Refuse codes beyond the codebook, which also covers NO_CODE_ID
+    if (
+        stage1_code >= loaded.metadata.stage1_codes
+        or stage2_code >= loaded.metadata.stage2_codes
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="The packed ID holds no code pair of the area",
+        )
+    # Calculate the pixel's approximation from its two codes and its inverse length (64)
+    approximation: np.ndarray = (
+        loaded.stage1_means[stage1_code] + loaded.stage2_codes[stage2_code]
+    ) * decode_inverse_lengths(
+        inverse_length_bytes=np.array(object=inverse_length_byte),
+        metadata=loaded.metadata,
+    )
+    probabilities: np.ndarray = get_class_probabilities(
+        class_signatures=loaded.class_signatures,
+        classes=loaded.labels.classes,
+        approximation=approximation,
+    )
+    # Keep the most probable classes, most probable first (the lower class ID first
+    # among equal probabilities)
+    most_probable: np.ndarray = np.argsort(a=-probabilities, kind="stable")[
+        :PIXEL_INFO_CLASS_COUNT
+    ]
+    response.headers["Cache-Control"] = IMMUTABLE_CACHE_CONTROL
+    return PixelInfo(
+        classes=[
+            ClassProbability(
+                key=loaded.labels.classes[class_id].key,
+                probability=round(float(probabilities[class_id]), ndigits=3),
+            )
+            for class_id in most_probable
+        ]
     )

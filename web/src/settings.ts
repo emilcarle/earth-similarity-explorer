@@ -25,6 +25,8 @@ export const SCORE_LEVEL_MAX = sharedSettings.SCORE_LEVEL_MAX;
 // Most polygons and vertices (in all rings) of a selection, which the API checks
 export const SELECTION_MAX_POLYGONS = sharedSettings.SELECTION_MAX_POLYGONS;
 export const SELECTION_MAX_VERTICES = sharedSettings.SELECTION_MAX_VERTICES;
+// Most clicked cells of a selection, which the API checks
+export const SELECTION_MAX_CELLS = sharedSettings.SELECTION_MAX_CELLS;
 // The slider's log scale, from the whole area down to SLIDER_MIN_SHARE in
 // SLIDER_STEPS_PER_DECADE steps per factor of ten, with one threshold per position
 export const SLIDER_MIN_SHARE = sharedSettings.SLIDER_MIN_SHARE;

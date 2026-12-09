@@ -410,24 +410,14 @@ def test_click_scores_follow_the_codebook(
     clicked: np.ndarray = np.random.default_rng(seed=0).choice(
         a=len(pixels.vectors), size=10, replace=False
     )
-    # Each clicked pixel's square in UTM metres, as the web page sends a click
-    metadata: ReleaseMetadata = loaded.metadata
-    squares: np.ndarray = shapely.box(
-        xmin=metadata.west + pixels.cols[clicked] * metadata.pixel_size_m,
-        ymin=metadata.north - (pixels.rows[clicked] + 1) * metadata.pixel_size_m,
-        xmax=metadata.west + (pixels.cols[clicked] + 1) * metadata.pixel_size_m,
-        ymax=metadata.north - pixels.rows[clicked] * metadata.pixel_size_m,
-    )
     approximations: np.ndarray = get_unit_approximations(loaded=loaded, pixels=pixels)
 
     rank_correlations: list[float] = []
-    for square in squares:
+    # Send each clicked pixel as a cell at level 0, as the web page sends a click
+    for col, row in zip(pixels.cols[clicked], pixels.rows[clicked], strict=True):
         response: Response = client.post(
             url=f"/areas/{AREA_ID}/similar",
-            json={
-                "type": "MultiPolygon",
-                "coordinates": [[list(square.exterior.coords)]],
-            },
+            json={"cells": [[0, int(col), int(row)]]},
         )
         api_scores: np.ndarray = get_pixel_scores(
             response=response, metadata=loaded.metadata, pixels=pixels
@@ -458,8 +448,10 @@ def test_selection_query_is_the_signature_of_its_pixels(
     response: Response = client.post(
         url=f"/areas/{AREA_ID}/similar",
         json={
-            "type": "MultiPolygon",
-            "coordinates": [[list(square.exterior.coords)]],
+            "polygons": {
+                "type": "MultiPolygon",
+                "coordinates": [[list(square.exterior.coords)]],
+            }
         },
     )
     approximations: np.ndarray = get_unit_approximations(loaded=loaded, pixels=pixels)
@@ -498,16 +490,18 @@ def test_cloud_places_a_selections_pixels_by_their_similarity_on_the_first_axis(
         find_polygon_ids(polygons=[square], tile_dirs=list_tile_dirs(area_id=AREA_ID))
         == 0
     )
-    selection: dict = {
+    polygons: dict = {
         "type": "MultiPolygon",
         "coordinates": [[list(square.exterior.coords)]],
     }
-    search: Response = client.post(url=f"/areas/{AREA_ID}/similar", json=selection)
+    search: Response = client.post(
+        url=f"/areas/{AREA_ID}/similar", json={"polygons": polygons}
+    )
 
     response: Response = client.post(
         url=f"/areas/{AREA_ID}/cloud",
         json={
-            "selection": selection,
+            "view": polygons,
             "query": read_query(response=search).tolist(),
         },
     )
