@@ -1,8 +1,12 @@
-"""Metadata of a release that the pipeline writes and the API reads.
+"""Release metadata and the signature, which both the pipeline and the API use.
 
 A release holds the files that the search API and the web page serve for one area. These
 are the metadata as a JSON file, the codebook as a binary file and the code tiles as PNG
 files.
+
+Every search ranks the area's pixels by a signature. get_signature_matrix turns the
+area's covariance into the signature matrix once per area. get_signature then finds the
+signature of each selection.
 
 Terms:
     code raster: Raster of the area's pixels in its UTM zone. Every pixel of the raster
@@ -24,10 +28,19 @@ Terms:
         L one tile pixel stands for a block of 2^L × 2^L pixels of the code raster.
     score bound: Length of a stage's longest code, where a stage-1 code counts by its
         mean. No search can score a code of that stage beyond plus or minus the bound.
+    area statistics: Mean and covariance of the approximations of all the area's
+        pixels.
+    signature: Unit vector that ranks the area's pixels for a selection. A pixel's
+        score is the dot product of its approximation and the signature. The signature
+        points where the selection's mean differs from the area's mean. Each direction
+        counts more the less the area varies along it.
+    signature matrix: Inverse of the area's covariance after alpha times the mean
+        variance of the bands is added to the variance of every band.
 
 Terms of the codebook are defined in pipeline.codebook.
 """
 
+import numpy as np
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -82,3 +95,51 @@ class ReleaseMetadata(BaseModel):
     stage1_score_bound: PositiveFloat
     stage2_score_bound: PositiveFloat
     size_bytes: PositiveInt
+
+
+# SIGNATURE
+def get_signature_matrix(covariance: np.ndarray, alpha: float) -> np.ndarray:
+    """Get the area's signature matrix from its covariance.
+
+    Args:
+        covariance: Covariance of the area's approximations (float64 array, 64 × 64).
+        alpha: Share of the mean variance of the bands that is added to every band's
+            variance (at least 0).
+
+    Returns:
+        The signature matrix (float64 array, 64 × 64).
+    """
+    # Calculate the mean variance of the bands (64), which sets the scale of alpha
+    mean_variance: float = float(np.trace(a=covariance)) / len(covariance)
+    # Add alpha times the mean variance to every band's variance
+    # The added variance keeps directions in which the area barely varies from
+    # getting a huge weight
+    regularized_covariance: np.ndarray = covariance + alpha * mean_variance * np.eye(
+        N=len(covariance)
+    )
+    # Invert the regularized covariance (64 × 64)
+    return np.linalg.inv(regularized_covariance)
+
+
+def get_signature(
+    selection_mean: np.ndarray, area_mean: np.ndarray, signature_matrix: np.ndarray
+) -> np.ndarray:
+    """Get the signature of a selection, or the signatures of several selections.
+
+    Args:
+        selection_mean: Mean of the selection's approximations (float64 array, 64), or
+            one mean per selection (float64 array, selections × 64).
+        area_mean: Mean of the area's approximations (float64 array, 64).
+        signature_matrix: The area's signature matrix (float64 array, 64 × 64).
+
+    Returns:
+        The selection's signature (float64 array, 64), or one signature per selection
+        (float64 array, selections × 64).
+    """
+    # Weigh the difference between the selection's mean and the area's mean by the
+    # signature matrix
+    # The matrix is symmetric, so multiplying from the right serves one selection and
+    # many selections alike
+    signature: np.ndarray = (selection_mean - area_mean) @ signature_matrix
+    # Scale each signature to unit length
+    return signature / np.linalg.norm(x=signature, axis=-1, keepdims=True)
