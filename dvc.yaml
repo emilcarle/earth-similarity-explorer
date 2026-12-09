@@ -211,6 +211,8 @@ stages:
         - src/earth_similarity_explorer/settings.py:
             - CODEBOOK_DTYPE
             - AREA_STATISTICS_DTYPE
+            - CODE_PIXEL_COUNTS_DTYPE
+            - CODE_PIXEL_COUNTS_MAX_TILE_PIXELS
             - CODE_TILE_SIZE_PX
             - CODES_NODATA
             - INVERSE_LENGTH_BYTE_MAX

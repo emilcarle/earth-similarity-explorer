@@ -21,6 +21,8 @@ from earth_similarity_explorer.settings import (
     AREA_STATISTICS_DTYPE,
     BODY_HASH_HEADER,
     CLOUD_EXPLAINED_VARIANCE_HEADER,
+    CODE_PIXEL_COUNTS_DTYPE,
+    CODE_PIXEL_COUNTS_FILE,
     CODE_TILES_DIR,
     CODEBOOK_BIN_FILE,
     CODEBOOK_DTYPE,
@@ -54,9 +56,10 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
         y 10–20  (0, 0)   (1, 1)
         y 0–10     ·      (2, 0)
 
-    Every pixel has the inverse length byte 12. The area statistics have the mean 0 and
-    the covariance I, so a selection's signature points along the selection's mean. The
-    API serves the area's release v1, which lies in tmp_path/test/v1.
+    Every pixel has the inverse length byte 12, and the code pixel counts count the
+    tile's pixels at level 0. The area statistics have the mean 0 and the covariance I,
+    so a selection's signature points along the selection's mean. The API serves the
+    area's release v1, which lies in tmp_path/test/v1.
 
     Yields:
         Test client of the running API (TestClient).
@@ -82,6 +85,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
         stage1_score_bound=1.0,
         stage2_score_bound=0.1,
         signature_alpha=0.003,
+        code_pixel_counts_level=0,
         size_bytes=1,
     )
     release_dir: Path = tmp_path / "test" / "v1"
@@ -115,6 +119,14 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
             ),
             inverse_length_bytes=np.full(shape=(2, 2), fill_value=12, dtype=np.uint8),
         )
+    )
+
+    # The pixels counted per packed ID and inverse length byte. The pairs (0, 0), (1, 1)
+    # and (2, 0) have the packed IDs 0, 3 and 4 with one stage-2 bit.
+    (release_dir / CODE_PIXEL_COUNTS_FILE).write_bytes(
+        data=np.array(
+            object=[(0, 12, 1), (3, 12, 1), (4, 12, 1)], dtype=CODE_PIXEL_COUNTS_DTYPE
+        ).tobytes()
     )
 
     # The lifespan loads the pinned release of the test area from tmp_path instead of

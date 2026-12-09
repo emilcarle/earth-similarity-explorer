@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from numpy.typing import DTypeLike
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Fixed values are plain constants instead of Settings fields, so they are readable
@@ -59,6 +60,7 @@ RELEASE_DIR: Path = DATA_DIR / "release"
 RELEASE_METADATA_FILE: str = "metadata.json"
 CODEBOOK_BIN_FILE: str = "codebook.bin"
 AREA_STATISTICS_BIN_FILE: str = "area_statistics.bin"
+CODE_PIXEL_COUNTS_FILE: str = "code_pixel_counts.bin"
 CODE_TILES_DIR: str = "codes"
 
 
@@ -115,6 +117,17 @@ CODEBOOK_DTYPE: str = "<f4"
 # by row as little-endian float64, since the API inverts the covariance and only the API
 # reads the file
 AREA_STATISTICS_DTYPE: str = "<f8"
+# The release's code pixel counts file holds one record of 9 bytes per combination of
+# packed ID and inverse length byte, with the number of the area's pixels that have it
+# (as a numpy dtype of named fields in lists, which DVC reads back unchanged)
+CODE_PIXEL_COUNTS_DTYPE: DTypeLike = {
+    "names": ["packed_id", "inverse_length_byte", "pixel_count"],
+    "formats": ["<u4", "u1", "<u4"],
+}
+# The release counts the area's pixels at the finest pyramid level whose tiles hold at
+# most this many pixels, which keeps the counts' accuracy and the API's memory and
+# startup time the same for areas of every size
+CODE_PIXEL_COUNTS_MAX_TILE_PIXELS: int = 20_000_000
 # Code tiles are square RGBA PNGs of this many pixels, named <col>_<row>.png after their
 # place in the code raster
 CODE_TILE_SIZE_PX: int = 500
@@ -185,10 +198,6 @@ CLOUD_MIN_PAIRS: int = 20
 # A cloud is scaled so that this percentile of the selected pixels' coordinates lies
 # within ±1, so a few outliers don't squeeze the rest of the cloud together
 CLOUD_RADIUS_PERCENTILE: float = 99.9
-# The slider counts the area's pixels at the finest pyramid level whose tiles hold at
-# most this many pixels, which keeps its accuracy, memory and startup time the same for
-# areas of every size
-SLIDER_MAX_TILE_PIXELS: int = 20_000_000
 # The slider's thresholds come from a histogram of the area's similarities with this
 # many bins
 SLIDER_HISTOGRAM_BINS: int = 65_536

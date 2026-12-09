@@ -1,9 +1,9 @@
 """The release stage that writes the files that the search API and web page serve.
 
 The stage turns the winning codebook, the code raster and the area statistics of the
-assignment stage into a release. It writes the codebook and the area statistics as one
-binary file each, the code tiles of every pyramid level as PNGs and the release metadata
-as JSON.
+assignment stage into a release. It writes the codebook, the area statistics and the
+code pixel counts as one binary file each, the code tiles of every pyramid level as PNGs
+and the release metadata as JSON.
 
 Terms of the release are defined in shared, those of the codebook in pipeline.codebook
 and those of the code grid in pipeline.stages.assignment.
@@ -32,6 +32,9 @@ from earth_similarity_explorer.settings import (
     AREA_STATISTICS_BIN_FILE,
     AREA_STATISTICS_DTYPE,
     AREA_STATISTICS_FILE,
+    CODE_PIXEL_COUNTS_DTYPE,
+    CODE_PIXEL_COUNTS_FILE,
+    CODE_PIXEL_COUNTS_MAX_TILE_PIXELS,
     CODE_TILE_SIZE_PX,
     CODE_TILES_DIR,
     CODEBOOK_BIN_FILE,
@@ -63,6 +66,7 @@ def build_metadata(
     stage1_score_bound: float,
     stage2_score_bound: float,
     signature_alpha: float,
+    code_pixel_counts_level: int,
     size_bytes: int,
 ) -> ReleaseMetadata:
     """Build the release metadata from the code raster and the codebook's values.
@@ -80,8 +84,9 @@ def build_metadata(
         stage1_score_bound: Score bound of the stage-1 means.
         stage2_score_bound: Score bound of the stage-2 codes.
         signature_alpha: Alpha of the area's signature matrix.
-        size_bytes: Total size in bytes of the codebook file, the area statistics file
-            and the code tiles.
+        code_pixel_counts_level: Pyramid level whose code tiles the code pixel counts
+            come from.
+        size_bytes: Total size in bytes of the release's binary files and code tiles.
 
     Returns:
         The release metadata (ReleaseMetadata).
@@ -104,6 +109,7 @@ def build_metadata(
             stage1_score_bound=stage1_score_bound,
             stage2_score_bound=stage2_score_bound,
             signature_alpha=signature_alpha,
+            code_pixel_counts_level=code_pixel_counts_level,
             size_bytes=size_bytes,
         )
 
@@ -117,13 +123,19 @@ def get_release_size(release_dir: Path) -> int:
     Returns:
         Total size of these files in bytes.
     """
-    codebook_bytes: int = (release_dir / CODEBOOK_BIN_FILE).stat().st_size
-    statistics_bytes: int = (release_dir / AREA_STATISTICS_BIN_FILE).stat().st_size
+    binary_bytes: int = sum(
+        (release_dir / file).stat().st_size
+        for file in [
+            CODEBOOK_BIN_FILE,
+            AREA_STATISTICS_BIN_FILE,
+            CODE_PIXEL_COUNTS_FILE,
+        ]
+    )
     tile_bytes: int = sum(
         path.stat().st_size
         for path in (release_dir / CODE_TILES_DIR).rglob(pattern="*.png")
     )
-    return codebook_bytes + statistics_bytes + tile_bytes
+    return binary_bytes + tile_bytes
 
 
 # CODEBOOK
@@ -383,13 +395,98 @@ def write_code_tiles(
     return tiles
 
 
+# CODE PIXEL COUNTS
+def choose_code_pixel_counts_level(tiles: list[list[tuple[int, int]]]) -> int:
+    """Return the finest pyramid level whose code tiles fit the counts' pixel budget.
+
+    The tiles fit when they hold at most CODE_PIXEL_COUNTS_MAX_TILE_PIXELS pixels. If no
+    level fits, the function returns the coarsest level.
+
+    Args:
+        tiles: Column and row of every code tile of each pyramid level from full
+            resolution up (list per level of (column, row) tuples).
+
+    Returns:
+        Pyramid level at which to count the area's pixels.
+    """
+    for level, level_tiles in enumerate(tiles):
+        # Count every pixel of the level's tiles, also those outside the area, so the
+        # level follows from the tile list alone
+        if len(level_tiles) * CODE_TILE_SIZE_PX**2 <= CODE_PIXEL_COUNTS_MAX_TILE_PIXELS:
+            return level
+    # The coarsest level holds the whole raster in one tile, so it is within the budget
+    # unless CODE_PIXEL_COUNTS_MAX_TILE_PIXELS is set below one tile's pixels
+    return len(tiles) - 1
+
+
+def count_code_pixels(
+    codes_path: Path,
+    level: int,
+    tiles: list[tuple[int, int]],
+    stage2_bits: int,
+    inverse_lengths: np.ndarray,
+    inverse_length_min: float,
+    inverse_length_max: float,
+) -> np.ndarray:
+    """Count the area's pixels per packed ID and inverse length byte in a level's tiles.
+
+    Args:
+        codes_path: GeoTIFF of the area's code raster.
+        level: Pyramid level of the tiles.
+        tiles: Column and row of every code tile of the level (list of (column, row)
+            tuples).
+        stage2_bits: Number of lowest bits of a packed ID that hold the stage-2 code.
+        inverse_lengths: Inverse length of every code pair (float64 array, K1 × K2).
+        inverse_length_min: Inverse length that becomes the byte 0.
+        inverse_length_max: Inverse length that becomes the largest byte.
+
+    Returns:
+        The code pixel counts sorted by packed ID and then by inverse length byte
+        (structured array of CODE_PIXEL_COUNTS_DTYPE, one record per combination).
+    """
+    tile_keys: list[np.ndarray] = []
+    with rasterio.open(fp=codes_path) as source:
+        for col, row in tiles:
+            # Encode the tile's pixels as the code tile holds them
+            codes: np.ndarray = read_tile_codes(
+                source=source, level=level, col=col, row=row
+            )
+            packed_ids: np.ndarray = pack_code_ids(codes=codes, stage2_bits=stage2_bits)
+            inverse_length_bytes: np.ndarray = get_inverse_length_bytes(
+                codes=codes,
+                inverse_lengths=inverse_lengths,
+                inverse_length_min=inverse_length_min,
+                inverse_length_max=inverse_length_max,
+            )
+            # Keep the pixels of the area
+            is_in_area: np.ndarray = packed_ids != NO_CODE_ID
+            # Join each pixel's packed ID and inverse length byte (8 bits) into one key,
+            # since counting single numbers is 30 times faster than counting pairs
+            tile_keys.append(
+                packed_ids[is_in_area] << 8 | inverse_length_bytes[is_in_area]
+            )
+    # Count the pixels with each key
+    keys, pixel_counts = np.unique(
+        ar=np.concatenate(tile_keys, dtype=np.uint32), return_counts=True
+    )
+    # Split the keys back into the packed ID and the inverse length byte, one record
+    # per combination
+    code_pixel_counts: np.ndarray = np.empty(
+        shape=len(keys), dtype=CODE_PIXEL_COUNTS_DTYPE
+    )
+    code_pixel_counts["packed_id"] = keys >> 8
+    code_pixel_counts["inverse_length_byte"] = keys & 255
+    code_pixel_counts["pixel_count"] = pixel_counts
+    return code_pixel_counts
+
+
 def main() -> None:
     """Write the release of the area named on the command line.
 
     The stage reads the winner's code tables, split, code raster and area statistics
     from the area's codebook folder, and the signature's alpha from params.yaml. It
-    writes the codebook, the area statistics, the code tiles of every pyramid level and
-    the release metadata to the area's release folder.
+    writes the codebook, the area statistics, the code tiles of every pyramid level, the
+    code pixel counts and the release metadata to the area's release folder.
     """
     # Read the area config from the command line
     config, _ = load_area_from_command_line(
@@ -452,6 +549,19 @@ def main() -> None:
         for level in range(level_count)
     ]
 
+    # Count the area's pixels at the finest level whose tiles fit the budget
+    code_pixel_counts_level: int = choose_code_pixel_counts_level(tiles=tiles)
+    code_pixel_counts: np.ndarray = count_code_pixels(
+        codes_path=codebook_dir / CODES_FILE,
+        level=code_pixel_counts_level,
+        tiles=tiles[code_pixel_counts_level],
+        stage2_bits=stage2_bits,
+        inverse_lengths=inverse_lengths,
+        inverse_length_min=inverse_length_min,
+        inverse_length_max=inverse_length_max,
+    )
+    (out_dir / CODE_PIXEL_COUNTS_FILE).write_bytes(data=code_pixel_counts.tobytes())
+
     # Write the metadata as compact JSON, since it lists every tile of every level
     metadata: ReleaseMetadata = build_metadata(
         codes_path=codebook_dir / CODES_FILE,
@@ -464,6 +574,7 @@ def main() -> None:
         stage1_score_bound=get_score_bound(codes=stage1_means),
         stage2_score_bound=get_score_bound(codes=stage2_codes),
         signature_alpha=params.signature.alpha,
+        code_pixel_counts_level=code_pixel_counts_level,
         size_bytes=get_release_size(release_dir=out_dir),
     )
     (out_dir / RELEASE_METADATA_FILE).write_text(

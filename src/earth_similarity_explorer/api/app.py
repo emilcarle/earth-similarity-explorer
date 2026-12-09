@@ -29,6 +29,7 @@ from earth_similarity_explorer.api.cloud import (
     CodePairs,
     count_code_pairs,
     fit_pca,
+    get_cloud_axes,
     get_cloud_positions,
 )
 from earth_similarity_explorer.api.search import (
@@ -46,14 +47,13 @@ from earth_similarity_explorer.api.selection import (
 )
 from earth_similarity_explorer.api.slider_thresholds import (
     PixelCounts,
-    choose_slider_level,
-    count_code_combinations,
     find_highlighted_combinations,
     get_combination_code_weights,
     get_combination_similarities,
     get_similarity_histogram,
     get_slider_breaks,
     get_slider_thresholds,
+    read_code_pixel_counts,
 )
 from earth_similarity_explorer.settings import (
     AREA_STATISTICS_BIN_FILE,
@@ -144,7 +144,8 @@ class LoadedArea:
         signature_matrix: The area's signature matrix (float64 array, 64 × 64).
         combinations: Pixel counts of the area per combination of codes and inverse
             length (PixelCounts).
-        global_axes: Cloud axes of the whole area (float64 array, 3 × 64).
+        global_axes: Principal axes of the area's approximations, which every
+            selection's cloud axes point along (float64 array, 3 × 64).
     """
 
     release: ObjectStore
@@ -160,10 +161,9 @@ class LoadedArea:
 def load_area(release: ObjectStore) -> LoadedArea:
     """Load an area's release into memory.
 
-    The metadata, the codebook and the area statistics come from their files. The
-    signature matrix is computed from the area's covariance. The area's pixels are
-    counted from the code tiles. The cloud axes of the whole area are fitted to these
-    counts.
+    The metadata, the codebook, the area statistics and the code pixel counts come from
+    their files. The signature matrix and the area's principal axes are computed from
+    the area's covariance.
 
     Args:
         release: Storage of the area's release folder (obstore ObjectStore).
@@ -174,8 +174,9 @@ def load_area(release: ObjectStore) -> LoadedArea:
     Raises:
         pydantic.ValidationError: The metadata file misses a field or holds an invalid
             or unknown field.
-        ValueError: The codebook file doesn't hold exactly K1 + K2 codes, or the area
-            statistics file doesn't hold one mean and one covariance.
+        ValueError: The codebook file doesn't hold exactly K1 + K2 codes, the area
+            statistics file doesn't hold one mean and one covariance, or the code pixel
+            counts file doesn't hold whole records.
     """
     # Read and check the metadata, which gives the number of codes in each stage
     metadata: ReleaseMetadata = ReleaseMetadata.model_validate_json(
@@ -201,24 +202,9 @@ def load_area(release: ObjectStore) -> LoadedArea:
         ),
         shape=(1 + len(EMBEDDING_BANDS), len(EMBEDDING_BANDS)),
     )
-    # Count the area's pixels for the slider at the finest level within its budget
-    combinations: PixelCounts = count_code_combinations(
-        release=release,
-        metadata=metadata,
-        level=choose_slider_level(metadata=metadata),
-    )
-    # Fit the global axes to all of the area's pixels without reference axes, so each
-    # axis points along its largest component
-    global_pca: PCA = fit_pca(
-        stage1_means=stage1_means,
-        stage2_codes=stage2_codes,
-        pairs=count_code_pairs(
-            stage1_codes=combinations.stage1_codes,
-            stage2_codes=combinations.stage2_codes,
-            pixel_counts=combinations.pixel_counts,
-            stage2_count=metadata.stage2_codes,
-        ),
-    )
+    # Find the area's principal axes without reference axes, so each axis points along
+    # its largest component
+    global_axes, _ = get_cloud_axes(covariance=area_statistics[1:])
     return LoadedArea(
         release=release,
         metadata=metadata,
@@ -228,8 +214,8 @@ def load_area(release: ObjectStore) -> LoadedArea:
         signature_matrix=get_signature_matrix(
             covariance=area_statistics[1:], alpha=metadata.signature_alpha
         ),
-        combinations=combinations,
-        global_axes=global_pca.axes,
+        combinations=read_code_pixel_counts(release=release, metadata=metadata),
+        global_axes=global_axes,
     )
 
 
@@ -333,8 +319,7 @@ def read_selection(
 def read_highlight(loaded: LoadedArea, highlight: HighlightQuery) -> PixelCounts:
     """Find the area's pixels that an earlier search highlights at a threshold.
 
-    The pixels are those counted at the slider's pyramid level, like the shares of the
-    slider.
+    The pixels are those of the code pixel counts, like the shares of the slider.
 
     Args:
         loaded: The searched area (LoadedArea).
@@ -666,8 +651,8 @@ def similar_to_selection(area: str, selection: Selection) -> Response:
 def similar_to_highlight(area: str, highlight: HighlightQuery) -> Response:
     """Score every code of an area against the pixels that an earlier search highlights.
 
-    The query is the signature of the highlighted pixels. The pixels are counted at the
-    slider's pyramid level, like the shares of the slider.
+    The query is the signature of the highlighted pixels. The pixels are those of the
+    code pixel counts, like the shares of the slider.
 
     \f
 
@@ -708,7 +693,7 @@ def similar_to_highlight(area: str, highlight: HighlightQuery) -> Response:
         ),
     )
     response.headers[SELECTION_LEVEL_HEADER] = str(
-        choose_slider_level(metadata=loaded.metadata)
+        loaded.metadata.code_pixel_counts_level
     )
     return response
 
@@ -753,7 +738,7 @@ def cloud_of_selection(area: str, selection: Selection) -> Response:
 def cloud_of_highlight(area: str, highlight: HighlightQuery) -> Response:
     """Place every code of an area in the point cloud of an earlier search's highlight.
 
-    The pixels are counted at the slider's pyramid level, like the shares of the slider.
+    The pixels are those of the code pixel counts, like the shares of the slider.
 
     \f
 
@@ -781,5 +766,5 @@ def cloud_of_highlight(area: str, highlight: HighlightQuery) -> Response:
             pixel_counts=highlighted.pixel_counts,
             stage2_count=loaded.metadata.stage2_codes,
         ),
-        level=choose_slider_level(metadata=loaded.metadata),
+        level=loaded.metadata.code_pixel_counts_level,
     )

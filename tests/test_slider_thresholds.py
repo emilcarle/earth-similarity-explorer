@@ -7,11 +7,8 @@ import numpy as np
 import pytest
 from obstore.store import LocalStore
 
-from earth_similarity_explorer.api import slider_thresholds as slider_thresholds_module
 from earth_similarity_explorer.api.slider_thresholds import (
     PixelCounts,
-    choose_slider_level,
-    count_code_combinations,
     find_bend_breaks,
     find_highlighted_combinations,
     find_valley_breaks,
@@ -19,13 +16,13 @@ from earth_similarity_explorer.api.slider_thresholds import (
     get_combination_similarities,
     get_similarity_histogram,
     get_slider_thresholds,
+    read_code_pixel_counts,
     space_slider_breaks,
 )
-from earth_similarity_explorer.pipeline.stages.release import (
-    encode_code_tile,
-    pack_code_ids,
+from earth_similarity_explorer.settings import (
+    CODE_PIXEL_COUNTS_DTYPE,
+    CODE_PIXEL_COUNTS_FILE,
 )
-from earth_similarity_explorer.settings import CODE_TILES_DIR, CODES_NODATA
 from earth_similarity_explorer.shared import ReleaseMetadata
 
 
@@ -61,69 +58,26 @@ def build_metadata(tiles: list[list[tuple[int, int]]]) -> ReleaseMetadata:
         stage1_score_bound=1.0,
         stage2_score_bound=0.1,
         signature_alpha=0.003,
+        code_pixel_counts_level=0,
         size_bytes=1,
     )
 
 
 # TESTS
-@pytest.mark.parametrize(
-    argnames=("max_tile_pixels", "expected_level"),
-    argvalues=[
-        # The full-resolution tiles fit exactly
-        (16, 0),
-        (15, 1),
-        (8, 1),
-        (7, 2),
-        # Below the coarsest level's single tile the coarsest level is still read
-        (3, 2),
-    ],
-)
-def test_slider_level_is_the_finest_whose_tiles_fit_the_budget(
-    max_tile_pixels: int, expected_level: int, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The finest level whose tiles fit the budget is read or else the coarsest."""
-    # 4, 2 and 1 tiles of 2 × 2 pixels hold 16, 8 and 4 pixels
-    metadata: ReleaseMetadata = build_metadata(
-        tiles=[[(0, 0), (1, 0), (0, 1), (1, 1)], [(0, 0), (1, 0)], [(0, 0)]]
-    )
-    monkeypatch.setattr(
-        target=slider_thresholds_module,
-        name="SLIDER_MAX_TILE_PIXELS",
-        value=max_tile_pixels,
-    )
-
-    assert choose_slider_level(metadata=metadata) == expected_level
-
-
-def test_combinations_count_the_area_pixels_with_each_codes_and_inverse_length(
+def test_code_pixel_counts_read_as_codes_inverse_lengths_and_pixels(
     tmp_path: Path,
 ) -> None:
-    """Area pixels are counted per stage-1 code, stage-2 code and inverse length."""
-    # Codes (2 bands × 2 × 2) and inverse length bytes of two tiles side by side, each
-    # with one pixel outside the area. The pair (0, 1) occurs with the bytes 10 and 255,
-    # the pair (2, 0) with the byte 10.
-    tiles: dict[int, tuple[list[list[list[int]]], list[list[int]]]] = {
-        0: ([[[0, 0], [CODES_NODATA, 2]], [[1, 1], [0, 0]]], [[10, 10], [0, 10]]),
-        1: ([[[0, 0], [2, CODES_NODATA]], [[1, 1], [0, 0]]], [[10, 255], [10, 0]]),
-    }
-    level_dir: Path = tmp_path / CODE_TILES_DIR / "0"
-    level_dir.mkdir(parents=True)
-    for col, (codes, inverse_length_bytes) in tiles.items():
-        (level_dir / f"{col}_0.png").write_bytes(
-            data=encode_code_tile(
-                packed_ids=pack_code_ids(
-                    codes=np.array(object=codes, dtype=np.uint16), stage2_bits=1
-                ),
-                inverse_length_bytes=np.array(
-                    object=inverse_length_bytes, dtype=np.uint8
-                ),
-            )
-        )
+    """Each record of the counts file gives the two codes, inverse length and pixels."""
+    # Records of the packed ID, the inverse length byte and the pixel count. The packed
+    # IDs 1 and 4 with one stage-2 bit stand for the pairs (0, 1) and (2, 0).
+    (tmp_path / CODE_PIXEL_COUNTS_FILE).write_bytes(
+        data=np.array(
+            object=[(1, 10, 3), (1, 255, 1), (4, 10, 2)], dtype=CODE_PIXEL_COUNTS_DTYPE
+        ).tobytes()
+    )
 
-    combinations: PixelCounts = count_code_combinations(
-        release=LocalStore(prefix=tmp_path),
-        metadata=build_metadata(tiles=[[(0, 0), (1, 0)]]),
-        level=0,
+    combinations: PixelCounts = read_code_pixel_counts(
+        release=LocalStore(prefix=tmp_path), metadata=build_metadata(tiles=[[(0, 0)]])
     )
 
     # (0, 1, 0.91) on 3 pixels, (0, 1, 1.155) on 1 and (2, 0, 0.91) on 2
