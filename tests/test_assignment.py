@@ -1,11 +1,10 @@
 """Tests of the assignment stage (pipeline.stages.assignment)."""
 
 import numpy as np
-import pandas as pd
 import pytest
 
 from earth_similarity_explorer.pipeline.codebook import Codebook, find_pixel_codes
-from earth_similarity_explorer.pipeline.evaluation import get_class_retrieval
+from earth_similarity_explorer.pipeline.scoring import get_class_retrieval
 from earth_similarity_explorer.pipeline.stages import assignment as assignment_module
 from earth_similarity_explorer.pipeline.stages.assignment import (
     build_code_tables,
@@ -13,7 +12,6 @@ from earth_similarity_explorer.pipeline.stages.assignment import (
     find_tile_codes,
     get_area_statistics,
     get_best_f1_threshold,
-    get_best_model,
     get_overlap_shares,
     get_pixel_errors,
 )
@@ -25,20 +23,6 @@ from earth_similarity_explorer.settings import (
 
 
 # TESTS
-def test_winner_is_the_first_run_with_the_lowest_relative_error() -> None:
-    """The first run with the lowest relative error wins."""
-    runs: pd.DataFrame = pd.DataFrame(
-        data={
-            "run": ["bits8_alpha0", "bits9_alpha0", "bits9_alpha1"],
-            "relative_approximation_error": [0.68, 0.53, 0.53],
-        }
-    )
-
-    winner: pd.Series = get_best_model(runs=runs)
-
-    assert winner["run"] == "bits9_alpha0"
-
-
 def test_graph_search_finds_the_same_codes_as_exact_search() -> None:
     """The HNSW graph gives every pixel the same pair of codes as exact search."""
     # 1,000 unit stage-1 codes in 64 dimensions, and 5,000 pixels scattered around them

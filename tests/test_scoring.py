@@ -1,13 +1,14 @@
-"""Tests of the scoring of codebooks (pipeline.evaluation)."""
+"""Tests of the scoring of codebooks (pipeline.scoring)."""
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from earth_similarity_explorer.pipeline.evaluation import (
+from earth_similarity_explorer.pipeline.scoring import (
     get_approximation_errors,
     get_average_precision,
     get_best_f1,
+    get_best_model,
     get_class_answers,
     get_class_ratios,
     get_class_retrieval_interval,
@@ -193,3 +194,17 @@ def test_class_answers_score_each_query_against_its_own_class() -> None:
     # The bog query's top bin (similarity 0.5 to 1) holds both bogs and nothing else.
     # The pond query's top bin holds the pond and a bog, so precision 1/2 and recall 1
     assert answers["best_f1"].tolist() == pytest.approx(expected=[1, 2 / 3])
+
+
+def test_winner_is_the_first_run_with_the_lowest_relative_error() -> None:
+    """The first run with the lowest relative error wins."""
+    runs: pd.DataFrame = pd.DataFrame(
+        data={
+            "run": ["bits8_alpha0", "bits9_alpha0", "bits9_alpha1"],
+            "relative_approximation_error": [0.68, 0.53, 0.53],
+        }
+    )
+
+    winner: pd.Series = get_best_model(runs=runs)
+
+    assert winner["run"] == "bits9_alpha0"

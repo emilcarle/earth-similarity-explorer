@@ -1,6 +1,7 @@
 """Two-stage codebooks that approximate each pixel by a pair of codes.
 
-train_codebook trains a codebook on sample pixels. find_pixel_codes gives each pixel the
+train_codebook trains a codebook on sample pixels, and load_codebook reads a stored
+one. find_pixel_codes gives each pixel the
 pair of codes whose approximation is most similar to the pixel. approximate_pixels
 returns these approximations.
 
@@ -21,6 +22,7 @@ Terms of k-means are defined in pipeline.kmeans.
 """
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import faiss
@@ -45,6 +47,24 @@ class Codebook:
     stage1_codes: np.ndarray
     stage1_means: np.ndarray
     stage2_codes: np.ndarray
+
+
+def load_codebook(path: Path) -> Codebook:
+    """Read a codebook that the training stage wrote.
+
+    Args:
+        path: NumPy archive that holds the float32 arrays stage1_codes, stage1_means and
+            stage2_codes.
+
+    Returns:
+        The codebook (Codebook).
+    """
+    with np.load(file=path) as stored:
+        return Codebook(
+            stage1_codes=stored["stage1_codes"],
+            stage1_means=stored["stage1_means"],
+            stage2_codes=stored["stage2_codes"],
+        )
 
 
 def get_code_means(

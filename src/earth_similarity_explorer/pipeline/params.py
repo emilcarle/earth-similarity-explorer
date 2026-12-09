@@ -1,7 +1,7 @@
 """Pipeline parameters, read from params.yaml and validated.
 
-Terms of the codebook are defined in pipeline.codebook, those of the evaluation in
-pipeline.evaluation, those of the sampling in pipeline.stages.sampling and those of the
+Terms of the codebook are defined in pipeline.codebook, those of the scoring in
+pipeline.scoring, those of the sampling in pipeline.stages.sampling and those of the
 sweep in pipeline.stages.training.
 """
 

@@ -8,8 +8,6 @@ metrics. Last, it writes the area statistics, which every search's signature sta
 from.
 
 Terms:
-    winner: The run with the lowest relative approximation error. Of several tied runs,
-        the first listed wins.
     HNSW graph: An index that finds similar vectors quickly without comparing every
         pair.
     code grid: The codes of the pixels of a raster as a uint16 array (2 × rows ×
@@ -21,8 +19,8 @@ Terms:
         into three groups. Both searches retrieve the first group, only the raw search
         retrieves the second and only the winner retrieves the third.
 
-Terms of the codebook are defined in pipeline.codebook, those of the evaluation in
-pipeline.evaluation, those of the sweep in pipeline.stages.training and those of the
+Terms of the codebook are defined in pipeline.codebook, those of the scoring in
+pipeline.scoring, those of the sweep in pipeline.stages.training and those of the
 release in shared.
 
 Run from the project root with
@@ -50,6 +48,7 @@ from earth_similarity_explorer.pipeline.codebook import (
     Codebook,
     approximate_pixels,
     find_pixel_codes,
+    load_codebook,
 )
 from earth_similarity_explorer.pipeline.config import load_area_from_command_line
 from earth_similarity_explorer.pipeline.embeddings import (
@@ -59,8 +58,11 @@ from earth_similarity_explorer.pipeline.embeddings import (
     list_tile_dirs,
     read_tile,
 )
-from earth_similarity_explorer.pipeline.evaluation import get_rarity_bands
 from earth_similarity_explorer.pipeline.params import Params, load_params
+from earth_similarity_explorer.pipeline.scoring import (
+    get_best_model,
+    get_rarity_bands,
+)
 from earth_similarity_explorer.settings import (
     AREA_STATISTICS_CHUNK_PAIRS,
     AREA_STATISTICS_FILE,
@@ -87,21 +89,6 @@ from earth_similarity_explorer.settings import (
     STAGE2_CODES_FILE,
     TRAINING_DIR,
 )
-
-
-# WINNER
-def get_best_model(runs: pd.DataFrame) -> pd.Series:
-    """Choose the winner among the runs.
-
-    Args:
-        runs: The runs table (table with one row per run and among others the columns
-            run (str) and relative_approximation_error (float64)).
-
-    Returns:
-        The winner's row of the runs table (Series indexed by column name).
-    """
-    # argmin gives the position of the first lowest error
-    return runs.iloc[int(runs["relative_approximation_error"].to_numpy().argmin())]
 
 
 # PIXEL CODES
@@ -482,14 +469,9 @@ def main() -> None:
         filepath_or_buffer=TRAINING_DIR / area_id / RUNS_FILE
     )
     winner: pd.Series = get_best_model(runs=runs)
-    with np.load(
-        file=TRAINING_DIR / area_id / RUN_CODEBOOKS_DIR / f"{winner['run']}.npz"
-    ) as stored_codebook:
-        codebook: Codebook = Codebook(
-            stage1_codes=stored_codebook["stage1_codes"],
-            stage1_means=stored_codebook["stage1_means"],
-            stage2_codes=stored_codebook["stage2_codes"],
-        )
+    codebook: Codebook = load_codebook(
+        path=TRAINING_DIR / area_id / RUN_CODEBOOKS_DIR / f"{winner['run']}.npz"
+    )
     stage1_graph: Any = build_stage1_graph(stage1_codes=codebook.stage1_codes)
 
     params: Params = load_params(overrides=config.overrides)

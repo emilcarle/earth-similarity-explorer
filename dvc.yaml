@@ -71,7 +71,7 @@ stages:
         - src/earth_similarity_explorer/pipeline/stages/benchmark.py
         - src/earth_similarity_explorer/pipeline/boundary.py
         - src/earth_similarity_explorer/pipeline/embeddings.py
-        - src/earth_similarity_explorer/pipeline/evaluation.py
+        - src/earth_similarity_explorer/pipeline/scoring.py
         - src/earth_similarity_explorer/pipeline/config.py
         - src/earth_similarity_explorer/pipeline/params.py
         # For the boundary, the class files and the area's overrides of the parameters
@@ -102,7 +102,7 @@ stages:
         - src/earth_similarity_explorer/pipeline/codebook.py
         - src/earth_similarity_explorer/pipeline/kmeans.py
         - src/earth_similarity_explorer/pipeline/embeddings.py
-        - src/earth_similarity_explorer/pipeline/evaluation.py
+        - src/earth_similarity_explorer/pipeline/scoring.py
         - src/earth_similarity_explorer/pipeline/config.py
         - src/earth_similarity_explorer/pipeline/params.py
         # For the area's overrides of the parameters
@@ -149,7 +149,7 @@ stages:
         - src/earth_similarity_explorer/pipeline/codebook.py
         - src/earth_similarity_explorer/pipeline/kmeans.py
         - src/earth_similarity_explorer/pipeline/embeddings.py
-        - src/earth_similarity_explorer/pipeline/evaluation.py
+        - src/earth_similarity_explorer/pipeline/scoring.py
         - src/earth_similarity_explorer/pipeline/boundary.py
         - src/earth_similarity_explorer/pipeline/config.py
         - src/earth_similarity_explorer/pipeline/params.py
@@ -190,6 +190,42 @@ stages:
         - data/codebook/${item}/metrics.json:
             cache: false
 
+  evaluation:
+    foreach: ${areas}
+    do:
+      desc: Score the winning codebook, which the release stage takes its split from
+      cmd: uv run python -m earth_similarity_explorer.pipeline.stages.evaluation ${item}
+      deps:
+        - src/earth_similarity_explorer/pipeline/stages/evaluation.py
+        - src/earth_similarity_explorer/pipeline/codebook.py
+        - src/earth_similarity_explorer/pipeline/kmeans.py
+        - src/earth_similarity_explorer/pipeline/embeddings.py
+        - src/earth_similarity_explorer/pipeline/scoring.py
+        - src/earth_similarity_explorer/pipeline/config.py
+        - src/earth_similarity_explorer/pipeline/params.py
+        # For the area's overrides of the parameters
+        - inputs/areas/${item}.yaml
+        # The export tiles, whose pixels the pixel IDs count
+        - data/embeddings/${item}
+        - data/samples/${item}/evaluation.parquet
+        # The training stage's runs, which the winner is chosen from, and their codebooks
+        - data/training/${item}/runs.csv
+        - data/training/${item}/codebooks
+        # The assignment stage's code raster, whose stage-1 codes the HNSW graph found
+        - data/codebook/${item}/codes.tif
+      params:
+        # The rarity bands of the scan codebook's errors
+        - evaluation.band_percentiles
+        - src/earth_similarity_explorer/settings.py:
+            - STAGE1_CANDIDATES
+            - EMBEDDING_PIXEL_SIZE_M
+            - EXPORT_INT8_SCALE
+            - EXPORT_INT8_NODATA
+      metrics:
+        # The winner's settings and scores, shown by dvc metrics show
+        - data/evaluation/${item}/metrics.json:
+            cache: false
+
   release:
     foreach: ${areas}
     do:
@@ -200,12 +236,13 @@ stages:
         - src/earth_similarity_explorer/shared.py
         - src/earth_similarity_explorer/pipeline/config.py
         - src/earth_similarity_explorer/pipeline/params.py
-        # The assignment stage's code raster, codebook and area statistics, and the winner's split of the ID bits
+        # The assignment stage's code raster, codebook and area statistics
         - data/codebook/${item}/codes.tif
         - data/codebook/${item}/stage1_codes.parquet
         - data/codebook/${item}/stage2_codes.parquet
         - data/codebook/${item}/area_statistics.npz
-        - data/codebook/${item}/metrics.json
+        # The evaluation stage's metrics, for the winner's split of the ID bits
+        - data/evaluation/${item}/metrics.json
       params:
         - signature.alpha
         - src/earth_similarity_explorer/settings.py:

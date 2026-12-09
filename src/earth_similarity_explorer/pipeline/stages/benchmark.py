@@ -9,7 +9,7 @@ Terms:
     polygon ID: Position of a polygon in its class file, counted from 0.
     class labels: The evaluation pixels inside a polygon of each class.
 
-Terms of the evaluation are defined in pipeline.evaluation and those of the sampling in
+Terms of the scoring are defined in pipeline.scoring and those of the sampling in
 pipeline.stages.sampling.
 
 Run from the project root with
@@ -38,8 +38,8 @@ from earth_similarity_explorer.pipeline.embeddings import (
     list_tile_dirs,
     read_tile,
 )
-from earth_similarity_explorer.pipeline.evaluation import get_class_answers
 from earth_similarity_explorer.pipeline.params import EvaluationParams, load_params
+from earth_similarity_explorer.pipeline.scoring import get_class_answers
 from earth_similarity_explorer.settings import (
     BENCHMARK_DIR,
     BENCHMARK_SEED,

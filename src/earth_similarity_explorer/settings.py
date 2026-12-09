@@ -48,12 +48,14 @@ CLASS_SCORES_FILE: str = "class_scores.parquet"
 # pixels, every pixel's two codes as a raster, the winning codebook as one table per
 # stage whose row number is the code's ID, and the area statistics
 CODEBOOK_DIR: Path = DATA_DIR / "codebook"
-METRICS_FILE: str = "metrics.json"
 QUERY_OVERLAPS_FILE: str = "query_overlaps.parquet"
 CODES_FILE: str = "codes.tif"
 STAGE1_CODES_FILE: str = "stage1_codes.parquet"
 STAGE2_CODES_FILE: str = "stage2_codes.parquet"
 AREA_STATISTICS_FILE: str = "area_statistics.npz"
+# The evaluation stage writes the winner's settings and scores (a DVC metrics file)
+EVALUATION_DIR: Path = DATA_DIR / "evaluation"
+METRICS_FILE: str = "metrics.json"
 # The release stage writes the files that the API and the web page serve, in the layout
 # a published release keeps, with the code tiles in a subfolder
 RELEASE_DIR: Path = DATA_DIR / "release"

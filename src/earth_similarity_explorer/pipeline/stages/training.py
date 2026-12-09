@@ -14,8 +14,8 @@ Terms:
         both.
     sweep: All runs of an area. The sweep holds one run for every split and sample pool.
 
-Terms of the codebook are defined in pipeline.codebook, those of the evaluation in
-pipeline.evaluation and those of the sampling in pipeline.stages.sampling.
+Terms of the codebook are defined in pipeline.codebook, those of the scoring in
+pipeline.scoring and those of the sampling in pipeline.stages.sampling.
 
 Run from the project root with
     uv run python -m earth_similarity_explorer.pipeline.stages.training <area id>
@@ -37,7 +37,8 @@ from earth_similarity_explorer.pipeline.codebook import (
 )
 from earth_similarity_explorer.pipeline.config import load_area_from_command_line
 from earth_similarity_explorer.pipeline.embeddings import decode_vectors
-from earth_similarity_explorer.pipeline.evaluation import (
+from earth_similarity_explorer.pipeline.params import Params, load_params
+from earth_similarity_explorer.pipeline.scoring import (
     get_approximation_errors,
     get_class_answers,
     get_class_ratios,
@@ -46,7 +47,6 @@ from earth_similarity_explorer.pipeline.evaluation import (
     get_rarity_bands,
     get_relative_error,
 )
-from earth_similarity_explorer.pipeline.params import Params, load_params
 from earth_similarity_explorer.settings import (
     BENCHMARK_DIR,
     CLASS_LABELS_FILE,

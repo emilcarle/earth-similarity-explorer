@@ -4,7 +4,7 @@ get_approximation_errors and get_relative_error measure how far the approximatio
 the evaluation pixels lie from the pixels in each rarity band. get_class_answers
 measures how well a search from each class query retrieves the pixels of the query's
 class. get_class_retrieval_score compares the answers of the model with the answers of
-the raw search.
+the raw search. get_best_model chooses the winner among the runs of a sweep.
 
 Terms:
     raw search: A search that compares the query with each pixel's own unit vector.
@@ -20,12 +20,14 @@ Terms:
         divided by the scan codebook's approximation error in the same band. A relative
         error below 1 means that the codebook approximates better than the scan
         codebook.
+    winner: The run with the lowest relative error. Of several tied runs, the first
+        listed wins.
     class retrieval score C: The mean over the classes of the model's best F1 divided by
         the raw search's best F1. Each class's ratio is capped at 1. A score of 1 means
         that the model finds every class as well as the raw search.
 
-Terms of the codebook are defined in pipeline.codebook and those of the sampling in
-pipeline.stages.sampling.
+Terms of the codebook are defined in pipeline.codebook, those of the sampling in
+pipeline.stages.sampling and those of the sweep in pipeline.stages.training.
 """
 
 from itertools import pairwise
@@ -257,6 +259,21 @@ def get_relative_error(
         The relative error (lower is better).
     """
     return float((approximation_errors / scan_errors).mean())
+
+
+# WINNER
+def get_best_model(runs: pd.DataFrame) -> pd.Series:
+    """Choose the winner among the runs.
+
+    Args:
+        runs: The runs table (table with one row per run and among others the columns
+            run (str) and relative_approximation_error (float64)).
+
+    Returns:
+        The winner's row of the runs table (Series indexed by column name).
+    """
+    # argmin gives the position of the first lowest error
+    return runs.iloc[int(runs["relative_approximation_error"].to_numpy().argmin())]
 
 
 # CLASS RETRIEVAL SCORE

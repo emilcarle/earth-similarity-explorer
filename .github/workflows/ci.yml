@@ -70,8 +70,13 @@ jobs:
         if: ${{ !cancelled() && steps.fixture_training.outcome == 'success' }}
         run: uv run python -m earth_similarity_explorer.pipeline.stages.assignment schlehdorf
 
-      - name: "Fixture pipeline: release"
+      - name: "Fixture pipeline: evaluation"
+        id: fixture_evaluation
         if: ${{ !cancelled() && steps.fixture_assignment.outcome == 'success' }}
+        run: uv run python -m earth_similarity_explorer.pipeline.stages.evaluation schlehdorf
+
+      - name: "Fixture pipeline: release"
+        if: ${{ !cancelled() && steps.fixture_evaluation.outcome == 'success' }}
         run: uv run python -m earth_similarity_explorer.pipeline.stages.release schlehdorf
 
       - name: Testing
