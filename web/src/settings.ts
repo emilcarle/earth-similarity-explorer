@@ -29,10 +29,10 @@ export const SELECTION_MAX_VERTICES = sharedSettings.SELECTION_MAX_VERTICES;
 // SLIDER_STEPS_PER_DECADE steps per factor of ten, with one threshold per position
 export const SLIDER_MIN_SHARE = sharedSettings.SLIDER_MIN_SHARE;
 export const SLIDER_STEPS_PER_DECADE = sharedSettings.SLIDER_STEPS_PER_DECADE;
-// Response headers that name the pyramid level a selection was read at, the slider
-// positions of a search's natural breaks, and the explained variance of a cloud's axes
+// Response headers that name the pyramid level a selection was read at, the class marks
+// of a search, and the explained variance of a cloud's axes
 export const SELECTION_LEVEL_HEADER = sharedSettings.SELECTION_LEVEL_HEADER;
-export const SLIDER_BREAKS_HEADER = sharedSettings.SLIDER_BREAKS_HEADER;
+export const SLIDER_MARKS_HEADER = sharedSettings.SLIDER_MARKS_HEADER;
 export const QUERY_HEADER = sharedSettings.QUERY_HEADER;
 export const CLOUD_EXPLAINED_VARIANCE_HEADER =
   sharedSettings.CLOUD_EXPLAINED_VARIANCE_HEADER;

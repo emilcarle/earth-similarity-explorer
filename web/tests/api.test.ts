@@ -4,7 +4,7 @@ import type { ReleaseMetadata } from "../src/release";
 import {
   CLOUD_EXPLAINED_VARIANCE_HEADER,
   SELECTION_LEVEL_HEADER,
-  SLIDER_BREAKS_HEADER,
+  SLIDER_MARKS_HEADER,
   SLIDER_SHARE_POSITIONS,
 } from "../src/settings";
 
@@ -44,18 +44,21 @@ test("a search response splits into each stage's scores and the slider's thresho
 });
 
 test.each([
-  ["63,169", [63, 169]],
-  ["", []],
+  [
+    '[{"key":"water","position":63,"f1":0.912}]',
+    [{ key: "water", position: 63, f1: 0.912 }],
+  ],
+  ["[]", []],
 ])(
-  "the natural breaks %j are read from the response's header as %j",
-  async (header, breaks) => {
+  "the class marks %s are read from the response's header as %j",
+  async (header, marks) => {
     const response = new Response(buildBody(), {
-      headers: { [SLIDER_BREAKS_HEADER]: header },
+      headers: { [SLIDER_MARKS_HEADER]: header },
     });
 
     const result = await readSearchResult(response, release);
 
-    expect(result.slider.breaks).toEqual(breaks);
+    expect(result.slider.marks).toEqual(marks);
   },
 );
 
