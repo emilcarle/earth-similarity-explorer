@@ -171,16 +171,25 @@ class SweepParams(BaseModel):
 
 
 class EvaluationParams(BaseModel):
-    """Parameters of the rarity bands.
+    """Parameters of the evaluation.
 
     Attributes:
         band_percentiles: Edges of the rarity bands as percentiles of the evaluation
             pixels' rarity (list of floats from 0 to 100, increasing).
+        signature_alphas: Alphas of the signature matrix that the class searches are
+            compared at (list of floats of at least 0, increasing).
+        bootstrap_resamples: Number of resamples of the classes for the confidence
+            interval of C.
+        confidence: Share of the resampled scores inside the confidence interval (0 to
+            1).
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     band_percentiles: IncreasingList[float]
+    signature_alphas: IncreasingList[Annotated[float, Field(ge=0)]]
+    bootstrap_resamples: PositiveInt
+    confidence: float = Field(gt=0, lt=1)
 
     @field_validator("band_percentiles")
     @classmethod

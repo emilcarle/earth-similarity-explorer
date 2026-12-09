@@ -1,27 +1,98 @@
 {
-  "run":"bits9_alpha0.5",
-  "stage1_bits":9,
-  "stage2_bits":5,
-  "stage1_codes":511,
-  "stage2_codes":32,
-  "vector_count":543,
-  "alpha":0.5,
-  "sample_pixels":25550,
-  "tolerance":0.001,
-  "max_iterations":40,
-  "stage1_iterations":15,
-  "stage2_iterations":11,
-  "seed":0,
-  "relative_approximation_error":0.5143972635,
-  "approximation_error_0-50":0.0097833015,
-  "approximation_error_50-90":0.021387035,
-  "approximation_error_90-99":0.0339564085,
-  "approximation_error_99-99.9":0.044780191,
-  "approximation_error_99.9-100":0.0461723022,
-  "hnsw_agreement":1.0,
-  "scan_error_0-50":0.0122646512,
-  "scan_error_50-90":0.0365284346,
-  "scan_error_90-99":0.0677899942,
-  "scan_error_99-99.9":0.1113577187,
-  "scan_error_99.9-100":0.1615668833
+  "run": "bits9_alpha0.5",
+  "stage1_bits": 9,
+  "stage2_bits": 5,
+  "stage1_codes": 511,
+  "stage2_codes": 32,
+  "vector_count": 543,
+  "alpha": 0.5,
+  "sample_pixels": 25550,
+  "tolerance": 0.001,
+  "max_iterations": 40,
+  "stage1_iterations": 15,
+  "stage2_iterations": 11,
+  "seed": 0,
+  "relative_approximation_error": 0.5143972635,
+  "approximation_error_0-50": 0.0097833015,
+  "approximation_error_50-90": 0.021387035,
+  "approximation_error_90-99": 0.0339564085,
+  "approximation_error_99-99.9": 0.044780191,
+  "approximation_error_99.9-100": 0.0461723022,
+  "hnsw_agreement": 1.0,
+  "scan_error_0-50": 0.0122646512,
+  "scan_error_50-90": 0.0365284346,
+  "scan_error_90-99": 0.0677899942,
+  "scan_error_99-99.9": 0.1113577187,
+  "scan_error_99.9-100": 0.1615668833,
+  "labels": {
+    "lbm-de-2024-land-cover": {
+      "signature": {
+        "median_raw_best_f1": 0.6493627680677685,
+        "median_codebook_best_f1": 0.6301601933877979,
+        "class_retrieval_score": 0.9779330021437073,
+        "class_retrieval_low": 0.9577674131678537,
+        "class_retrieval_high": 0.9950707695515412
+      },
+      "cosine": {
+        "median_raw_best_f1": 0.4919798676528833,
+        "median_codebook_best_f1": 0.5003037554792087,
+        "class_retrieval_score": 0.9984491572404481,
+        "class_retrieval_low": 0.9963035390264601,
+        "class_retrieval_high": 0.9998270624090376
+      },
+      "median_codebook_best_f1_by_alpha": {
+        "0": 0.6326995407562451,
+        "0.001": 0.6336889091211834,
+        "0.003": 0.6301601933877979,
+        "0.01": 0.621465443577808,
+        "0.03": 0.6200324397568561
+      }
+    },
+    "lbm-de-2024-clc": {
+      "signature": {
+        "median_raw_best_f1": 0.6493627680677685,
+        "median_codebook_best_f1": 0.6384369987513547,
+        "class_retrieval_score": 0.9673721084931438,
+        "class_retrieval_low": 0.9375426377839982,
+        "class_retrieval_high": 0.991054261319224
+      },
+      "cosine": {
+        "median_raw_best_f1": 0.49311514377830784,
+        "median_codebook_best_f1": 0.5109595675017132,
+        "class_retrieval_score": 0.997813881673204,
+        "class_retrieval_low": 0.9957919717328618,
+        "class_retrieval_high": 0.99978031105547
+      },
+      "median_codebook_best_f1_by_alpha": {
+        "0": 0.643799241743892,
+        "0.001": 0.6457856359237926,
+        "0.003": 0.6384369987513547,
+        "0.01": 0.6287842291410647,
+        "0.03": 0.6215135749822317
+      }
+    },
+    "crop-types-2024": {
+      "signature": {
+        "median_raw_best_f1": 0.5877862595419848,
+        "median_codebook_best_f1": 0.5567010309278351,
+        "class_retrieval_score": 0.9841090058836237,
+        "class_retrieval_low": 0.9659614441784367,
+        "class_retrieval_high": 0.9983833505543467
+      },
+      "cosine": {
+        "median_raw_best_f1": 0.5559105431309904,
+        "median_codebook_best_f1": 0.5214285714285716,
+        "class_retrieval_score": 0.9875944170771758,
+        "class_retrieval_low": 0.9627832512315273,
+        "class_retrieval_high": 1.0
+      },
+      "median_codebook_best_f1_by_alpha": {
+        "0": 0.5570291777188329,
+        "0.001": 0.5586206896551724,
+        "0.003": 0.5567010309278351,
+        "0.01": 0.5510204081632655,
+        "0.03": 0.54
+      }
+    }
+  }
 }

@@ -33,6 +33,9 @@ sweep:
 # Evaluation
 evaluation:
   band_percentiles: [0, 50, 90, 99, 99.9, 100]     # Edges of the rarity bands as percentiles of the evaluation pixels' rarity
+  signature_alphas: [0, 0.001, 0.003, 0.01, 0.03]  # Alphas of the signature that the class searches are compared at
+  bootstrap_resamples: 1000                        # Resamples of the classes for the confidence interval of C
+  confidence: 0.95                                 # Level of the confidence interval of C
 
 # Search
 signature:

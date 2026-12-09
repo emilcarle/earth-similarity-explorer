@@ -49,9 +49,11 @@ AREA_STATISTICS_FILE: str = "area_statistics.npz"
 LABELS_DIR: Path = DATA_DIR / "labels"
 CLASSES_FILE: str = "classes.parquet"
 EVALUATION_CLASSES_FILE: str = "evaluation_classes.parquet"
-# The evaluation stage writes the winner's settings and scores (a DVC metrics file)
+# The evaluation stage writes the winner's settings and scores (a DVC metrics file), and
+# the scores of both searches for every class and similarity
 EVALUATION_DIR: Path = DATA_DIR / "evaluation"
 METRICS_FILE: str = "metrics.json"
+CLASS_SCORES_FILE: str = "class_scores.parquet"
 # The release stage writes the files that the API and the web page serve, in the layout
 # a published release keeps, with the code tiles in a subfolder
 RELEASE_DIR: Path = DATA_DIR / "release"
@@ -138,10 +140,11 @@ INVERSE_LENGTH_BYTE_MAX: int = 255
 # Longest area name an area config may give, since the web page shows it
 AREA_NAME_MAX_LENGTH: int = 100
 # Seeds of the stages that draw at random, so a rerun gives the same outputs. Sampling
-# draws the evaluation pixels, the pilot, the scan codes and the sample pools, and
-# training trains k-means.
+# draws the evaluation pixels, the pilot, the scan codes and the sample pools. Training
+# trains k-means, and evaluation draws the bootstrap resamples of the classes.
 SAMPLING_SEED: int = 0
 TRAINING_SEED: int = 0
+EVALUATION_SEED: int = 0
 # Smallest rarity in the sample weight rarity^alpha, so a pixel identical to its scan
 # code (rarity 0) can still be drawn
 MIN_RARITY: float = 1e-4

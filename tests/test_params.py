@@ -29,6 +29,9 @@ VALID_PARAMS: dict[str, Any] = {
     },
     "evaluation": {
         "band_percentiles": [0, 50, 90, 100],
+        "signature_alphas": [0, 0.003],
+        "bootstrap_resamples": 1000,
+        "confidence": 0.95,
     },
     "signature": {"alpha": 0.003},
 }
@@ -76,6 +79,7 @@ def changed(section: str, **values: object) -> dict[str, Any]:
         changed(section="sample", alphas=[-0.5, 0]),
         # The top 1 % of pixels would fall into no band
         changed(section="evaluation", band_percentiles=[0, 50, 99]),
+        changed(section="evaluation", confidence=1),
         changed(section="signature", alpha=-0.003),
     ],
     ids=[
@@ -94,6 +98,7 @@ def changed(section: str, **values: object) -> dict[str, Any]:
         "no-alphas",
         "negative-alpha",
         "bands-miss-pixels",
+        "confidence-not-a-share",
         "negative-signature-alpha",
     ],
 )

@@ -1,9 +1,11 @@
-"""Scores of how faithfully a codebook stands in for the raw embeddings, and of classes.
+"""Scores of how faithfully a codebook stands in for the raw embeddings and of classes.
 
 get_approximation_errors and get_relative_error measure how far the approximations of
 the evaluation pixels lie from the pixels in each rarity band. get_best_model chooses
 the winner among the runs of a sweep. get_class_quality and fit_probability_curve
 measure how well a search ranks the evaluation pixels of a class above the others.
+get_overlap_shares and get_class_retrieval_interval compare the raw search with the
+codebook search.
 
 Terms:
     rarity band: The pixels whose rarity lies between two percentiles of the rarity. The
@@ -24,6 +26,18 @@ Terms:
     probability curve: The probability that a pixel belongs to a class at each score.
         It never falls as the score rises. Between two of the curve's scores it changes
         linearly, and outside them it stays at the nearer end's probability.
+    raw search: A search that ranks the pixels by their own unit vectors.
+    codebook search: A search that ranks the pixels by their approximations.
+    overlap shares: How the pixels that the raw search or the codebook search retrieves
+        split up. The same share holds the pixels that both searches retrieve, the raw
+        share those that only the raw search retrieves and the codebook share those
+        that only the codebook search retrieves.
+    class retrieval ratio: The best F1 of the codebook search for a class divided by
+        the best F1 of the raw search for the same class. A ratio above 1 is capped at
+        1.
+    class retrieval score C: The mean of the class retrieval ratios over the classes of
+        a label set. A score of 1 means that the codebook search finds every class as
+        well as the raw search.
 
 Terms of the codebook are defined in pipeline.codebook, those of the sampling in
 pipeline.stages.sampling and those of the sweep in pipeline.stages.training.
@@ -176,3 +190,64 @@ def fit_probability_curve(
         increasing=True, out_of_bounds="clip"
     ).fit(X=scores, y=is_class)
     return regression.X_thresholds_, regression.y_thresholds_
+
+
+# RAW AND CODEBOOK SEARCH
+def get_overlap_shares(
+    raw_retrieved: np.ndarray, codebook_retrieved: np.ndarray
+) -> dict[str, float]:
+    """Split the pixels that either search retrieves into the overlap shares.
+
+    Args:
+        raw_retrieved: Whether the raw search retrieves each pixel (bool array, pixels).
+        codebook_retrieved: Whether the codebook search retrieves each pixel (bool
+            array, pixels).
+
+    Returns:
+        The overlap shares as a dict with the keys same_share, raw_only_share and
+        codebook_only_share.
+    """
+    # Count the pixels that at least one of the searches retrieves
+    either: int = int((raw_retrieved | codebook_retrieved).sum())
+    return {
+        "same_share": float((raw_retrieved & codebook_retrieved).sum() / either),
+        "raw_only_share": float((raw_retrieved & ~codebook_retrieved).sum() / either),
+        "codebook_only_share": float(
+            (codebook_retrieved & ~raw_retrieved).sum() / either
+        ),
+    }
+
+
+def get_class_retrieval_interval(
+    class_retrieval_ratios: np.ndarray,
+    resamples: int,
+    confidence: float,
+    rng: np.random.Generator,
+) -> tuple[float, float]:
+    """Return the range that C would likely fall in if other classes had been mapped.
+
+    Each resample draws as many classes as the label set has, with replacement. The
+    interval holds the middle share of the resampled scores that the confidence asks for
+    (a bootstrap confidence interval).
+
+    Args:
+        class_retrieval_ratios: Class retrieval ratio of each class in one label set
+            (float array, classes).
+        resamples: Number of resamples.
+        confidence: Share of the resampled scores inside the interval (0 to 1).
+        rng: Random generator that draws the resamples (numpy Generator).
+
+    Returns:
+        class_retrieval_low: Lower end of the interval.
+        class_retrieval_high: Upper end of the interval.
+    """
+    # Draw the classes again with replacement and average the ratios of each resample
+    # (resamples × classes)
+    resampled_scores: np.ndarray = rng.choice(
+        a=class_retrieval_ratios,
+        size=(resamples, len(class_retrieval_ratios)),
+    ).mean(axis=1)
+    # Keep the middle share of the resampled scores that the confidence sets
+    tail_percent: float = (1 - confidence) / 2 * 100
+    low, high = np.percentile(a=resampled_scores, q=[tail_percent, 100 - tail_percent])
+    return float(low), float(high)
