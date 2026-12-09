@@ -1,3 +1,4 @@
+import type { LabelSet } from "./release";
 import {
   BREAK_FLASH_STAGGER_MS,
   DEFAULT_SLIDER_SHARE,
@@ -108,18 +109,18 @@ export function initPressFeedback(): void {
 
 // VIEWS
 
-/** Set up the view switch, which reports the view a visitor picks and when the pointer reaches a cloud's button, and draw the heatmap's legend. */
+/** Set up the view switch, which reports the view a visitor picks and when the pointer reaches the cloud's button, and draw the heatmap's legend. */
 export function initViewSwitch(
   onSelect: (view: ViewName) => void,
-  onCloudHover: (view: ViewName) => void,
+  onCloudHover: () => void,
 ): void {
   for (const button of document.querySelectorAll<HTMLButtonElement>(
     "#views button",
   )) {
     const view = button.dataset.view as ViewName;
     button.addEventListener("click", () => onSelect(view));
-    if (view === "viewCloud" || view === "selectionCloud") {
-      button.addEventListener("pointerenter", () => onCloudHover(view));
+    if (view === "cloud") {
+      button.addEventListener("pointerenter", onCloudHover);
     }
   }
   // The legend shows the heatmap's colours from settings.ts, evenly spaced
@@ -156,21 +157,6 @@ export function showView(view: ViewName): void {
     "--accent",
     toCssColor(VIEW_ACCENTS[view]),
   );
-}
-
-/** Show whether a cloud's button can be used, or why not, which its tooltip says while the button stays in reach, dimmed. */
-export function showCloudAvailable(
-  view: "viewCloud" | "selectionCloud",
-  reason: string | null,
-): void {
-  const button = getElement(
-    view === "viewCloud" ? "view-view-cloud" : "view-selection-cloud",
-  );
-  button.setAttribute("aria-disabled", String(reason !== null));
-  const tip = button.querySelector(".tip");
-  if (tip) {
-    tip.textContent = `${VIEW_LABELS[view]} · ${reason ?? (view === "viewCloud" ? "the pixels in view" : "the selected pixels")}`;
-  }
 }
 
 /** Show under the view switch how many points the cloud has and how much of their variance its three axes explain, or that its points are being read. */
@@ -229,7 +215,7 @@ export function initShareSlider(onChange: (position: number) => void): number {
   return start;
 }
 
-/** Show a search's natural breaks as marks above the slider. A click sends a ring out from the mark and moves the slider to its position. New marks flash one after the other. */
+/** Show a search's class marks above the slider. A click sends a ring out from the mark and moves the slider to its position. New marks flash one after the other. */
 export function showShareBreaks(
   breaks: SliderBreak[],
   onSelect: (position: number) => void,
@@ -473,6 +459,32 @@ export function showUnavailableNote(): void {
 }
 
 // ABOUT
+
+/** List the label sets in the about panel, each with its source, the attribution its license asks for, and how the release changed it. Sets that share their attribution and changes share one entry. */
+export function showLabelSources(labelSets: LabelSet[]): void {
+  const groups = new Map<string, LabelSet[]>();
+  for (const set of labelSets) {
+    const key = `${set.attribution} ${set.changes}`;
+    groups.set(key, [...(groups.get(key) ?? []), set]);
+  }
+  const entries = [...groups.values()].map((sets) => {
+    const [first] = sets;
+    const entry = document.createElement("p");
+    entry.className = "sources";
+    const link = document.createElement("a");
+    link.href = first.url;
+    link.textContent = first.source;
+    // The set names, the source as a link, then the attribution and the changes
+    entry.append(
+      `${sets.map((set) => set.name).join(" and ")} classes from `,
+      link,
+      // An attribution may end in a full stop of its own
+      ` by ${first.producer}. ${first.attribution.replace(/\.$/, "")}. Changes: ${first.changes}.`,
+    );
+    return entry;
+  });
+  getElement("about").append(...entries);
+}
 
 /** Set up the about button, which opens and closes the about panel, fading it in and out. */
 export function initAboutPanel(): void {

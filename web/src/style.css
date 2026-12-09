@@ -192,7 +192,10 @@ a {
   justify-content: space-between;
 }
 
+/* The cloud's info is at least as wide as the switch, and wider when its text needs it */
 #cloud-info {
+  width: auto;
+  min-width: var(--views-width, 300px);
   padding: 0 16px;
   display: flex;
   align-items: center;
@@ -545,7 +548,7 @@ a {
   border-radius: 9px;
 }
 
-/* The track glows once when a search finds natural breaks */
+/* The track glows once when a search marks classes */
 #slider.flashed #share-track {
   animation: track-flash 0.9s ease-out;
 }
@@ -637,7 +640,7 @@ a {
 }
 
 /* The share at the thumb, in a tooltip above it while the slider is held or the pointer
-   is on it. It sits over the marks of the natural breaks. */
+   is on it. It sits over the class marks. */
 #share-bubble {
   position: absolute;
   z-index: 6;
@@ -659,7 +662,7 @@ a {
   transform: translate(-50%, 0);
 }
 
-/* The shares under the slider and the marks of the natural breaks above it. The thumb's
+/* The shares under the slider and the class marks above it. The thumb's
    centre travels from half a thumb inside one end of the track to half a thumb inside the
    other, so each label and mark is centred on where the thumb's centre stands at its
    position. */

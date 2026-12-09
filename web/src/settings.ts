@@ -32,12 +32,15 @@ export const SELECTION_MAX_CELLS = sharedSettings.SELECTION_MAX_CELLS;
 export const SLIDER_MIN_SHARE = sharedSettings.SLIDER_MIN_SHARE;
 export const SLIDER_STEPS_PER_DECADE = sharedSettings.SLIDER_STEPS_PER_DECADE;
 // Response headers that name the pyramid level a selection was read at, the class marks
-// of a search, and the explained variance of a cloud's axes
+// and the query of a search, and a cloud's explained variance, centre and similarity unit
 export const SELECTION_LEVEL_HEADER = sharedSettings.SELECTION_LEVEL_HEADER;
 export const SLIDER_MARKS_HEADER = sharedSettings.SLIDER_MARKS_HEADER;
 export const QUERY_HEADER = sharedSettings.QUERY_HEADER;
 export const CLOUD_EXPLAINED_VARIANCE_HEADER =
   sharedSettings.CLOUD_EXPLAINED_VARIANCE_HEADER;
+export const CLOUD_CENTRE_HEADER = sharedSettings.CLOUD_CENTRE_HEADER;
+export const CLOUD_SIMILARITY_UNIT_HEADER =
+  sharedSettings.CLOUD_SIMILARITY_UNIT_HEADER;
 // A request with a body carries the body's SHA-256 in this header, which CloudFront needs
 // to sign the request for the API
 export const BODY_HASH_HEADER = sharedSettings.BODY_HASH_HEADER;
@@ -94,10 +97,13 @@ export const SLIDER_SHARE_POSITIONS =
   Math.round(-Math.log10(SLIDER_MIN_SHARE) * SLIDER_STEPS_PER_DECADE) + 1;
 // The slider starts at the position for this share of the area, for every search
 export const DEFAULT_SLIDER_SHARE = 0.01;
-// A click on a natural break glides the slider there in this time
+// A click on a class mark glides the slider there in this time
 export const SLIDER_GLIDE_MS = 300;
-// The marks of a search's natural breaks flash one after the other this far apart
+// The class marks of a search flash one after the other this far apart
 export const BREAK_FLASH_STAGGER_MS = 90;
+// Class marks this many positions apart or closer share one mark, which sits at the
+// position of the class with the best F1
+export const SLIDER_MARK_MERGE_POSITIONS = 10;
 
 // TOOLS AND SELECTION
 // A press that moves less than this many screen pixels before it ends is a click, and a
@@ -170,17 +176,10 @@ export const CLOUD_STACK_SEED = 0;
 export const CLOUD_MIN_BRIGHTNESS = 0.15;
 // Saturation of the cloud's true colours, as a multiple of the imagery's
 export const CLOUD_SATURATION = 1.2;
-// The cloud draws the pixels of the finest pyramid level at which its selection has at
-// most CLOUD_MAX_POINTS pixels in at most CLOUD_MAX_TILES code tiles
+// The cloud draws the pixels of the finest pyramid level at which its view has at most
+// CLOUD_MAX_POINTS pixels in at most CLOUD_MAX_TILES code tiles
 export const CLOUD_MAX_POINTS = 300_000;
 export const CLOUD_MAX_TILES = 24;
-// Select similar may lie in every tile of a level, so its cloud may read more tiles, as
-// many as cover Upper Bavaria at 40 m (level 2)
-export const CLOUD_SIMILAR_MAX_TILES = 66;
-// The colours of a cloud's points come from EOX pixels at most a code pixel wide, or for
-// Select similar at most this many times as wide, which needs a quarter of the imagery
-// tiles for points spread over the whole area
-export const CLOUD_SIMILAR_IMAGERY_PIXEL_FACTOR = 2;
 // Workers that decode code tiles off the page's main thread, at most one per spare core
 export const MAX_WORKERS = 4;
 // Colour of the cloud's axes, the colour of their labels, the labels' size in screen
@@ -189,23 +188,25 @@ export const CLOUD_AXIS_COLOR: [number, number, number] = [120, 130, 140];
 export const CLOUD_AXIS_LABEL_COLOR: [number, number, number] = [210, 215, 220];
 export const CLOUD_AXIS_LABEL_SIZE_PX = 12;
 export const CLOUD_AXIS_FONT = '"JetBrains Mono", monospace';
+// Opacity (0 to 255) of the fill of the plane at the slider's threshold in the cloud, and
+// of its outline. The plane takes the view's accent colour.
+export const CLOUD_PLANE_FILL_ALPHA = 40;
+export const CLOUD_PLANE_LINE_ALPHA = 170;
 
 // COLOURS (red, green, blue from 0 to 255)
-// The page's four views, two of the map and two clouds (of the ground in view and of the
-// selection). Each has its own accent colour, which the highlight, the selected pixels,
-// the slider and the pressed buttons take on.
-export type ViewName = "imagery" | "heatmap" | "viewCloud" | "selectionCloud";
+// The page's three views, two of the map and the cloud of the pixels in view. Each has
+// its own accent colour, which the highlight, the selected pixels, the slider and the
+// pressed buttons take on.
+export type ViewName = "imagery" | "heatmap" | "cloud";
 export const VIEW_LABELS: Record<ViewName, string> = {
   imagery: "True Colour Imagery",
   heatmap: "Similarity Heatmap",
-  viewCloud: "View Cloud",
-  selectionCloud: "Selection Cloud",
+  cloud: "Cloud",
 };
 export const VIEW_ACCENTS: Record<ViewName, [number, number, number]> = {
   imagery: [255, 95, 162],
   heatmap: [70, 217, 255],
-  viewCloud: [255, 194, 74],
-  selectionCloud: [172, 140, 255],
+  cloud: [255, 194, 74],
 };
 // Opacity (0 to 1) of the accent over the imagery for highlighted pixels and for the
 // selected pixels (the clicked code pair or the pixels inside the drawn polygons)

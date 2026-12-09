@@ -14,10 +14,11 @@ import {
   SCORE_LEVEL_MAX,
 } from "./settings";
 
-// This extension adds GPU code to a SquarePointCloudLayer of a selection's pixels. It
+// This extension adds GPU code to a SquarePointCloudLayer of the pixels in view. It
 // places each point between a start and an end place, each either its pixel on the map or
-// the sum of its stage-1 and its stage-2 code's cloud position plus its offset within the
-// pixels of its code pair. On the way the points burst apart and drift in swirls. Each
+// its place in the cloud. That place is the point's inverse length times the sum of its
+// stage-1 and its stage-2 code's cloud position, minus the cloud's centre, plus the
+// point's offset within the pixels of its code pair. On the way the points burst apart and drift in swirls. Each
 // point is drawn as a square of its pixel's ground size and coloured by the latest search
 // like the map, with the highlight as a tint of the point's true colour.
 
@@ -25,10 +26,13 @@ import {
 export type CloudExtensionProps = {
   // The release the points belong to, for its number of stage-1 codes and score bounds
   release: ReleaseMetadata | null;
-  // Three 16-bit floats per stage-1 code and then per stage-2 code, from
+  // Three float32 positions per stage-1 code and then per stage-2 code, from
   // createPositionTexture, for the cloud the points come from and the cloud they go to
   startPositionTexture: Texture | null;
   endPositionTexture: Texture | null;
+  // The cloud's centre in cloud units. A switch moves between the map and one cloud, so
+  // one centre serves both position textures.
+  centre: [number, number, number];
   // Whether the points start and end in a cloud (true) or on the map (false)
   startCloud: boolean;
   endCloud: boolean;
@@ -75,6 +79,7 @@ type Vec4 = [number, number, number, number];
 // Values the GPU code reads. Uniforms are single values, bindings are textures.
 type CloudUniforms = {
   accentColor: Vec4;
+  centre: Vec4;
   seed: Vec4;
   swipe: Vec4;
   threshold: number;
@@ -111,6 +116,7 @@ type CloudBindings = {
 const vs = /* glsl */ `\
 layout(std140) uniform cloudUniforms {
   vec4 accentColor;
+  vec4 centre;
   vec4 seed;
   vec4 swipe;
   float threshold;
@@ -161,15 +167,16 @@ float cloud_score(highp usampler2D scores, int code, float bound) {
 }
 
 // The point's place in a cloud in scene metres. Add the positions of the point's stage-1
-// code and stage-2 code (the stage-2 codes follow the stage-1 codes in the texture) and
-// the point's offset within its code pair.
+// code and stage-2 code (the stage-2 codes follow the stage-1 codes in the texture),
+// multiply by the point's inverse length, and move the cloud's centre to the origin. Then
+// add the point's offset within its code pair.
 vec3 cloud_place(sampler2D positions) {
   int stage1Code = int(instanceCodes.x);
   int stage2Code = int(instanceCodes.y);
+  vec3 codeSum = texelFetch(positions, cloud_texel(stage1Code), 0).xyz
+    + texelFetch(positions, cloud_texel(cloud.stage1Count + stage2Code), 0).xyz;
   return (
-    texelFetch(positions, cloud_texel(stage1Code), 0).xyz
-    + texelFetch(positions, cloud_texel(cloud.stage1Count + stage2Code), 0).xyz
-    + instanceStackOffsets
+    instanceInverseLengths * codeSum - cloud.centre.xyz + instanceStackOffsets
   ) * cloud.halfWidth;
 }
 
@@ -287,6 +294,7 @@ const cloudModule = {
   },
   uniformTypes: {
     accentColor: "vec4<f32>",
+    centre: "vec4<f32>",
     seed: "vec4<f32>",
     swipe: "vec4<f32>",
     threshold: "f32",
@@ -328,6 +336,7 @@ export class CloudExtension extends LayerExtension {
     release: null,
     startPositionTexture: null,
     endPositionTexture: null,
+    centre: [0, 0, 0],
     startCloud: false,
     endCloud: true,
     settle: 1,
@@ -428,61 +437,50 @@ export class CloudExtension extends LayerExtension {
         endCloud: props.endCloud ? 1 : 0,
         selectedPoint: props.selectedPoint,
         accentColor: toVec4(props.accentColor),
+        centre: [...props.centre, 0],
       },
     });
   }
 }
 
-/** Return the value of a 16-bit float from its raw bits. */
-function decodeHalf(bits: number): number {
-  // Sign (1 bit), exponent (5 bits) and fraction (10 bits). Exponent 0 holds the
-  // subnormal numbers and 31 the infinities and NaN.
-  const sign = bits & 0x8000 ? -1 : 1;
-  const exponent = (bits >> 10) & 0x1f;
-  const fraction = bits & 0x3ff;
-  if (exponent === 0) {
-    return sign * 2 ** -14 * (fraction / 1024);
-  }
-  if (exponent === 31) {
-    return fraction ? Number.NaN : sign * Number.POSITIVE_INFINITY;
-  }
-  return sign * 2 ** (exponent - 15) * (1 + fraction / 1024);
-}
-
 /** Return a point's place in the cloud in scene metres, the same sum as on the GPU. */
 export function getCloudPlace(
-  positions: Uint16Array,
+  positions: Float32Array,
   stage1Count: number,
   codes: [number, number],
+  inverseLength: number,
+  centre: [number, number, number],
   stackOffset: [number, number, number],
   halfWidth: number,
 ): [number, number, number] {
   const [stage1Code, stage2Code] = codes;
   return [0, 1, 2].map(
     (axis) =>
-      (decodeHalf(positions[3 * stage1Code + axis]) +
-        decodeHalf(positions[3 * (stage1Count + stage2Code) + axis]) +
+      (inverseLength *
+        (positions[3 * stage1Code + axis] +
+          positions[3 * (stage1Count + stage2Code) + axis]) -
+        centre[axis] +
         stackOffset[axis]) *
       halfWidth,
   ) as [number, number, number];
 }
 
-/** Put each code's three 16-bit float positions into a texture that the GPU looks up by code, the stage-1 codes first. */
+/** Put each code's three float32 positions into a texture that the GPU looks up by code, the stage-1 codes first. */
 export function createPositionTexture(
   device: Device,
-  positions: Uint16Array,
+  positions: Float32Array,
 ): Texture {
-  // Four half floats (x, y, z and an unused fourth) per code in rows of
-  // CODE_TEXTURE_WIDTH codes, as many rows as needed
+  // Four floats (x, y, z and an unused fourth) per code in rows of CODE_TEXTURE_WIDTH
+  // codes, as many rows as needed
   const codeCount = positions.length / 3;
   const height = Math.ceil(codeCount / CODE_TEXTURE_WIDTH);
-  const data = new Uint16Array(CODE_TEXTURE_WIDTH * height * 4);
+  const data = new Float32Array(CODE_TEXTURE_WIDTH * height * 4);
   for (let code = 0; code < codeCount; code++) {
     data.set(positions.subarray(3 * code, 3 * code + 3), 4 * code);
   }
   // No mipmaps and no filtering, so each texel stays one code
   const texture = device.createTexture({
-    format: "rgba16float",
+    format: "rgba32float",
     width: CODE_TEXTURE_WIDTH,
     height,
     mipLevels: 1,

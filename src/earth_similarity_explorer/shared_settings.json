@@ -16,6 +16,6 @@
   "CLASS_THRESHOLD_HEADER": "Class-Threshold",
   "BODY_HASH_HEADER": "x-amz-content-sha256",
   "PINNED_RELEASES": {
-    "upper-bavaria": "v2024.1"
+    "upper-bavaria": "v2024.2"
   }
 }
