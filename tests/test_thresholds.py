@@ -9,7 +9,6 @@ from earth_similarity_explorer.api.thresholds import (
     PixelCounts,
     count_lit_pixels,
     find_class_marks,
-    find_highlighted_combinations,
     get_combination_code_weights,
     get_combination_similarities,
     get_similarity_histogram,
@@ -138,25 +137,6 @@ def test_combination_similarity_is_its_two_scores_times_its_inverse_length() -> 
 
     # (0.9 + 0.01) · 1.1 and (0.5 − 0.02) · 0.9
     np.testing.assert_allclose(actual=similarities, desired=[1.001, 0.432])
-
-
-def test_a_threshold_highlights_the_combinations_at_or_above_it() -> None:
-    """A threshold keeps the combinations whose similarity is at least the threshold."""
-    combinations: PixelCounts = PixelCounts(
-        stage1_codes=np.array(object=[1, 0, 2]),
-        stage2_codes=np.array(object=[0, 1, 0]),
-        inverse_lengths=np.array(object=[1.1, 0.9, 1.0]),
-        pixel_counts=np.array(object=[4, 2, 3]),
-    )
-
-    highlighted: PixelCounts = find_highlighted_combinations(
-        combinations=combinations,
-        similarities=np.array(object=[1.0, 0.4, 0.2]),
-        threshold=0.4,
-    )
-
-    assert highlighted.stage1_codes.tolist() == [1, 0]
-    assert highlighted.pixel_counts.tolist() == [4, 2]
 
 
 def test_code_weights_sum_the_inverse_lengths_of_the_counted_pixels() -> None:

@@ -1,4 +1,4 @@
-"""Tests of selecting pixels by polygons from the code tiles (api.selection)."""
+"""Tests of selections and of reading their ground from code tiles (api.selection)."""
 
 import math
 from pathlib import Path
@@ -12,9 +12,10 @@ from shapely.geometry.base import BaseGeometry
 
 from earth_similarity_explorer.api.selection import (
     Selection,
+    SelectionPolygons,
+    build_ground,
     choose_selection_level,
     find_selected_pixels,
-    get_code_weights,
 )
 from earth_similarity_explorer.pipeline.stages.release import (
     encode_code_tile,
@@ -23,6 +24,8 @@ from earth_similarity_explorer.pipeline.stages.release import (
 from earth_similarity_explorer.settings import (
     CODE_TILES_DIR,
     CODES_NODATA,
+    EMBEDDING_BANDS,
+    SELECTION_MAX_HIGHLIGHTS,
     SELECTION_MAX_POLYGONS,
     SELECTION_MAX_VERTICES,
 )
@@ -143,14 +146,66 @@ def build_metadata() -> ReleaseMetadata:
 def test_selection_accepts_only_polygons_within_the_caps_and_with_finite_coordinates(
     coordinates: list[list[list[list[float]]]], expected_error: str | None
 ) -> None:
-    """Only selections within the caps and with finite coordinates are accepted."""
-    selection: dict[str, object] = {"type": "MultiPolygon", "coordinates": coordinates}
+    """Only polygons within the caps and with finite coordinates are accepted."""
+    polygons: dict[str, object] = {"type": "MultiPolygon", "coordinates": coordinates}
 
     if expected_error is None:
-        Selection.model_validate(obj=selection)
+        SelectionPolygons.model_validate(obj=polygons)
     else:
         with pytest.raises(expected_exception=ValidationError, match=expected_error):
+            SelectionPolygons.model_validate(obj=polygons)
+
+
+@pytest.mark.parametrize(
+    argnames=("similar_count", "class_count", "is_accepted"),
+    argvalues=[
+        (SELECTION_MAX_HIGHLIGHTS, 0, True),
+        (SELECTION_MAX_HIGHLIGHTS - 1, 1, True),
+        (SELECTION_MAX_HIGHLIGHTS - 1, 2, False),
+    ],
+)
+def test_selection_holds_at_most_the_cap_of_similar_parts_and_classes_together(
+    similar_count: int, class_count: int, is_accepted: bool
+) -> None:
+    """Similar parts and classes together count against one cap."""
+    selection: dict[str, object] = {
+        "similar": [{"query": [1.0] * len(EMBEDDING_BANDS), "threshold": 0.0}]
+        * similar_count,
+        "classes": ["set:class"] * class_count,
+    }
+
+    if is_accepted:
+        Selection.model_validate(obj=selection)
+    else:
+        with pytest.raises(expected_exception=ValidationError, match="At most"):
             Selection.model_validate(obj=selection)
+
+
+def test_ground_merges_the_squares_of_the_cells_with_the_polygons() -> None:
+    """A cell at level L is a square 2^L pixels wide, merged with the polygons."""
+    # The level-0 cell (column 1, row 0) is the square x 10–20, y 10–20 below the
+    # raster's top-left corner (0, 20). The level-1 cell (1, 0) is x 20–40, y 0–20. The
+    # polygon x 0–15, y 10–20 overlaps the first cell.
+    selection: Selection = Selection.model_validate(
+        obj={
+            "cells": [(0, 1, 0), (1, 1, 0)],
+            "polygons": {
+                "type": "MultiPolygon",
+                "coordinates": [[[[0, 10], [15, 10], [15, 20], [0, 20], [0, 10]]]],
+            },
+        }
+    )
+
+    ground: BaseGeometry = build_ground(
+        metadata=build_metadata().model_copy(update={"west": 0.0, "north": 20.0}),
+        selection=selection,
+    )
+
+    expected: BaseGeometry = shapely.union(
+        a=shapely.box(xmin=0, ymin=10, xmax=20, ymax=20),
+        b=shapely.box(xmin=20, ymin=0, xmax=40, ymax=20),
+    )
+    assert shapely.equals(a=ground, b=expected)
 
 
 @pytest.mark.parametrize(
@@ -202,10 +257,10 @@ def test_selection_level_is_the_finest_within_the_pixel_and_tile_budgets(
     assert level == expected_level
 
 
-def test_golden_polygon_weighs_each_code_by_the_inverse_lengths_of_its_pixels(
+def test_golden_polygon_selects_the_area_pixels_whose_centres_lie_inside_it(
     tmp_path: Path,
 ) -> None:
-    """Selected pixels in any tile add their inverse lengths to their codes' weights."""
+    """A polygon selects the pixels of the area in any tile whose centres it holds."""
     # A raster of 4 × 2 pixels of 10 m in two tiles of 2 × 2, with its top-left corner
     # at 0, 20 m, 10 stage-1 and 8 stage-2 codes (3 bits), and inverse lengths whose
     # bytes are steps of 0.001 from 0.9
@@ -255,7 +310,7 @@ def test_golden_polygon_weighs_each_code_by_the_inverse_lengths_of_its_pixels(
         )
     # The top row of the left tile and of the right tile's first column (y 10 to 20 m,
     # x 0 to 30 m), and the left tile's bottom-left pixel
-    selection: Selection = Selection.model_validate(
+    polygons: SelectionPolygons = SelectionPolygons.model_validate(
         obj={
             "type": "MultiPolygon",
             "coordinates": [
@@ -268,20 +323,11 @@ def test_golden_polygon_weighs_each_code_by_the_inverse_lengths_of_its_pixels(
     stage1_codes, stage2_codes, inverse_lengths = find_selected_pixels(
         release=LocalStore(prefix=tmp_path),
         metadata=metadata,
-        geometry=selection.geometry,
+        geometry=polygons.geometry,
         level=0,
     )
-    stage1_weights: np.ndarray = get_code_weights(
-        codes=stage1_codes, inverse_lengths=inverse_lengths, code_count=10
-    )
-    stage2_weights: np.ndarray = get_code_weights(
-        codes=stage2_codes, inverse_lengths=inverse_lengths, code_count=8
-    )
 
-    # W1[5] = 1.01 + 0.99, W1[9] = 1.02, W2[2] = 1.01 + 1.02 and W2[7] = 0.99
-    np.testing.assert_allclose(
-        actual=stage1_weights, desired=[0, 0, 0, 0, 0, 2.00, 0, 0, 0, 1.02]
-    )
-    np.testing.assert_allclose(
-        actual=stage2_weights, desired=[0, 0, 2.03, 0, 0, 0, 0, 0.99]
-    )
+    # The left tile's two pixels come first, then the right tile's pixel
+    assert stage1_codes.tolist() == [5, 5, 9]
+    assert stage2_codes.tolist() == [2, 7, 2]
+    np.testing.assert_allclose(actual=inverse_lengths, desired=[1.01, 0.99, 1.02])

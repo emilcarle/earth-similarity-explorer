@@ -10,7 +10,10 @@ from earth_similarity_explorer.api.search import (
     get_selection_mean,
     score_codes,
 )
-from earth_similarity_explorer.api.selection import get_code_weights
+from earth_similarity_explorer.api.thresholds import (
+    PixelCounts,
+    get_combination_code_weights,
+)
 from earth_similarity_explorer.settings import SCORE_DTYPE, SCORE_LEVEL_MAX
 
 
@@ -55,16 +58,22 @@ def test_selection_mean_is_the_mean_of_the_unit_approximations() -> None:
         stage1_means[pixel_stage1_codes] + stage2_codes[pixel_stage2_codes]
     )
     inverse_lengths: np.ndarray = 1 / np.linalg.norm(x=approximations, axis=1)
+    stage1_weights, stage2_weights = get_combination_code_weights(
+        combinations=PixelCounts(
+            stage1_codes=pixel_stage1_codes,
+            stage2_codes=pixel_stage2_codes,
+            inverse_lengths=inverse_lengths,
+            pixel_counts=np.ones(shape=5, dtype=np.int64),
+        ),
+        stage1_count=4,
+        stage2_count=3,
+    )
 
     selection_mean: np.ndarray = get_selection_mean(
         stage1_means=stage1_means,
         stage2_codes=stage2_codes,
-        stage1_weights=get_code_weights(
-            codes=pixel_stage1_codes, inverse_lengths=inverse_lengths, code_count=4
-        ),
-        stage2_weights=get_code_weights(
-            codes=pixel_stage2_codes, inverse_lengths=inverse_lengths, code_count=3
-        ),
+        stage1_weights=stage1_weights,
+        stage2_weights=stage2_weights,
         pixel_count=5,
     )
 

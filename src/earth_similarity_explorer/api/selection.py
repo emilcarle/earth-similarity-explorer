@@ -1,15 +1,25 @@
-"""Selections of pixels by polygons and the reading of their codes from code tiles.
+"""Selections of pixels and the reading of their ground's codes from code tiles.
 
-A selection is read at the finest pyramid level at which it stays within its budget of
-pixels and tiles. A large or scattered selection is therefore read more coarsely. The
-codes and inverse lengths of its pixels come from the code tiles that it reaches into.
+The clicked cells and the drawn polygons of a selection make up its ground. The ground
+is read at the finest pyramid level at which it stays within its budget of pixels and
+tiles. A large or scattered ground is therefore read more coarsely. The codes and
+inverse lengths of its pixels come from the code tiles that it reaches into.
 
 Terms:
-    selection: Polygons drawn on the map. A selection selects the area's pixels whose
-        centres lie inside the polygons. The API receives a selection as a GeoJSON
-        MultiPolygon in the area's UTM metres.
+    selection: The pixels that a visitor selects, made of clicked cells, drawn
+        polygons, similar parts and class parts. A pixel that lies in several parts
+        counts once.
+    cell: Square of the code raster at a pyramid level, which a click selects. At level
+        L a cell is 2^L pixels wide. Its column and row count from the code raster's
+        top-left corner.
+    ground: The land that a selection's cells and polygons cover, as one geometry in
+        the area's UTM metres. It selects the area's pixels whose centres lie inside it.
+    highlight part: Pixels of the whole area that a search highlights at a threshold.
+        A similar part is the highlight of an earlier search, which Select similar
+        makes part of the selection. A class part is the highlight of a class's own
+        search at the class's threshold.
 
-Terms of the release are defined in shared.
+Terms of the release are defined in shared and those of the search in api.search.
 """
 
 from functools import cached_property
@@ -19,7 +29,7 @@ import numpy as np
 import shapely
 from geojson_pydantic import MultiPolygon
 from obstore.store import ObjectStore
-from pydantic import ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, model_validator
 from rasterio.features import geometry_mask
 from rasterio.transform import from_origin
 from shapely.geometry import shape
@@ -31,7 +41,10 @@ from earth_similarity_explorer.api.tiles import (
     split_code_ids,
 )
 from earth_similarity_explorer.settings import (
+    EMBEDDING_BANDS,
     NO_CODE_ID,
+    SELECTION_MAX_CELLS,
+    SELECTION_MAX_HIGHLIGHTS,
     SELECTION_MAX_PIXELS,
     SELECTION_MAX_POLYGONS,
     SELECTION_MAX_TILES,
@@ -40,12 +53,12 @@ from earth_similarity_explorer.settings import (
 from earth_similarity_explorer.shared import ReleaseMetadata
 
 
-# SELECTION MODEL
-class Selection(MultiPolygon):
+# SELECTION MODELS
+class SelectionPolygons(MultiPolygon):
     """Polygons that select pixels as a GeoJSON MultiPolygon in the area's UTM metres.
 
-    A selection holds at most SELECTION_MAX_POLYGONS polygons and at most
-    SELECTION_MAX_VERTICES vertices in all its rings. All its coordinates are finite.
+    The polygons are at most SELECTION_MAX_POLYGONS with at most SELECTION_MAX_VERTICES
+    vertices in all their rings. All their coordinates are finite.
 
     Attributes:
         bbox: Bounding box of the polygons if the GeoJSON gives one (tuple of 4 or 6
@@ -61,14 +74,14 @@ class Selection(MultiPolygon):
 
     @model_validator(mode="after")
     def check_size(self) -> Self:
-        """Reject a selection with more polygons or vertices than the caps allow.
+        """Reject more polygons or vertices than the caps allow.
 
         Returns:
-            The selection itself (Selection).
+            The polygons themselves (SelectionPolygons).
 
         Raises:
-            ValueError: The selection holds more than SELECTION_MAX_POLYGONS polygons or
-                more than SELECTION_MAX_VERTICES vertices.
+            ValueError: There are more than SELECTION_MAX_POLYGONS polygons or more than
+                SELECTION_MAX_VERTICES vertices.
         """
         # Count the polygons and the positions of all their rings (outer rings and
         # holes)
@@ -83,7 +96,7 @@ class Selection(MultiPolygon):
 
     @cached_property
     def geometry(self) -> BaseGeometry:
-        """The selection's ground as one valid shapely geometry in UTM metres.
+        """The polygons as one valid shapely geometry in UTM metres.
 
         Overlapping polygons are merged. A ring that crosses itself is split into the
         parts that it encloses, and rings that enclose nothing are dropped. The geometry
@@ -95,6 +108,65 @@ class Selection(MultiPolygon):
         return shapely.make_valid(
             geometry=shape(context=self), method="structure", keep_collapsed=False
         )
+
+
+class HighlightQuery(BaseModel):
+    """The query of a search and the threshold at which the page highlights.
+
+    All values are finite.
+
+    Attributes:
+        query: Query of the search, as a search's header QUERY_HEADER gives it or as a
+            class's signature (list of 64 floats).
+        threshold: Similarity at or above which the page highlights a pixel.
+    """
+
+    # Reject NaN and infinite values, which JSON parsing in Python lets through
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    query: list[float] = Field(
+        min_length=len(EMBEDDING_BANDS), max_length=len(EMBEDDING_BANDS)
+    )
+    threshold: float
+
+
+class Selection(BaseModel):
+    """The parts of a selection. Each kind of part may be left out.
+
+    Attributes:
+        cells: The clicked cells, at most SELECTION_MAX_CELLS (list of (level, column,
+            row) tuples).
+        polygons: The drawn polygons (SelectionPolygons), or None.
+        similar: The similar parts (list of HighlightQuery).
+        classes: Keys of the classes whose class parts the selection holds (list of
+            str).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    cells: list[tuple[NonNegativeInt, NonNegativeInt, NonNegativeInt]] = Field(
+        default=[], max_length=SELECTION_MAX_CELLS
+    )
+    polygons: SelectionPolygons | None = None
+    similar: list[HighlightQuery] = []
+    classes: list[str] = []
+
+    @model_validator(mode="after")
+    def check_highlight_count(self) -> Self:
+        """Reject more similar parts and class parts together than the cap allows.
+
+        Returns:
+            The selection itself (Selection).
+
+        Raises:
+            ValueError: The selection holds more than SELECTION_MAX_HIGHLIGHTS similar
+                parts and class parts together.
+        """
+        if len(self.similar) + len(self.classes) > SELECTION_MAX_HIGHLIGHTS:
+            raise ValueError(
+                f"At most {SELECTION_MAX_HIGHLIGHTS} similar parts and classes"
+            )
+        return self
 
 
 # LEVEL CHOICE
@@ -184,20 +256,51 @@ def choose_selection_level(metadata: ReleaseMetadata, geometry: BaseGeometry) ->
     return len(metadata.tiles) - 1
 
 
+# GROUND
+def build_ground(metadata: ReleaseMetadata, selection: Selection) -> BaseGeometry:
+    """Merge a selection's cells and polygons into its ground.
+
+    Args:
+        metadata: Metadata of the release (ReleaseMetadata).
+        selection: The selection (Selection).
+
+    Returns:
+        The ground in UTM metres (shapely geometry). It is empty for a selection without
+        cells and polygons.
+    """
+    # Make the square of each cell, 2^L pixels wide at level L, counted from the code
+    # raster's top-left corner
+    cell_boxes: list[BaseGeometry] = [
+        shapely.box(
+            xmin=metadata.west + col * metadata.pixel_size_m * 2**level,
+            ymin=metadata.north - (row + 1) * metadata.pixel_size_m * 2**level,
+            xmax=metadata.west + (col + 1) * metadata.pixel_size_m * 2**level,
+            ymax=metadata.north - row * metadata.pixel_size_m * 2**level,
+        )
+        for level, col, row in selection.cells
+    ]
+    polygons: list[BaseGeometry] = (
+        [] if selection.polygons is None else [selection.polygons.geometry]
+    )
+    # Merge the squares and the polygons, so ground that several of them cover counts
+    # once when the level is chosen
+    return shapely.union_all(geometries=cell_boxes + polygons)
+
+
 # SELECTED PIXELS
 def find_selected_pixels(
     release: ObjectStore, metadata: ReleaseMetadata, geometry: BaseGeometry, level: int
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Read the codes and inverse lengths of the area's pixels inside a selection.
+    """Read the codes and inverse lengths of the area's pixels inside a geometry.
 
-    A pixel is selected when its centre lies inside the selection's ground and the pixel
-    belongs to the area. The pixels come tile by tile and row by row within each tile. A
-    selection without such a pixel gives empty arrays.
+    A pixel is selected when its centre lies inside the geometry and the pixel belongs
+    to the area. The pixels come tile by tile and row by row within each tile. A
+    geometry without such a pixel gives empty arrays.
 
     Args:
         release: Storage of the area's release folder (obstore ObjectStore).
         metadata: Metadata of the release (ReleaseMetadata).
-        geometry: The selection's ground in UTM metres (shapely geometry).
+        geometry: A selection's ground or a view in UTM metres (shapely geometry).
         level: Pyramid level whose code tiles are read.
 
     Returns:
@@ -247,22 +350,3 @@ def find_selected_pixels(
             inverse_length_bytes=np.concatenate(selected_bytes), metadata=metadata
         ),
     )
-
-
-def get_code_weights(
-    codes: np.ndarray, inverse_lengths: np.ndarray, code_count: int
-) -> np.ndarray:
-    """Return the weight of every code of one stage in a selection.
-
-    The weight of a code is the sum of the inverse lengths of all selected pixels that
-    use this code.
-
-    Args:
-        codes: Code of each selected pixel in the stage (uint32 array, pixels).
-        inverse_lengths: Inverse length of each selected pixel (float64 array, pixels).
-        code_count: Number of codes in the stage (K1 or K2).
-
-    Returns:
-        Weight of each code of the stage (float64 array, codes).
-    """
-    return np.bincount(codes, weights=inverse_lengths, minlength=code_count)

@@ -186,31 +186,6 @@ def get_combination_similarities(
     ) * combinations.inverse_lengths
 
 
-def find_highlighted_combinations(
-    combinations: PixelCounts, similarities: np.ndarray, threshold: float
-) -> PixelCounts:
-    """Return the combinations whose pixels a threshold highlights.
-
-    Args:
-        combinations: The area's pixels counted per combination of codes and inverse
-            length (PixelCounts).
-        similarities: Similarity of each combination's pixels to the query (float64
-            array, combinations).
-        threshold: Similarity at or above which a pixel is highlighted.
-
-    Returns:
-        The highlighted pixels counted per combination (PixelCounts).
-    """
-    # Keep the combinations whose similarity lies at or above the threshold
-    is_highlighted: np.ndarray = similarities >= threshold
-    return PixelCounts(
-        stage1_codes=combinations.stage1_codes[is_highlighted],
-        stage2_codes=combinations.stage2_codes[is_highlighted],
-        inverse_lengths=combinations.inverse_lengths[is_highlighted],
-        pixel_counts=combinations.pixel_counts[is_highlighted],
-    )
-
-
 def get_combination_code_weights(
     combinations: PixelCounts, stage1_count: int, stage2_count: int
 ) -> tuple[np.ndarray, np.ndarray]:

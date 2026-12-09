@@ -262,6 +262,11 @@ SCORE_LEVEL_MAX: int = SHARED_SETTINGS["SCORE_LEVEL_MAX"]
 # drawing.
 SELECTION_MAX_POLYGONS: int = SHARED_SETTINGS["SELECTION_MAX_POLYGONS"]
 SELECTION_MAX_VERTICES: int = SHARED_SETTINGS["SELECTION_MAX_VERTICES"]
+# A selection holds at most this many clicked cells, so merging them stays within a few
+# tenths of a second. It holds at most this many similar parts and class parts
+# together, since each of them is a search over the area's code pixel counts.
+SELECTION_MAX_CELLS: int = SHARED_SETTINGS["SELECTION_MAX_CELLS"]
+SELECTION_MAX_HIGHLIGHTS: int = SHARED_SETTINGS["SELECTION_MAX_HIGHLIGHTS"]
 # The slider's positions stand for shares of the area on a log scale, from the whole
 # area down to SLIDER_MIN_SHARE in SLIDER_STEPS_PER_DECADE steps per factor of ten. The
 # API sends one threshold per position and the page picks them by position.
