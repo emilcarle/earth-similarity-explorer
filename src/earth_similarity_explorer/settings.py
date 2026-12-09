@@ -49,11 +49,13 @@ AREA_STATISTICS_FILE: str = "area_statistics.npz"
 LABELS_DIR: Path = DATA_DIR / "labels"
 CLASSES_FILE: str = "classes.parquet"
 EVALUATION_CLASSES_FILE: str = "evaluation_classes.parquet"
-# The evaluation stage writes the winner's settings and scores (a DVC metrics file), and
-# the scores of both searches for every class and similarity
+# The evaluation stage writes the winner's settings and scores (a DVC metrics file), the
+# scores of both searches for every class and similarity, and the scores of the pixel
+# and patch queries for every class and similarity
 EVALUATION_DIR: Path = DATA_DIR / "evaluation"
 METRICS_FILE: str = "metrics.json"
 CLASS_SCORES_FILE: str = "class_scores.parquet"
+QUERY_SCORES_FILE: str = "query_scores.parquet"
 # The release stage writes the files that the API and the web page serve, in the layout
 # a published release keeps, with the code tiles in a subfolder
 RELEASE_DIR: Path = DATA_DIR / "release"

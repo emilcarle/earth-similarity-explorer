@@ -15,6 +15,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    PositiveFloat,
     field_validator,
     model_validator,
 )
@@ -182,6 +183,13 @@ class EvaluationParams(BaseModel):
             interval of C.
         confidence: Share of the resampled scores inside the confidence interval (0 to
             1).
+        query_alphas: Alphas of the signature matrix that the pixel and patch queries
+            are compared at (list of positive floats, increasing).
+        queries_per_class: Number of pixel queries and of patch queries per class.
+        scored_pixels: Number of evaluation pixels that the pixel and patch queries
+            rank.
+        patch_radius_px: Pixels between a patch query's pixel and each edge of its
+            square window.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -190,6 +198,10 @@ class EvaluationParams(BaseModel):
     signature_alphas: IncreasingList[Annotated[float, Field(ge=0)]]
     bootstrap_resamples: PositiveInt
     confidence: float = Field(gt=0, lt=1)
+    query_alphas: IncreasingList[PositiveFloat]
+    queries_per_class: PositiveInt
+    scored_pixels: PositiveInt
+    patch_radius_px: PositiveInt
 
     @field_validator("band_percentiles")
     @classmethod
@@ -215,14 +227,20 @@ class EvaluationParams(BaseModel):
 class SignatureParams(BaseModel):
     """Parameters of the signature that every search ranks the pixels by.
 
+    An alpha is the share of the mean variance of the bands that is added to every
+    band's variance before the covariance is inverted.
+
     Attributes:
-        alpha: Share of the mean variance of the bands that is added to every band's
-            variance before the covariance is inverted (at least 0).
+        class_alpha: Alpha of a selection without clicked cells and drawn polygons,
+            such as a class (positive).
+        ground_alpha: Alpha of a selection of clicked cells and drawn polygons only
+            (positive).
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    alpha: float = Field(ge=0)
+    class_alpha: PositiveFloat
+    ground_alpha: PositiveFloat
 
 
 class Params(BaseModel):

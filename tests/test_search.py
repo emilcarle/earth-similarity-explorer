@@ -7,6 +7,7 @@ from earth_similarity_explorer.api.search import (
     decode_scores,
     encode_scores,
     get_score_scale,
+    get_selection_alpha,
     get_selection_mean,
     score_codes,
 )
@@ -82,6 +83,21 @@ def test_selection_mean_is_the_mean_of_the_unit_approximations() -> None:
         actual=selection_mean,
         desired=(approximations * inverse_lengths[:, None]).mean(axis=0),
     )
+
+
+@pytest.mark.parametrize(
+    argnames=("ground_share", "expected_alpha"),
+    argvalues=[(0.0, 0.001), (1.0, 10.0), (0.5, 0.1), (0.25, 0.01)],
+)
+def test_selection_alpha_moves_on_a_log_scale_with_the_ground_share(
+    ground_share: float, expected_alpha: float
+) -> None:
+    """The alpha moves from the class alpha to the ground alpha on a log scale."""
+    alpha: float = get_selection_alpha(
+        ground_share=ground_share, class_alpha=0.001, ground_alpha=10.0
+    )
+
+    assert alpha == pytest.approx(expected=expected_alpha)
 
 
 def test_score_scale_lets_the_stage_closer_to_its_bound_reach_it() -> None:

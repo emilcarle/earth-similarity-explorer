@@ -13,6 +13,7 @@ from httpx import Response
 
 from earth_similarity_explorer.api import app as app_module
 from earth_similarity_explorer.api.search import decode_scores
+from earth_similarity_explorer.api.selection import Selection
 from earth_similarity_explorer.pipeline.stages.release import (
     encode_code_tile,
     pack_code_ids,
@@ -120,7 +121,8 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
         inverse_length_max=1.1,
         stage1_score_bound=1.0,
         stage2_score_bound=0.1,
-        signature_alpha=0.003,
+        class_signature_alpha=0.003,
+        ground_signature_alpha=3.0,
         code_pixel_counts_level=0,
         size_bytes=1,
     )
@@ -444,6 +446,30 @@ def test_class_part_adds_the_pixels_its_own_search_highlights(
         buffer=response.content, dtype=SCORE_DTYPE, count=5
     )
     assert levels.tolist() == [65535, 65535, 0, 65535, 65535]
+
+
+@pytest.mark.parametrize(
+    argnames=("selection", "expected_ground_share"),
+    argvalues=[
+        # Both top-row pixels of the polygon are ground pixels
+        ({"polygons": TOP_ROW}, 1.0),
+        # Class R holds the top row, so the polygon adds no ground pixel
+        ({"polygons": TOP_ROW, "classes": ["test-set:R"]}, 0.0),
+        # The clicked bottom pixel is one of three pixels next to R's top row
+        ({"cells": [[0, 1, 1]], "classes": ["test-set:R"]}, 1 / 3),
+    ],
+    ids=["ground-only", "ground-inside-class", "click-and-class"],
+)
+def test_ground_share_counts_the_ground_pixels_that_no_highlight_part_holds(
+    client: TestClient, selection: dict, expected_ground_share: float
+) -> None:
+    """The ground share counts only the ground pixels outside every highlight part."""
+    _, _, ground_share = app_module.read_selection(
+        loaded=app_module.app.state.areas["test"],
+        selection=Selection.model_validate(obj=selection),
+    )
+
+    assert ground_share == pytest.approx(expected=expected_ground_share)
 
 
 def test_selected_pixels_count_the_full_resolution_pixels_they_stand_for(

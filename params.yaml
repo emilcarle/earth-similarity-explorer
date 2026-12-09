@@ -36,7 +36,12 @@ evaluation:
   signature_alphas: [0, 0.001, 0.003, 0.01, 0.03]  # Alphas of the signature that the class searches are compared at
   bootstrap_resamples: 1000                        # Resamples of the classes for the confidence interval of C
   confidence: 0.95                                 # Level of the confidence interval of C
+  query_alphas: [0.003, 0.01, 0.03, 0.1, 0.3, 1, 3, 10]  # Alphas of the signature that the pixel and patch queries are compared at
+  queries_per_class: 20                                  # Pixel queries and patch queries per class
+  scored_pixels: 200000                                  # Evaluation pixels that the pixel and patch queries rank
+  patch_radius_px: 15                                    # Pixels from a patch query's pixel to each edge of its square window
 
 # Search
-signature:
-  alpha: 0.003  # Share of the mean band variance that is added to every band's variance before the covariance is inverted
+signature:  # An alpha is the share of the mean band variance that is added to every band's variance before the covariance is inverted
+  class_alpha: 0.003  # Alpha of a selection without clicked cells and drawn polygons, such as a class
+  ground_alpha: 3     # Alpha of a selection of clicked cells and drawn polygons only. A mix moves between the two on a log scale by its share of these pixels

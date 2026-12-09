@@ -12,15 +12,28 @@ search and in a codebook search, whose best F1, class retrieval ratio and overla
 the stage compares. Both searches are also scored with the signature at every alpha
 of a small grid.
 
+Last, the stage scores how well a single place finds its class. Each class gets pixel
+queries and patch queries around evaluation pixels drawn at random. Each query ranks the
+scored pixels in a codebook search, by cosine similarity and by the signature at every
+alpha of a second grid.
+
 Terms:
     HNSW agreement: The share of the evaluation pixels whose stage-1 code in the code
         raster is the one that exact search over the stage-1 codes finds.
     cosine query: A class's mean approximation scaled to unit length. A pixel's score
         is the cosine similarity of the pixel and the class's mean.
     similarity: How a class's query is built, either signature or cosine.
+    pixel query: The approximation of one evaluation pixel of a class.
+    patch query: The mean approximation of a class's pixels in a square window around
+        one evaluation pixel of the class.
+    scored pixels: The evaluation pixels that the pixel and patch queries rank. The
+        query pixels come from the other evaluation pixels.
+    area-weighted F1: The mean of the classes' best F1s, in which each class counts by
+        its share of the evaluation pixels.
 
 Terms of the codebook are defined in pipeline.codebook, those of the scoring in
-pipeline.scoring, those of the pixels in pipeline.embeddings, those of the sampling
+pipeline.scoring, those of the pixels in pipeline.embeddings, those of the label sets in
+pipeline.label_sets, those of the sampling
 in pipeline.stages.sampling, those of the sweep in pipeline.stages.training, those of
 the code raster and the signature in shared and those of the classes in
 pipeline.stages.labels.
@@ -33,6 +46,7 @@ import argparse
 import json
 import time
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -54,6 +68,11 @@ from earth_similarity_explorer.pipeline.embeddings import (
     list_tile_dirs,
     read_tile,
 )
+from earth_similarity_explorer.pipeline.label_sets import (
+    LabelSet,
+    load_label_set,
+    read_window_classes,
+)
 from earth_similarity_explorer.pipeline.params import Params, load_params
 from earth_similarity_explorer.pipeline.scoring import (
     get_best_model,
@@ -69,6 +88,7 @@ from earth_similarity_explorer.settings import (
     CLASSES_FILE,
     CODEBOOK_DIR,
     CODES_FILE,
+    CODES_NODATA,
     EMBEDDING_BANDS,
     EVALUATION_CLASSES_FILE,
     EVALUATION_DIR,
@@ -76,6 +96,7 @@ from earth_similarity_explorer.settings import (
     EVALUATION_SEED,
     LABELS_DIR,
     METRICS_FILE,
+    QUERY_SCORES_FILE,
     RUN_CODEBOOKS_DIR,
     RUNS_FILE,
     SAMPLES_DIR,
@@ -226,6 +247,203 @@ def get_label_set_metrics(
     }
 
 
+# PIXEL AND PATCH QUERIES
+def draw_query_pixels(
+    class_masks: np.ndarray,
+    is_scored: np.ndarray,
+    queries_per_class: int,
+    rng: np.random.Generator,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Draw the query pixels of every class from the evaluation pixels not scored.
+
+    A class gets query pixels only if the scored pixels and the other evaluation pixels
+    each hold at least queries_per_class of its pixels.
+
+    Args:
+        class_masks: Whether each evaluation pixel belongs to each class (bool array,
+            classes × pixels).
+        is_scored: Whether each evaluation pixel is a scored pixel (bool array, pixels).
+        queries_per_class: Number of query pixels per class.
+        rng: Random generator that draws the query pixels (numpy Generator).
+
+    Returns:
+        query_class_ids: Class ID of each query pixel (int64 array, query pixels).
+        query_pixels: Position of each query pixel among the evaluation pixels (int64
+            array, query pixels).
+    """
+    query_class_ids: list[np.ndarray] = []
+    query_pixels: list[np.ndarray] = []
+    for class_id, is_class in enumerate(class_masks):
+        candidates: np.ndarray = np.flatnonzero(is_class & ~is_scored)
+        # Skip a class with too few pixels to draw its queries from or to score them
+        if min(len(candidates), int(np.sum(is_class & is_scored))) < queries_per_class:
+            continue
+        query_pixels.append(
+            rng.choice(a=candidates, size=queries_per_class, replace=False)
+        )
+        query_class_ids.append(np.full(shape=queries_per_class, fill_value=class_id))
+    return np.concatenate(query_class_ids), np.concatenate(query_pixels)
+
+
+def find_pixel_positions(
+    pixel_ids: np.ndarray,
+    tile_dirs: list[Path],
+    offsets: np.ndarray,
+    area_transform: Any,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Find the row and column at which each pixel lies in the code raster.
+
+    Args:
+        pixel_ids: IDs of the pixels in any order (int64 array, pixels).
+        tile_dirs: Folders of the area's export tiles in the order of list_tile_dirs.
+        offsets: First pixel ID of each tile and the area's pixel count from
+            get_pixel_offsets (int64 array, tiles + 1).
+        area_transform: Transform of the code raster (rasterio Affine).
+
+    Returns:
+        rows: Row of each pixel in the order of pixel_ids (int64 array, pixels).
+        cols: Column of each pixel in the same order (int64 array, pixels).
+    """
+    rows: np.ndarray = np.empty(shape=len(pixel_ids), dtype=np.int64)
+    cols: np.ndarray = np.empty(shape=len(pixel_ids), dtype=np.int64)
+    for tile, tile_dir in enumerate(tile_dirs):
+        # Find the pixels of this tile and skip tiles without any
+        is_in_tile: np.ndarray = (pixel_ids >= offsets[tile]) & (
+            pixel_ids < offsets[tile + 1]
+        )
+        if not is_in_tile.any():
+            continue
+        # Read the first band alone, which is enough to find the pixels inside
+        stored, tile_transform = read_tile(tile_dir=tile_dir, indexes=[1])
+        window: Window = get_tile_window(
+            area_transform=area_transform,
+            tile_transform=tile_transform,
+            tile_shape=stored.shape[1:],
+        )
+        # List the row and column of the tile's inside pixels row by row, which is
+        # their pixel ID order, and pick each pixel's entry by its ID within the tile
+        inside_rows, inside_cols = np.nonzero(get_inside_mask(stored=stored))
+        local: np.ndarray = pixel_ids[is_in_tile] - offsets[tile]
+        # Shift the positions by the tile's place in the code raster
+        rows[is_in_tile] = window.row_off + inside_rows[local]
+        cols[is_in_tile] = window.col_off + inside_cols[local]
+    return rows, cols
+
+
+def read_patch_query(
+    source: Any,
+    label_set_path: Path,
+    label_set: LabelSet,
+    class_index: int,
+    row: int,
+    col: int,
+    radius: int,
+    codebook: Codebook,
+) -> np.ndarray:
+    """Read the patch query of a class around one pixel of the class.
+
+    The window's pixels beyond the code raster's edges or outside the area don't count.
+
+    Args:
+        source: The open code raster (rasterio dataset).
+        label_set_path: YAML file of the class's label set.
+        label_set: The class's label set (LabelSet).
+        class_index: The class's class index in its label set.
+        row: Row of the pixel in the code raster.
+        col: Column of the pixel in the code raster.
+        radius: Pixels from the pixel to each edge of the square window.
+        codebook: The codebook that the code raster's codes belong to (Codebook).
+
+    Returns:
+        The patch query (float64 array, 64).
+    """
+    # Read the codes of the square window around the pixel, with CODES_NODATA beyond
+    # the raster's edges (2 × side × side)
+    window: Window = Window.from_slices(
+        rows=(row - radius, row + radius + 1),
+        cols=(col - radius, col + radius + 1),
+        boundless=True,
+    )
+    stage1_ids, stage2_ids = source.read(
+        window=window, boundless=True, fill_value=CODES_NODATA
+    )
+    # Find the class of every pixel of the window in the label set's map
+    window_classes: np.ndarray = read_window_classes(
+        path=label_set_path,
+        label_set=label_set,
+        crs=source.crs.to_string(),
+        transform=source.window_transform(window),
+        shape=stage1_ids.shape,
+    )
+    # Keep the window's pixels of the class that lie inside the area
+    is_patch: np.ndarray = (window_classes == class_index) & (
+        stage1_ids != CODES_NODATA
+    )
+    # Add each kept pixel's stage-2 code to its stage-1 mean and scale the sum to unit
+    # length (pixels × 64)
+    approximations: np.ndarray = (
+        codebook.stage1_means[stage1_ids[is_patch]]
+        + codebook.stage2_codes[stage2_ids[is_patch]]
+    )
+    approximations /= np.linalg.norm(x=approximations, axis=1, keepdims=True)
+    # Average the approximations in float64 (64)
+    return approximations.mean(axis=0, dtype=np.float64)
+
+
+def get_query_best_f1s(
+    queries: np.ndarray,
+    query_class_ids: np.ndarray,
+    approximations: np.ndarray,
+    class_masks: np.ndarray,
+) -> np.ndarray:
+    """Find the best F1 of the codebook search from each query for the query's class.
+
+    Args:
+        queries: Query of each search (float64 array, queries × 64).
+        query_class_ids: Class ID of each query (int64 array, queries).
+        approximations: Approximation of each scored pixel (float32 array, pixels × 64).
+        class_masks: Whether each scored pixel belongs to each class (bool array,
+            classes × pixels).
+
+    Returns:
+        The best F1 of each query (float64 array, queries).
+    """
+    return np.array(
+        object=[
+            get_class_quality(
+                scores=approximations @ query, is_class=class_masks[class_id]
+            )[0]
+            for query, class_id in zip(queries, query_class_ids, strict=True)
+        ]
+    )
+
+
+def get_query_metrics(query_scores: pd.DataFrame) -> dict[str, dict[str, dict]]:
+    """Summarize how well the pixel and patch queries of one label set find the classes.
+
+    Args:
+        query_scores: Rows of one label set in the query scores table that main writes.
+
+    Returns:
+        The metrics as a dict from the kind of query (pixel or patch) to a dict from the
+        similarity (cosine or the signature's alpha) to a dict with the keys
+        median_best_f1 and area_weighted_best_f1.
+    """
+    metrics: dict[str, dict[str, dict]] = {}
+    for (query, similarity, alpha), scores in query_scores.groupby(
+        by=["query", "similarity", "alpha"], dropna=False, sort=False
+    ):
+        # Name a signature by its alpha, as the alpha grid of the class searches does
+        key: str = "cosine" if similarity == "cosine" else f"{alpha:g}"
+        metrics.setdefault(str(query), {})[key] = {
+            "median_best_f1": float(scores["median_best_f1"].median()),
+            "area_weighted_best_f1": float(
+                np.average(a=scores["median_best_f1"], weights=scores["class_share"])
+            ),
+        }
+    return metrics
+
+
 # EVALUATION STAGE
 def main() -> None:
     """Score the winner of the area named on the command line.
@@ -234,7 +452,12 @@ def main() -> None:
     JSON (a DVC metrics file). The key labels holds the metrics of each label set. The
     stage also writes the class scores table (Parquet) with one row per class and
     similarity. Its columns are class_id (int64), label_set, name and similarity (str),
-    approximation_error (float64) and the columns of get_class_search_scores.
+    approximation_error (float64) and the columns of get_class_search_scores. Last, it
+    writes the query scores table (Parquet) with one row per class, kind of query and
+    similarity. Its columns are class_id (int64), label_set, name, query (pixel or
+    patch) and similarity (cosine or signature) (str), alpha (float64, NaN for cosine),
+    median_best_f1 (float64, the median over the class's queries) and class_share
+    (float64, the class's share of the evaluation pixels).
     """
     # Read the area config from the command line, and the area's parameters
     config, _ = load_area_from_command_line(
@@ -265,10 +488,11 @@ def main() -> None:
     # the HNSW graph gave it in the code raster
     exact_ids, _ = find_pixel_codes(vectors=vectors, codebook=codebook)
     tile_dirs: list[Path] = list_tile_dirs(area_id=area_id)
+    offsets: np.ndarray = get_pixel_offsets(tile_dirs=tile_dirs)
     served_stage1_ids, served_stage2_ids = read_pixel_codes(
         pixel_ids=evaluation["pixel_id"].to_numpy(),
         tile_dirs=tile_dirs,
-        offsets=get_pixel_offsets(tile_dirs=tile_dirs),
+        offsets=offsets,
         codes_path=CODEBOOK_DIR / area_id / CODES_FILE,
     )
     hnsw_agreement: float = float(np.mean(served_stage1_ids == exact_ids))
@@ -288,7 +512,7 @@ def main() -> None:
     # Read the classes and the evaluation pixels' class ID in each label set
     classes: pd.DataFrame = pd.read_parquet(
         path=LABELS_DIR / area_id / CLASSES_FILE,
-        columns=["label_set", "name", *EMBEDDING_BANDS],
+        columns=["label_set", "code", "name", *EMBEDDING_BANDS],
     )
     evaluation_classes: pd.DataFrame = pd.read_parquet(
         path=LABELS_DIR / area_id / EVALUATION_CLASSES_FILE
@@ -341,7 +565,7 @@ def main() -> None:
             selection_mean=class_means,
             area_mean=area_mean,
             signature_matrix=get_signature_matrix(
-                covariance=covariance, alpha=params.signature.alpha
+                covariance=covariance, alpha=params.signature.class_alpha
             ),
         ),
         "cosine": class_means / np.linalg.norm(x=class_means, axis=1, keepdims=True),
@@ -382,6 +606,111 @@ def main() -> None:
         for alpha in params.evaluation.signature_alphas
     }
 
+    # Choose the scored pixels at random and draw the query pixels of every class from
+    # the other evaluation pixels
+    query_rng: np.random.Generator = np.random.default_rng(seed=EVALUATION_SEED)
+    is_scored: np.ndarray = np.zeros(shape=len(evaluation), dtype=bool)
+    is_scored[
+        query_rng.permutation(len(evaluation))[: params.evaluation.scored_pixels]
+    ] = True
+    query_class_ids, query_pixels = draw_query_pixels(
+        class_masks=class_masks,
+        is_scored=is_scored,
+        queries_per_class=params.evaluation.queries_per_class,
+        rng=query_rng,
+    )
+    # Find each class's class index in its label set, which the label set's map holds
+    label_sets: dict[str, tuple[Path, LabelSet]] = {
+        path.stem: (path, load_label_set(path=path)) for path in config.labels
+    }
+    class_indices: list[int] = [
+        [
+            str(label_class.code) for label_class in label_sets[label_set][1].classes
+        ].index(str(code))
+        for label_set, code in zip(classes["label_set"], classes["code"], strict=True)
+    ]
+    # Read each query pixel's patch query around the pixel's place in the code raster
+    with rasterio.open(fp=CODEBOOK_DIR / area_id / CODES_FILE) as source:
+        rows, cols = find_pixel_positions(
+            pixel_ids=evaluation["pixel_id"].to_numpy()[query_pixels],
+            tile_dirs=tile_dirs,
+            offsets=offsets,
+            area_transform=source.transform,
+        )
+        patch_queries: np.ndarray = np.stack(
+            arrays=[
+                read_patch_query(
+                    source=source,
+                    label_set_path=label_sets[classes["label_set"].iloc[class_id]][0],
+                    label_set=label_sets[classes["label_set"].iloc[class_id]][1],
+                    class_index=class_indices[class_id],
+                    row=int(row),
+                    col=int(col),
+                    radius=params.evaluation.patch_radius_px,
+                    codebook=codebook,
+                )
+                for class_id, row, col in zip(query_class_ids, rows, cols, strict=True)
+            ]
+        )
+    # Score every pixel query and patch query against the scored pixels by cosine
+    # similarity and by the signature at each alpha of the query grid
+    scored_approximations: np.ndarray = approximations[is_scored]
+    scored_class_masks: np.ndarray = class_masks[:, is_scored]
+    query_tables: list[pd.DataFrame] = []
+    for query, query_means in {
+        "pixel": approximations[query_pixels].astype(dtype=np.float64),
+        "patch": patch_queries,
+    }.items():
+        similarity_queries: dict[tuple[str, float], np.ndarray] = {
+            ("cosine", np.nan): query_means
+            / np.linalg.norm(x=query_means, axis=1, keepdims=True),
+            **{
+                ("signature", alpha): get_signature(
+                    selection_mean=query_means,
+                    area_mean=area_mean,
+                    signature_matrix=get_signature_matrix(
+                        covariance=covariance, alpha=alpha
+                    ),
+                )
+                for alpha in params.evaluation.query_alphas
+            },
+        }
+        for (similarity, alpha), query_vectors in similarity_queries.items():
+            query_tables.append(
+                pd.DataFrame(
+                    data={
+                        "class_id": query_class_ids,
+                        "query": query,
+                        "similarity": similarity,
+                        "alpha": alpha,
+                        "best_f1": get_query_best_f1s(
+                            queries=query_vectors,
+                            query_class_ids=query_class_ids,
+                            approximations=scored_approximations,
+                            class_masks=scored_class_masks,
+                        ),
+                    }
+                )
+            )
+        print(f"Scored the {query} queries", flush=True)
+    # Take the median best F1 of each class's queries, and add the class's label set,
+    # name and share of the evaluation pixels
+    query_scores: pd.DataFrame = (
+        pd.concat(objs=query_tables, ignore_index=True)
+        .groupby(by=["class_id", "query", "similarity", "alpha"], dropna=False)[
+            "best_f1"
+        ]
+        .median()
+        .rename("median_best_f1")
+        .reset_index()
+    )
+    query_scores = class_info[["class_id", "label_set", "name"]].merge(
+        right=query_scores.assign(
+            class_share=class_masks.mean(axis=1)[query_scores["class_id"]]
+        ),
+        on="class_id",
+    )
+
     # Summarize each label set's classes per similarity
     rng: np.random.Generator = np.random.default_rng(seed=EVALUATION_SEED)
     label_metrics: dict[str, dict[str, object]] = {}
@@ -418,6 +747,21 @@ def main() -> None:
             for alpha, grid_scores in alpha_grid_scores.items()
         }
         label_set_metrics["alpha_grid"] = alpha_grid_metrics
+        # Summarize the label set's pixel and patch queries at every similarity
+        query_metrics: dict[str, dict[str, dict]] = get_query_metrics(
+            query_scores=query_scores[query_scores["label_set"] == label_set]
+        )
+        label_set_metrics["queries"] = query_metrics
+        for query, similarity_metrics in query_metrics.items():
+            print(
+                f"{label_set} {query} queries, median and area-weighted best F1: "
+                + ", ".join(
+                    f"{similarity} {metrics['median_best_f1']:.3f} "
+                    f"{metrics['area_weighted_best_f1']:.3f}"
+                    for similarity, metrics in similarity_metrics.items()
+                ),
+                flush=True,
+            )
         print(
             f"{label_set} alpha grid: "
             + ", ".join(
@@ -455,6 +799,7 @@ def main() -> None:
     )
     # Write the class scores without pandas' index, which carries no meaning
     class_scores.to_parquet(path=out_dir / CLASS_SCORES_FILE, index=False)
+    query_scores.to_parquet(path=out_dir / QUERY_SCORES_FILE, index=False)
     print(
         f"Winner {winner['run']} with relative approximation error "
         f"{winner['relative_approximation_error']:.3f}, explained variance "

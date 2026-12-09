@@ -272,7 +272,7 @@ def main() -> None:
             area_mean=area_statistics["area_mean"],
             signature_matrix=get_signature_matrix(
                 covariance=area_statistics["covariance"],
-                alpha=params.signature.alpha,
+                alpha=params.signature.class_alpha,
             ),
         )
     # Rank the evaluation pixels by each class's signature for the class's quality and

@@ -32,8 +32,12 @@ VALID_PARAMS: dict[str, Any] = {
         "signature_alphas": [0, 0.003],
         "bootstrap_resamples": 1000,
         "confidence": 0.95,
+        "query_alphas": [0.003, 3],
+        "queries_per_class": 20,
+        "scored_pixels": 1000,
+        "patch_radius_px": 15,
     },
-    "signature": {"alpha": 0.003},
+    "signature": {"class_alpha": 0.003, "ground_alpha": 3},
 }
 
 
@@ -80,7 +84,8 @@ def changed(section: str, **values: object) -> dict[str, Any]:
         # The top 1 % of pixels would fall into no band
         changed(section="evaluation", band_percentiles=[0, 50, 99]),
         changed(section="evaluation", confidence=1),
-        changed(section="signature", alpha=-0.003),
+        # A mixed selection's alpha moves on a log scale, which has no 0
+        changed(section="signature", class_alpha=0),
     ],
     ids=[
         "tile-cuts-pixels",
@@ -99,7 +104,7 @@ def changed(section: str, **values: object) -> dict[str, Any]:
         "negative-alpha",
         "bands-miss-pixels",
         "confidence-not-a-share",
-        "negative-signature-alpha",
+        "zero-signature-alpha",
     ],
 )
 def test_invalid_params_fail(tmp_path: Path, changes: dict[str, object]) -> None:

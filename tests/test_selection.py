@@ -100,7 +100,8 @@ def build_metadata() -> ReleaseMetadata:
         inverse_length_max=1.1,
         stage1_score_bound=1.0,
         stage2_score_bound=0.1,
-        signature_alpha=0.003,
+        class_signature_alpha=0.003,
+        ground_signature_alpha=3.0,
         code_pixel_counts_level=0,
         size_bytes=1,
     )
@@ -280,7 +281,8 @@ def test_golden_polygon_selects_the_area_pixels_whose_centres_lie_inside_it(
         inverse_length_max=1.155,
         stage1_score_bound=1.0,
         stage2_score_bound=0.1,
-        signature_alpha=0.003,
+        class_signature_alpha=0.003,
+        ground_signature_alpha=3.0,
         code_pixel_counts_level=0,
         size_bytes=1,
     )
