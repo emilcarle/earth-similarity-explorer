@@ -1,8 +1,9 @@
-"""Scores of how faithfully a codebook stands in for the raw embeddings.
+"""Scores of how faithfully a codebook stands in for the raw embeddings, and of classes.
 
 get_approximation_errors and get_relative_error measure how far the approximations of
 the evaluation pixels lie from the pixels in each rarity band. get_best_model chooses
-the winner among the runs of a sweep.
+the winner among the runs of a sweep. get_class_quality and fit_probability_curve
+measure how well a search ranks the evaluation pixels of a class above the others.
 
 Terms:
     rarity band: The pixels whose rarity lies between two percentiles of the rarity. The
@@ -15,6 +16,14 @@ Terms:
         codebook.
     winner: The run with the lowest relative error. Of several tied runs, the first
         listed wins.
+    threshold: The lowest score that a search retrieves. A search retrieves the pixels
+        whose score is at least the threshold.
+    best F1: The highest F1 of a search over all its thresholds. F1 is the harmonic
+        mean of precision (the share of the retrieved pixels that belong to the class)
+        and recall (the share of the class's pixels that the search retrieves).
+    probability curve: The probability that a pixel belongs to a class at each score.
+        It never falls as the score rises. Between two of the curve's scores it changes
+        linearly, and outside them it stays at the nearer end's probability.
 
 Terms of the codebook are defined in pipeline.codebook, those of the sampling in
 pipeline.stages.sampling and those of the sweep in pipeline.stages.training.
@@ -24,6 +33,8 @@ from itertools import pairwise
 
 import numpy as np
 import pandas as pd
+from sklearn.isotonic import IsotonicRegression
+from sklearn.metrics import precision_recall_curve
 
 
 # APPROXIMATION ERROR
@@ -102,3 +113,66 @@ def get_best_model(runs: pd.DataFrame) -> pd.Series:
     """
     # argmin gives the position of the first lowest error
     return runs.iloc[int(runs["relative_approximation_error"].to_numpy().argmin())]
+
+
+# CLASS ERROR
+def get_class_quality(
+    scores: np.ndarray, is_class: np.ndarray
+) -> tuple[float, float, float, float]:
+    """Find the threshold at which a search finds a class best, and its scores there.
+
+    Args:
+        scores: Score of each evaluation pixel in the search (float array, pixels).
+        is_class: Whether each pixel belongs to the class (bool array, pixels).
+
+    Returns:
+        best_f1: The search's best F1.
+        precision: Precision at the threshold of the best F1.
+        recall: Recall at the threshold of the best F1.
+        threshold: The threshold of the best F1.
+    """
+    # Calculate precision and recall at every score of a pixel taken as the threshold,
+    # from the lowest up. The last pair (precision 1, recall 0) has no threshold
+    precision, recall, thresholds = precision_recall_curve(
+        y_true=is_class, y_score=scores
+    )
+    # Calculate the F1 at every threshold. Thresholds above every pixel of the class
+    # have a precision and a recall of 0, and get an F1 of 0
+    f1: np.ndarray = np.divide(
+        2 * precision * recall,
+        precision + recall,
+        out=np.zeros_like(a=precision),
+        where=precision + recall > 0,
+    )[:-1]
+    # Take the threshold with the highest F1 (the lowest of several tied thresholds)
+    best: int = int(np.argmax(a=f1))
+    return (
+        float(f1[best]),
+        float(precision[best]),
+        float(recall[best]),
+        float(thresholds[best]),
+    )
+
+
+def fit_probability_curve(
+    scores: np.ndarray, is_class: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """Fit the probability curve of a class to the evaluation pixels' scores.
+
+    Args:
+        scores: Score of each evaluation pixel in the class's search (float array,
+            pixels).
+        is_class: Whether each pixel belongs to the class (bool array, pixels).
+
+    Returns:
+        curve_scores: The scores where the curve's slope changes, lowest first (float
+            array, points).
+        curve_probabilities: The probability at each of those scores (float64 array,
+            points).
+    """
+    # Fit the share of the class's pixels at each score by isotonic regression (the
+    # closest curve that never falls)
+    regression: IsotonicRegression = IsotonicRegression(
+        increasing=True, out_of_bounds="clip"
+    ).fit(X=scores, y=is_class)
+    return regression.X_thresholds_, regression.y_thresholds_

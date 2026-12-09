@@ -3,3 +3,7 @@ id: upper-bavaria
 name: Upper Bavaria
 year: 2024
 boundary: inputs/boundaries/upper-bavaria/boundary.geojson
+labels:
+  - inputs/labels/upper-bavaria/lbm-de-2024-land-cover.yaml
+  - inputs/labels/upper-bavaria/lbm-de-2024-clc.yaml
+  - inputs/labels/upper-bavaria/crop-types-2024.yaml

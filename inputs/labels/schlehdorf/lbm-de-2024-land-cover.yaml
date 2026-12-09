@@ -2,93 +2,50 @@ source: Digitales Landbedeckungsmodell fuer Deutschland, Stand 2024 (LBM-DE2024)
 producer: Bundesamt fuer Kartographie und Geodaesie (BKG)
 reference_year: 2024
 url: https://gdz.bkg.bund.de/index.php/default/digitale-geodaten/digitale-landschaftsmodelle/digitales-landbedeckungsmodell-deutschland-stand-2024-lbm-de.html
-download: https://daten.gdz.bkg.bund.de/produkte/dlm/lbm-de_2024/aktuell/lbm-de2024.utm32s.gpkg.zip
 license: CC BY 4.0
 attribution: '© BKG (2026) CC BY 4.0, Datenquellen: https://sgx.geodatenzentrum.de/web_public/gdz/datenquellen/datenquellen_lbm-de2024.pdf'
-changes: Clipped to the study area, reprojected to its UTM zone, attributes reduced to one class code
-minimum_mapping_unit_ha: 1
+changes: Clipped to the study area, reprojected to WGS 84 (EPSG:4326), attributes reduced to one class code
 source_crs: EPSG:25832 (ETRS89 / UTM zone 32N)
 file: lbm-de-2024-land-cover.gpkg
-crs: EPSG:32632
 class_column: code
 classes:
 - code: B110
   name: Buildings
-  name_de: Bebauung
-  area_ha: 13.9
 - code: B121
   name: Facilities
-  name_de: Anlagen
-  area_ha: 1.8
 - code: B122
   name: Sealed areas without buildings
-  name_de: Versiegelte gebaeudelose Flaechen
-  area_ha: 1.4
 - code: B211
   name: Arable land
-  name_de: Ackerland
-  area_ha: 11.0
 - code: B231
   name: Homogeneous grassland
-  name_de: Homogenes Gruenland
-  area_ha: 787.7
 - code: B233
   name: Grassland with trees
-  name_de: Grasland mit Baeumen (< 50 %)
-  area_ha: 65.4
 - code: B242
   name: Mixed areas with a regular structure
-  name_de: Mischflaechen (regelmaessige Struktur)
-  area_ha: 0.4
 - code: B310
   name: Afforestation
-  name_de: Aufforstung
-  area_ha: 11.1
 - code: B311
   name: Broad-leaved trees
-  name_de: Laubbaeume
-  area_ha: 200.4
 - code: B312
   name: Coniferous trees
-  name_de: Nadelbaeume
-  area_ha: 318.3
 - code: B313
   name: Mixed coniferous and broad-leaved trees
-  name_de: Nadel- und Laubbaeume
-  area_ha: 753.8
 - code: B321
   name: Inhomogeneous grassland
-  name_de: Inhomogenes Gruenland
-  area_ha: 48.7
 - code: B322
   name: Dwarf shrubs and heath
-  name_de: Zwergstraeucher (Heide)
-  area_ha: 79.4
 - code: B324
   name: Bushes and shrubs
-  name_de: Buesche, Straeucher
-  area_ha: 4.9
 - code: B330
   name: Sand, stones and soil
-  name_de: Sand, Steine, Erde
-  area_ha: 9.1
 - code: B332
   name: Rock
-  name_de: Fels
-  area_ha: 1.1
 - code: B411
   name: Marsh
-  name_de: Sumpf
-  area_ha: 36.6
 - code: B412
   name: Bog
-  name_de: Moor
-  area_ha: 12.5
 - code: B511
   name: Watercourses
-  name_de: Wasserlauf
-  area_ha: 7.9
 - code: B512
   name: Water bodies
-  name_de: Wasserflaeche
-  area_ha: 175.7

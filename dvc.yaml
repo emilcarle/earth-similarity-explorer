@@ -143,6 +143,40 @@ stages:
         - data/codebook/${item}/stage2_codes.parquet
         - data/codebook/${item}/area_statistics.npz
 
+  labels:
+    foreach: ${areas}
+    do:
+      desc: Find each label class's mean approximation, quality and probability curve
+      cmd: uv run python -m earth_similarity_explorer.pipeline.stages.labels ${item}
+      deps:
+        - src/earth_similarity_explorer/pipeline/stages/labels.py
+        - src/earth_similarity_explorer/pipeline/label_sets.py
+        - src/earth_similarity_explorer/pipeline/embeddings.py
+        - src/earth_similarity_explorer/pipeline/scoring.py
+        - src/earth_similarity_explorer/shared.py
+        - src/earth_similarity_explorer/pipeline/config.py
+        - src/earth_similarity_explorer/pipeline/params.py
+        # For the area's label sets and its overrides of the parameters
+        - inputs/areas/${item}.yaml
+        - inputs/labels/${item}
+        # The export tiles, whose pixels the pixel IDs count
+        - data/embeddings/${item}
+        - data/samples/${item}/evaluation.parquet
+        # The assignment stage's code raster, codebook and area statistics
+        - data/codebook/${item}/codes.tif
+        - data/codebook/${item}/stage1_codes.parquet
+        - data/codebook/${item}/stage2_codes.parquet
+        - data/codebook/${item}/area_statistics.npz
+      params:
+        - signature.alpha
+        - src/earth_similarity_explorer/settings.py:
+            - NO_CLASS
+            - MIN_CLASS_EVALUATION_PIXELS
+            - EMBEDDING_PIXEL_SIZE_M
+            - EXPORT_INT8_NODATA
+      outs:
+        - data/labels/${item}
+
   evaluation:
     foreach: ${areas}
     do:

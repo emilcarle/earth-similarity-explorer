@@ -43,14 +43,15 @@ class ParamOverrides(BaseModel):
 class AreaConfig(BaseModel):
     """The definition of a study area read from its YAML config.
 
-    The boundary's path is relative to the project root. This class does not check
-    whether the file exists.
+    The paths of the boundary and the label sets are relative to the project root. This
+    class does not check whether the files exist.
 
     Attributes:
         id: The area's id in lowercase letters and digits joined by single hyphens.
         name: The area's name of 1 to AREA_NAME_MAX_LENGTH characters.
         year: Year of the embeddings from FIRST_EMBEDDING_YEAR to LAST_EMBEDDING_YEAR.
         boundary: GeoJSON file of the area's boundary.
+        labels: YAML files of the area's label sets (list of Paths).
         overrides: Values of params.yaml that differ for this area (ParamOverrides).
     """
 
@@ -60,6 +61,7 @@ class AreaConfig(BaseModel):
     name: str = Field(min_length=1, max_length=AREA_NAME_MAX_LENGTH)
     year: int = Field(strict=True, ge=FIRST_EMBEDDING_YEAR, le=LAST_EMBEDDING_YEAR)
     boundary: Path
+    labels: list[Path] = []
     overrides: ParamOverrides = ParamOverrides()
 
 
