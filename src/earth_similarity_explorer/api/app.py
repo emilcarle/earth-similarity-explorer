@@ -64,6 +64,8 @@ from earth_similarity_explorer.settings import (
     AREA_STATISTICS_BIN_FILE,
     AREA_STATISTICS_DTYPE,
     BODY_HASH_HEADER,
+    CLASS_MEANS_BIN_FILE,
+    CLASS_MEANS_DTYPE,
     CLOUD_CENTRE_HEADER,
     CLOUD_EXPLAINED_VARIANCE_HEADER,
     CLOUD_MIN_PAIRS,
@@ -93,17 +95,20 @@ from earth_similarity_explorer.shared import (
 
 # RESPONSE MODELS
 class ReleaseSummary(BaseModel):
-    """Name and codebook size of one area's loaded release.
+    """Name, codebook size and label sets of one area's loaded release.
 
     Attributes:
         release: Name of the pinned release.
         stage1_codes: Number of stage-1 codes (K1).
         stage2_codes: Number of stage-2 codes (K2).
+        label_sets: Ids of the release's label sets in the order of its labels file
+            (list of str).
     """
 
     release: str
     stage1_codes: int
     stage2_codes: int
+    label_sets: list[str]
 
 
 class Health(BaseModel):
@@ -174,6 +179,7 @@ class LoadedArea:
         combinations: Pixel counts of the area per combination of codes and inverse
             length (PixelCounts).
         labels: Label sets and classes of the release (ReleaseLabels).
+        class_signatures: Signature of each class's mean (float64 array, classes × 64).
         labelled_pixels: The release's labelled pixels with their classes
             (LabelledPixels).
         global_axes: Principal axes of the area's approximations, which every
@@ -188,6 +194,7 @@ class LoadedArea:
     signature_matrix: np.ndarray
     combinations: PixelCounts
     labels: ReleaseLabels
+    class_signatures: np.ndarray
     labelled_pixels: LabelledPixels
     global_axes: np.ndarray
 
@@ -195,9 +202,10 @@ class LoadedArea:
 def load_area(release: ObjectStore) -> LoadedArea:
     """Load an area's release into memory.
 
-    The metadata, the labels, the codebook, the area statistics, the code pixel counts
-    and the labelled pixels come from their files. The signature matrix and the area's
-    principal axes are computed from the area's covariance.
+    The metadata, the labels, the codebook, the area statistics, the class means, the
+    code pixel counts and the labelled pixels come from their files. The signature
+    matrix and the area's principal axes are computed from the area's covariance. The
+    class signatures are computed from the class means.
 
     Args:
         release: Storage of the area's release folder (obstore ObjectStore).
@@ -209,8 +217,9 @@ def load_area(release: ObjectStore) -> LoadedArea:
         pydantic.ValidationError: The metadata file or the labels file misses a field or
             holds an invalid or unknown field.
         ValueError: The codebook file doesn't hold exactly K1 + K2 codes, the area
-            statistics file doesn't hold one mean and one covariance, or a file of the
-            code pixel counts or the labelled pixels doesn't hold whole records.
+            statistics file doesn't hold one mean and one covariance, the class means
+            file doesn't hold one mean per class, or a file of the code pixel counts or
+            the labelled pixels doesn't hold whole records.
     """
     # Read and check the metadata, which gives the number of codes in each stage
     metadata: ReleaseMetadata = ReleaseMetadata.model_validate_json(
@@ -236,10 +245,23 @@ def load_area(release: ObjectStore) -> LoadedArea:
         ),
         shape=(1 + len(EMBEDDING_BANDS), len(EMBEDDING_BANDS)),
     )
-    # Read and check the labels, which give the number of label sets of the labelled
-    # pixels' classes
+    # Calculate the signature matrix from the area's covariance (64 × 64)
+    signature_matrix: np.ndarray = get_signature_matrix(
+        covariance=area_statistics[1:], alpha=metadata.signature_alpha
+    )
+    # Read and check the labels, which give the number of classes in the class means
+    # and the number of label sets of the labelled pixels' classes
     labels: ReleaseLabels = ReleaseLabels.model_validate_json(
         json_data=bytes(obstore.get(store=release, path=RELEASE_LABELS_FILE).bytes())
+    )
+    # Read the class means as one class per row (classes × 64)
+    # The reshape fails if the file doesn't hold exactly one mean per class
+    class_means: np.ndarray = np.reshape(
+        np.frombuffer(
+            buffer=obstore.get(store=release, path=CLASS_MEANS_BIN_FILE).bytes(),
+            dtype=CLASS_MEANS_DTYPE,
+        ),
+        shape=(len(labels.classes), len(EMBEDDING_BANDS)),
     )
     # Find the area's principal axes without reference axes, so each axis points along
     # its largest component
@@ -250,11 +272,15 @@ def load_area(release: ObjectStore) -> LoadedArea:
         stage1_means=stage1_means,
         stage2_codes=stage2_codes,
         area_mean=area_statistics[0],
-        signature_matrix=get_signature_matrix(
-            covariance=area_statistics[1:], alpha=metadata.signature_alpha
-        ),
+        signature_matrix=signature_matrix,
         combinations=read_code_pixel_counts(release=release, metadata=metadata),
         labels=labels,
+        # Find every class's signature at once, as the labels stage found it
+        class_signatures=get_signature(
+            selection_mean=class_means.astype(dtype=np.float64),
+            area_mean=area_statistics[0],
+            signature_matrix=signature_matrix,
+        ),
         labelled_pixels=read_labelled_pixels(
             release=release,
             metadata=metadata,
@@ -685,7 +711,7 @@ def build_cloud_response(
 # ENDPOINTS
 @app.get(path="/health")
 def health() -> Health:
-    """Report that the API runs and the release of each loaded area.
+    """Report that the API runs, and the release and label sets of each loaded area.
 
     \f
 
@@ -699,6 +725,7 @@ def health() -> Health:
                 release=PINNED_RELEASES[area],
                 stage1_codes=loaded.metadata.stage1_codes,
                 stage2_codes=loaded.metadata.stage2_codes,
+                label_sets=[label_set.id for label_set in loaded.labels.label_sets],
             )
             for area, loaded in app.state.areas.items()
         },

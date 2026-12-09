@@ -20,6 +20,8 @@ from earth_similarity_explorer.settings import (
     AREA_STATISTICS_BIN_FILE,
     AREA_STATISTICS_DTYPE,
     BODY_HASH_HEADER,
+    CLASS_MEANS_BIN_FILE,
+    CLASS_MEANS_DTYPE,
     CLOUD_CENTRE_HEADER,
     CLOUD_EXPLAINED_VARIANCE_HEADER,
     CLOUD_SIMILARITY_UNIT_HEADER,
@@ -74,7 +76,8 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
     Every pixel has the inverse length byte 12, and the code pixel counts count the
     tile's pixels at level 0. The area's three pixels are also its labelled pixels. In
     the one label set, class 0 (key test-set:W) holds the pixel (2, 0) and class 1 (key
-    test-set:R) the other two. The area statistics have the mean 0 and the covariance I,
+    test-set:R) the other two. The mean of class W points west and the mean of class R
+    points east. The area statistics have the mean 0 and the covariance I,
     so a selection's signature points along the selection's mean. The API serves the
     area's release v1, which lies in tmp_path/test/v1.
 
@@ -177,6 +180,12 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
     (release_dir / RELEASE_LABELS_FILE).write_text(
         data=labels.model_dump_json(), encoding="utf-8"
     )
+    # The class means of W (pointing west) and R (pointing east) in class ID order
+    class_means: np.ndarray = np.zeros(shape=(2, len(EMBEDDING_BANDS)))
+    class_means[:, 0] = [-1, 1]
+    (release_dir / CLASS_MEANS_BIN_FILE).write_bytes(
+        data=class_means.astype(dtype=CLASS_MEANS_DTYPE).tobytes()
+    )
     # The area's three pixels as labelled pixels, and their class IDs (pixels × 1)
     (release_dir / LABELLED_PIXELS_FILE).write_bytes(
         data=np.array(
@@ -201,15 +210,22 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
 
 
 # TESTS
-def test_health_lists_each_loaded_area_with_its_release_and_codebook_size(
+def test_health_lists_each_loaded_area_with_its_release_codebook_and_label_sets(
     client: TestClient,
 ) -> None:
-    """The health check reports ok and every area's pinned release and codebook size."""
+    """The health check reports every area's pinned release, codebook and label sets."""
     response: Response = client.get(url="/health")
 
     assert response.json() == {
         "status": "ok",
-        "areas": {"test": {"release": "v1", "stage1_codes": 3, "stage2_codes": 2}},
+        "areas": {
+            "test": {
+                "release": "v1",
+                "stage1_codes": 3,
+                "stage2_codes": 2,
+                "label_sets": ["test-set"],
+            }
+        },
     }
 
 
