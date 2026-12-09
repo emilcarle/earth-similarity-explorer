@@ -2,10 +2,13 @@
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from earth_similarity_explorer.pipeline.scoring import (
+    fit_probability_curve,
     get_approximation_errors,
     get_best_model,
+    get_class_quality,
     get_rarity_bands,
     get_relative_error,
 )
@@ -76,3 +79,35 @@ def test_winner_is_the_first_run_with_the_lowest_relative_error() -> None:
     winner: pd.Series = get_best_model(runs=runs)
 
     assert winner["run"] == "bits9_alpha0"
+
+
+def test_class_quality_is_taken_at_the_threshold_of_the_best_f1() -> None:
+    """The quality is the F1, precision and recall at the threshold of the best F1."""
+    # A pixel outside the class scores highest. At the threshold 0.6 the search
+    # retrieves five pixels, three of them in the class (precision 0.6, recall 1)
+    scores: np.ndarray = np.array(object=[0.95, 0.9, 0.8, 0.7, 0.6, 0.5])
+    is_class: np.ndarray = np.array(object=[False, True, True, False, True, False])
+
+    best_f1, precision, recall, threshold = get_class_quality(
+        scores=scores, is_class=is_class
+    )
+
+    assert (best_f1, precision, recall, threshold) == pytest.approx(
+        expected=(0.75, 0.6, 1, 0.6)
+    )
+
+
+def test_probability_curve_never_falls() -> None:
+    """The curve is the class's share at each score, pooled where it would fall."""
+    scores: np.ndarray = np.array(object=[1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
+    is_class: np.ndarray = np.array(object=[False, True, False, True, True, True])
+
+    curve_scores, curve_probabilities = fit_probability_curve(
+        scores=scores, is_class=is_class
+    )
+
+    # The pixels at 2 and 3 pool to a share of 0.5
+    np.testing.assert_allclose(
+        actual=np.interp(scores, curve_scores, curve_probabilities),
+        desired=[0, 0.5, 0.5, 1, 1, 1],
+    )

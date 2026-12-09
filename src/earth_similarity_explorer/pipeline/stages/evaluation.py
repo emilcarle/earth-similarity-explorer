@@ -36,6 +36,7 @@ from earth_similarity_explorer.pipeline.embeddings import (
     decode_vectors,
     get_inside_mask,
     get_pixel_offsets,
+    get_tile_window,
     list_tile_dirs,
     read_tile,
 )
@@ -48,7 +49,6 @@ from earth_similarity_explorer.settings import (
     CODEBOOK_DIR,
     CODES_FILE,
     EMBEDDING_BANDS,
-    EMBEDDING_PIXEL_SIZE_M,
     EVALUATION_DIR,
     EVALUATION_PIXELS_FILE,
     METRICS_FILE,
@@ -93,16 +93,11 @@ def read_pixel_codes(
                 continue
             # Read the first band alone, which is enough to find the pixels inside
             stored, tile_transform = read_tile(tile_dir=tile_dir, indexes=[1])
-            # Read the tile's part of the code raster, placed by the offset of the
-            # tile's north-west corner (in pixels)
-            row: int = round(
-                (source.transform.f - tile_transform.f) / EMBEDDING_PIXEL_SIZE_M
-            )
-            col: int = round(
-                (tile_transform.c - source.transform.c) / EMBEDDING_PIXEL_SIZE_M
-            )
-            window: Window = Window.from_slices(
-                rows=(row, row + stored.shape[1]), cols=(col, col + stored.shape[2])
+            # Read the tile's part of the code raster
+            window: Window = get_tile_window(
+                area_transform=source.transform,
+                tile_transform=tile_transform,
+                tile_shape=stored.shape[1:],
             )
             # Keep the codes of the pixels inside the area, in pixel ID order (2 ×
             # the tile's pixels)

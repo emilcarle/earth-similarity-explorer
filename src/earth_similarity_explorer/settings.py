@@ -44,6 +44,11 @@ CODES_FILE: str = "codes.tif"
 STAGE1_CODES_FILE: str = "stage1_codes.parquet"
 STAGE2_CODES_FILE: str = "stage2_codes.parquet"
 AREA_STATISTICS_FILE: str = "area_statistics.npz"
+# The labels stage writes one row per class with its mean approximation, quality and
+# probability curve, and the class of each evaluation pixel in each label set
+LABELS_DIR: Path = DATA_DIR / "labels"
+CLASSES_FILE: str = "classes.parquet"
+EVALUATION_CLASSES_FILE: str = "evaluation_classes.parquet"
 # The evaluation stage writes the winner's settings and scores (a DVC metrics file)
 EVALUATION_DIR: Path = DATA_DIR / "evaluation"
 METRICS_FILE: str = "metrics.json"
@@ -153,6 +158,12 @@ STAGE1_CANDIDATES: int = 8
 # The area statistics add up the approximations of this many code pairs at a time, which
 # takes about 0.5 GB as float64
 AREA_STATISTICS_CHUNK_PAIRS: int = 1_000_000
+# A pixel that no class of a label set covers gets this class, which is also how pandas
+# marks a code that a class list lacks
+NO_CLASS: int = -1
+# The labels stage keeps a class only if at least this many evaluation pixels belong to
+# it, since fewer can't measure its quality or its probability curve
+MIN_CLASS_EVALUATION_PIXELS: int = 100
 
 
 # SEARCH API
