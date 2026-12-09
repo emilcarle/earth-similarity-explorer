@@ -614,6 +614,10 @@ stages:
       hash: md5
       md5: d338fbaec4d23fde2a1ee6a65375bce1
       size: 71674
+    - path: data/labels/schlehdorf/evaluation_classes.parquet
+      hash: md5
+      md5: bfbb019f8fbe73cb721a7f98040f02fc
+      size: 178390
     - path: inputs/areas/schlehdorf.yaml
       hash: md5
       md5: 73d5dc6e9b2791eec9ad9092633cbbf3
@@ -637,12 +641,12 @@ stages:
       size: 9500
     - path: src/earth_similarity_explorer/pipeline/stages/release.py
       hash: md5
-      md5: cdc467c6e736cb1979aa1063e143bcd4
-      size: 25963
+      md5: c3b3c934aff655ce8d35c1738dfa45a7
+      size: 28824
     - path: src/earth_similarity_explorer/shared.py
       hash: md5
-      md5: 42b0a324bb7691f61ece5f4380c3728b
-      size: 9804
+      md5: 5e6428e8936e0ce62956f85eee0eda08
+      size: 10051
     params:
       params.yaml:
         signature.alpha: 0.003
@@ -663,14 +667,24 @@ stages:
         CODE_PIXEL_COUNTS_MAX_TILE_PIXELS: 20000000
         CODE_TILE_SIZE_PX: 500
         INVERSE_LENGTH_BYTE_MAX: 255
+        LABELLED_PIXELS_COUNT: 50000
+        LABELLED_PIXELS_DTYPE:
+          names:
+          - packed_id
+          - inverse_length_byte
+          formats:
+          - <u4
+          - u1
+        LABELLED_PIXEL_CLASSES_DTYPE: <i2
+        RELEASE_SEED: 0
       src/earth_similarity_explorer/shared_settings.json:
         CODE_ID_BITS: 24
     outs:
     - path: data/release/schlehdorf
       hash: md5
-      md5: 19baf0c283469ef99f28ca574281835f.dir
-      size: 915181
-      nfiles: 15
+      md5: fe5727c849c58978ae34287337159a6b.dir
+      size: 1135182
+      nfiles: 17
   release@upper-bavaria:
     cmd: uv run python -m earth_similarity_explorer.pipeline.stages.release 
       upper-bavaria
@@ -699,6 +713,10 @@ stages:
       hash: md5
       md5: 9a24784ac6f41d13040b012c45b134ed
       size: 307596
+    - path: data/labels/upper-bavaria/evaluation_classes.parquet
+      hash: md5
+      md5: 0ea477e3736f327022ef63eabbe24db7
+      size: 9817838
     - path: inputs/areas/upper-bavaria.yaml
       hash: md5
       md5: a5e7f81b6fbf356f221cbbefafbbb2cb
@@ -722,12 +740,12 @@ stages:
       size: 9500
     - path: src/earth_similarity_explorer/pipeline/stages/release.py
       hash: md5
-      md5: cdc467c6e736cb1979aa1063e143bcd4
-      size: 25963
+      md5: c3b3c934aff655ce8d35c1738dfa45a7
+      size: 28824
     - path: src/earth_similarity_explorer/shared.py
       hash: md5
-      md5: 42b0a324bb7691f61ece5f4380c3728b
-      size: 9804
+      md5: 5e6428e8936e0ce62956f85eee0eda08
+      size: 10051
     params:
       params.yaml:
         signature.alpha: 0.003
@@ -748,14 +766,24 @@ stages:
         CODE_PIXEL_COUNTS_MAX_TILE_PIXELS: 20000000
         CODE_TILE_SIZE_PX: 500
         INVERSE_LENGTH_BYTE_MAX: 255
+        LABELLED_PIXELS_COUNT: 50000
+        LABELLED_PIXELS_DTYPE:
+          names:
+          - packed_id
+          - inverse_length_byte
+          formats:
+          - <u4
+          - u1
+        LABELLED_PIXEL_CLASSES_DTYPE: <i2
+        RELEASE_SEED: 0
       src/earth_similarity_explorer/shared_settings.json:
         CODE_ID_BITS: 24
     outs:
     - path: data/release/upper-bavaria
       hash: md5
-      md5: e53f6e41479d2b6c16b8003c06ccf865.dir
-      size: 691589009
-      nfiles: 1127
+      md5: 45805c798f24d2e1311dae86ac7d7d5d.dir
+      size: 692139009
+      nfiles: 1129
   evaluation@schlehdorf:
     cmd: uv run python -m earth_similarity_explorer.pipeline.stages.evaluation 
       schlehdorf
@@ -775,8 +803,8 @@ stages:
       nfiles: 2
     - path: data/labels/schlehdorf
       hash: md5
-      md5: 307a399220ebd441d6c50441be9c3b10.dir
-      size: 212124
+      md5: de4f74366df796dc79de2da68ee37d4b.dir
+      size: 250064
       nfiles: 2
     - path: data/samples/schlehdorf/evaluation.parquet
       hash: md5
@@ -825,8 +853,8 @@ stages:
       size: 19581
     - path: src/earth_similarity_explorer/shared.py
       hash: md5
-      md5: 42b0a324bb7691f61ece5f4380c3728b
-      size: 9804
+      md5: 5e6428e8936e0ce62956f85eee0eda08
+      size: 10051
     params:
       params.yaml:
         evaluation:
@@ -921,12 +949,12 @@ stages:
       size: 11935
     - path: src/earth_similarity_explorer/pipeline/stages/labels.py
       hash: md5
-      md5: ea5463b48669e41b7e3d1a9f2383303b
-      size: 13904
+      md5: 92e999830d47210509a848c3024f7423
+      size: 14367
     - path: src/earth_similarity_explorer/shared.py
       hash: md5
-      md5: 42b0a324bb7691f61ece5f4380c3728b
-      size: 9804
+      md5: 5e6428e8936e0ce62956f85eee0eda08
+      size: 10051
     params:
       params.yaml:
         signature.alpha: 0.003
@@ -938,8 +966,8 @@ stages:
     outs:
     - path: data/labels/schlehdorf
       hash: md5
-      md5: 307a399220ebd441d6c50441be9c3b10.dir
-      size: 212124
+      md5: de4f74366df796dc79de2da68ee37d4b.dir
+      size: 250064
       nfiles: 2
   labels@upper-bavaria:
     cmd: uv run python -m earth_similarity_explorer.pipeline.stages.labels 
@@ -1001,12 +1029,12 @@ stages:
       size: 11935
     - path: src/earth_similarity_explorer/pipeline/stages/labels.py
       hash: md5
-      md5: ea5463b48669e41b7e3d1a9f2383303b
-      size: 13904
+      md5: 92e999830d47210509a848c3024f7423
+      size: 14367
     - path: src/earth_similarity_explorer/shared.py
       hash: md5
-      md5: 42b0a324bb7691f61ece5f4380c3728b
-      size: 9804
+      md5: 5e6428e8936e0ce62956f85eee0eda08
+      size: 10051
     params:
       params.yaml:
         signature.alpha: 0.003
@@ -1018,8 +1046,8 @@ stages:
     outs:
     - path: data/labels/upper-bavaria
       hash: md5
-      md5: 5912681804c55a0c4969d5406d92920b.dir
-      size: 6874510
+      md5: 2089876a293ede4abddf8401beba07ac.dir
+      size: 10125434
       nfiles: 2
   evaluation@upper-bavaria:
     cmd: uv run python -m earth_similarity_explorer.pipeline.stages.evaluation 
@@ -1040,8 +1068,8 @@ stages:
       nfiles: 66
     - path: data/labels/upper-bavaria
       hash: md5
-      md5: 5912681804c55a0c4969d5406d92920b.dir
-      size: 6874510
+      md5: 2089876a293ede4abddf8401beba07ac.dir
+      size: 10125434
       nfiles: 2
     - path: data/samples/upper-bavaria/evaluation.parquet
       hash: md5
@@ -1090,8 +1118,8 @@ stages:
       size: 19581
     - path: src/earth_similarity_explorer/shared.py
       hash: md5
-      md5: 42b0a324bb7691f61ece5f4380c3728b
-      size: 9804
+      md5: 5e6428e8936e0ce62956f85eee0eda08
+      size: 10051
     params:
       params.yaml:
         evaluation:
