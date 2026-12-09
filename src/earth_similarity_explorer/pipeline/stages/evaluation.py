@@ -8,7 +8,8 @@ winner's split from these metrics.
 The stage then scores the label classes. Each class's mean approximation gives two
 queries, its signature and its cosine query. Both rank the evaluation pixels in a raw
 search and in a codebook search, whose best F1, class retrieval ratio and overlap shares
-the stage compares. The signature is also scored at every alpha of a small grid.
+the stage compares. Both searches are also scored with the signature at every alpha
+of a small grid.
 
 Terms:
     HNSW agreement: The share of the evaluation pixels whose stage-1 code in the code
@@ -357,25 +358,22 @@ def main() -> None:
         ],
         ignore_index=True,
     )
-    # Score the codebook search with the signature at every alpha of the grid (classes ×
-    # alphas). The raw search is scored too and doubles the time this step takes
-    codebook_best_f1_by_alpha: pd.DataFrame = pd.DataFrame(
-        data={
-            f"{alpha:g}": get_class_search_scores(
-                queries=get_signature(
-                    selection_mean=class_means,
-                    area_mean=area_mean,
-                    signature_matrix=get_signature_matrix(
-                        covariance=covariance, alpha=alpha
-                    ),
+    # Score both searches for every class with the signature at each alpha of the grid
+    alpha_grid_scores: dict[str, pd.DataFrame] = {
+        f"{alpha:g}": get_class_search_scores(
+            queries=get_signature(
+                selection_mean=class_means,
+                area_mean=area_mean,
+                signature_matrix=get_signature_matrix(
+                    covariance=covariance, alpha=alpha
                 ),
-                vectors=vectors,
-                approximations=approximations,
-                class_masks=class_masks,
-            )["codebook_best_f1"]
-            for alpha in params.evaluation.signature_alphas
-        }
-    )
+            ),
+            vectors=vectors,
+            approximations=approximations,
+            class_masks=class_masks,
+        )
+        for alpha in params.evaluation.signature_alphas
+    }
 
     # Summarize each label set's classes per similarity
     rng: np.random.Generator = np.random.default_rng(seed=EVALUATION_SEED)
@@ -401,11 +399,26 @@ def main() -> None:
                 f"{search_metrics['class_retrieval_high']:.3f})",
                 flush=True,
             )
-        # Add the median best F1 of the codebook search at each alpha of the grid
-        label_set_metrics["median_codebook_best_f1_by_alpha"] = (
-            codebook_best_f1_by_alpha[classes["label_set"] == label_set]
-            .median()
-            .to_dict()
+        # Summarize the label set's classes with the signature at each alpha of the grid
+        is_in_label_set: np.ndarray = (classes["label_set"] == label_set).to_numpy()
+        alpha_grid_metrics: dict[str, dict[str, float]] = {
+            alpha: get_label_set_metrics(
+                class_search_scores=grid_scores[is_in_label_set],
+                resamples=params.evaluation.bootstrap_resamples,
+                confidence=params.evaluation.confidence,
+                rng=rng,
+            )
+            for alpha, grid_scores in alpha_grid_scores.items()
+        }
+        label_set_metrics["alpha_grid"] = alpha_grid_metrics
+        print(
+            f"{label_set} alpha grid: "
+            + ", ".join(
+                f"{alpha} F1 {grid_metrics['median_codebook_best_f1']:.3f} C "
+                f"{grid_metrics['class_retrieval_score']:.3f}"
+                for alpha, grid_metrics in alpha_grid_metrics.items()
+            ),
+            flush=True,
         )
         label_metrics[str(label_set)] = label_set_metrics
 
