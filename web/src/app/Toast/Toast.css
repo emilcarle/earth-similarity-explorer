@@ -1,0 +1,19 @@
+.toast {
+  position: fixed;
+  bottom: 190px;
+  left: 50%;
+  z-index: 7;
+  max-width: min(560px, 90vw);
+  padding: 10px 16px;
+  border-color: rgb(255 120 120 / 40%);
+  font-size: 12.5px;
+  transform: translateX(-50%);
+  animation: toast-in var(--medium) var(--ease-spring) both;
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 8px) scale(0.97);
+  }
+}

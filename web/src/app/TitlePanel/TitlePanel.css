@@ -1,0 +1,18 @@
+.title-panel {
+  padding: 13px 18px 12px;
+}
+
+.title-panel h1 {
+  margin: 0;
+  font-family: var(--font-title);
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+}
+
+.title-panel p {
+  margin: 5px 0 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}

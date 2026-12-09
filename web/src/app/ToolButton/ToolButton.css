@@ -1,0 +1,94 @@
+/* A square button with an icon over a one-word caption. Hovering lifts it, pressing sinks
+   it, and while it is on it glows in its accent. */
+.tool-button {
+  position: relative;
+  width: 54px;
+  height: 52px;
+  padding-top: 7px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  border-radius: var(--radius-small);
+  color: var(--text-muted);
+  transition:
+    background var(--fast) ease,
+    color var(--fast) ease,
+    box-shadow var(--medium) ease,
+    transform var(--fast) var(--ease-spring);
+}
+
+.tool-button .icon {
+  width: 21px;
+  height: 21px;
+  transition: transform var(--medium) var(--ease-spring);
+}
+
+.tool-caption {
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  line-height: 1;
+}
+
+.tool-button:hover:not(:disabled) {
+  background: rgb(255 255 255 / 7%);
+  color: var(--text);
+}
+
+.tool-button:hover:not(:disabled) .icon {
+  transform: translateY(-1px);
+}
+
+.tool-button:active:not(:disabled) {
+  transform: scale(0.93);
+}
+
+.tool-button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  box-shadow:
+    inset 0 0 0 1px var(--accent-line),
+    0 0 18px -4px var(--accent);
+}
+
+.tool-button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+/* The tooltip with the full description, below the button and above it in the dock */
+.tool-tip {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  z-index: 10;
+  padding: 5px 9px;
+  border: 1px solid var(--panel-line);
+  border-radius: 6px;
+  background: rgb(4 7 10 / 92%);
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 400;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate(-50%, -3px);
+  transition:
+    opacity var(--fast) ease,
+    transform var(--fast) ease;
+}
+
+.tips-up .tool-tip {
+  top: auto;
+  bottom: calc(100% + 8px);
+  transform: translate(-50%, 3px);
+}
+
+.tool-button:hover .tool-tip,
+.tool-button:focus-visible .tool-tip {
+  opacity: 1;
+  transform: translate(-50%, 0);
+  transition-delay: 0.35s;
+}

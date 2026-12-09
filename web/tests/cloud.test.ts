@@ -5,7 +5,7 @@ import {
   webgl2Adapter,
 } from "@luma.gl/webgl";
 import { expect, test } from "vitest";
-import { createPositionTexture } from "../src/cloud";
+import { createPositionTexture } from "../src/scene/layers/cloud";
 
 // TESTS
 

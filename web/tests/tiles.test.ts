@@ -2,7 +2,7 @@ import { luma } from "@luma.gl/core";
 import { webgl2Adapter } from "@luma.gl/webgl";
 import { encode } from "fast-png";
 import { expect, test } from "vitest";
-import { createTileTexture, decodeCodeTile } from "../src/tiles";
+import { createTileTexture, decodeCodeTile } from "../src/data/tiles";
 
 // HELPER FUNCTIONS
 

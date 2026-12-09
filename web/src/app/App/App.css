@@ -1,0 +1,53 @@
+/* The panels sit in the corners over the scene, which takes the clicks between them */
+.corner {
+  position: fixed;
+  top: var(--edge);
+  z-index: 2;
+  display: flex;
+  gap: var(--gap);
+  pointer-events: none;
+}
+
+.corner > * {
+  pointer-events: auto;
+}
+
+.corner-left {
+  left: var(--edge);
+  bottom: 190px;
+  width: 300px;
+  flex-direction: column;
+}
+
+.corner-right {
+  right: var(--edge);
+  align-items: flex-start;
+}
+
+.overlay-column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  pointer-events: none;
+}
+
+.overlay-column > * {
+  pointer-events: auto;
+}
+
+/* The sources at the bottom edge */
+.attribution {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 2;
+  margin: 0;
+  padding: 5px var(--edge) 6px;
+  overflow: hidden;
+  color: var(--text-faint);
+  font-size: 10px;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

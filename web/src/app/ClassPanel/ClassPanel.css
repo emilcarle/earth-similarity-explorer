@@ -1,0 +1,123 @@
+.class-panel {
+  position: relative;
+  padding: 4px 8px 10px;
+}
+
+.class-hint {
+  margin: 8px 8px 2px;
+  color: var(--text-faint);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.class-set-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 12px 8px 6px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: linear-gradient(var(--panel-fill) 70%, transparent);
+  backdrop-filter: blur(6px);
+}
+
+.class-set-count {
+  margin-right: auto;
+  color: var(--text-faint);
+  font-size: 10.5px;
+}
+
+.class-set-header button {
+  padding: 2px 6px;
+  border-radius: 4px;
+  color: var(--text-muted);
+  font-size: 10.5px;
+}
+
+.class-set-header button:hover {
+  background: rgb(255 255 255 / 8%);
+  color: var(--text);
+}
+
+.class-set-header button:active {
+  transform: scale(0.94);
+}
+
+.class-set ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A class's row, dimmed while the class is off */
+.class-row {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-radius: 6px;
+  color: var(--text-faint);
+  text-align: left;
+  transition:
+    background var(--fast) ease,
+    color var(--fast) ease,
+    transform var(--fast) var(--ease-spring);
+}
+
+.class-row:hover {
+  background: rgb(255 255 255 / 6%);
+}
+
+.class-row:active {
+  transform: scale(0.98);
+}
+
+.class-row[aria-pressed="true"] {
+  color: var(--text);
+}
+
+.class-swatch {
+  width: 10px;
+  height: 10px;
+  flex: none;
+  border-radius: 50%;
+  opacity: 0.25;
+  transform: scale(0.75);
+  transition:
+    opacity var(--fast) ease,
+    transform var(--medium) var(--ease-spring);
+}
+
+.class-row[aria-pressed="true"] .class-swatch {
+  opacity: 1;
+  transform: scale(1);
+  box-shadow: 0 0 0 2px rgb(255 255 255 / 10%);
+}
+
+.class-name {
+  overflow: hidden;
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.class-f1 {
+  margin-left: auto;
+  color: var(--text-faint);
+  font-size: 10.5px;
+}
+
+/* A thin bar that runs along the top while the classes load */
+.class-loading {
+  position: absolute;
+  top: 0;
+  left: 8px;
+  right: 8px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+  animation: pulse 1s ease-in-out infinite;
+}

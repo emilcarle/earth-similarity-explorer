@@ -1,0 +1,18 @@
+/* Above the legend, so the buttons' tooltips show over it */
+.overlay-toggle {
+  position: relative;
+  z-index: 1;
+  padding: 9px 6px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.overlay-toggle h2 {
+  padding: 0 6px;
+}
+
+/* Overlay buttons are wider, for their longer captions */
+.overlay-toggle .tool-button {
+  width: 66px;
+}

@@ -1,0 +1,133 @@
+.selection-empty {
+  margin: 0;
+  padding: 18px 16px 20px;
+  color: var(--text-faint);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+.selection-panel {
+  padding: 6px 8px 10px;
+}
+
+.item-group h3 {
+  padding: 12px 8px 6px;
+}
+
+.item-group ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A row that zooms to its item, with a button to remove it that shows on hover */
+.selection-item {
+  display: flex;
+  align-items: center;
+  border-radius: var(--radius-small);
+  animation: rise var(--medium) var(--ease-out) both;
+  transition: background var(--fast) ease;
+}
+
+.selection-item:hover {
+  background: rgb(255 255 255 / 6%);
+}
+
+.item-zoom {
+  min-width: 0;
+  flex: 1;
+  height: 32px;
+  padding: 0 8px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  transition: transform var(--fast) var(--ease-spring);
+}
+
+.item-zoom:active {
+  transform: scale(0.98);
+}
+
+.item-label {
+  overflow: hidden;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.item-detail {
+  margin-left: auto;
+  color: var(--text-faint);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.item-remove {
+  width: 28px;
+  height: 28px;
+  margin-right: 2px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: 6px;
+  color: var(--text-faint);
+  opacity: 0.5;
+  transition:
+    opacity var(--fast) ease,
+    background var(--fast) ease,
+    color var(--fast) ease;
+}
+
+.selection-item:hover .item-remove,
+.item-remove:focus-visible {
+  opacity: 1;
+}
+
+.item-remove:hover {
+  background: rgb(255 80 80 / 16%);
+  color: #ff8a8a;
+}
+
+.item-remove:active {
+  transform: scale(0.9);
+}
+
+.item-remove .icon {
+  width: 15px;
+  height: 15px;
+}
+
+/* The badges at the start of a row, like the polygon labels on the map */
+.badge {
+  flex: none;
+}
+
+.badge-number {
+  min-width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  border-radius: 5px;
+  background: var(--selected);
+  color: var(--background);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.badge-pixel {
+  width: 10px;
+  height: 10px;
+  margin: 0 5px;
+  border-radius: 2px;
+  background: var(--selected);
+  box-shadow: 0 0 8px rgb(255 255 255 / 70%);
+}
+
+.badge-class {
+  width: 10px;
+  height: 10px;
+  margin: 0 5px;
+  border-radius: 50%;
+}

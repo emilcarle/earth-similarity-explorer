@@ -17,6 +17,9 @@
     "@biomejs/biome": "2.6.8",
     "@luma.gl/webgl": "^9.4.2",
     "@types/d3-random": "^3.0.4",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
     "@vitest/browser-playwright": "^5.1.2",
     "playwright": "^1.65.2",
     "sirv": "^3.0.2",
@@ -37,6 +40,9 @@
     "fast-png": "^8.0.0",
     "p-limit": "^7.3.3",
     "p-retry": "^9.0.0",
-    "proj4": "^2.23.0"
+    "proj4": "^2.23.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zustand": "^5.1.0"
   }
 }

@@ -1,0 +1,62 @@
+.side-panel {
+  width: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* A two-part toggle, with a thumb that slides under the part that is on */
+.side-toggle {
+  position: relative;
+  margin: 8px 8px 0;
+  padding: 3px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-radius: 8px;
+  background: rgb(255 255 255 / 5%);
+}
+
+.side-toggle button {
+  position: relative;
+  z-index: 1;
+  height: 28px;
+  border-radius: 6px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  transition: color var(--fast) ease;
+}
+
+.side-toggle button:hover {
+  color: var(--text);
+}
+
+.side-toggle button:active {
+  transform: scale(0.97);
+}
+
+.side-toggle button[aria-selected="true"] {
+  color: var(--text);
+}
+
+.side-toggle-thumb {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: calc(50% - 3px);
+  border-radius: 6px;
+  background: rgb(255 255 255 / 10%);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 8%);
+  transition: transform var(--medium) var(--ease-spring);
+}
+
+.side-content {
+  min-height: 0;
+  overflow-y: auto;
+  animation: fade-in var(--medium) ease both;
+}

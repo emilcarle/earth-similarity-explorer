@@ -1,3 +1,4 @@
+import react from "@vitejs/plugin-react";
 import sirv from "sirv";
 import { defineConfig } from "vite";
 
@@ -6,6 +7,7 @@ export default defineConfig(({ mode }) => ({
   // its preview run in production mode, the dev server in development mode.
   base: mode === "production" ? "/earth-similarity-explorer/" : "/",
   plugins: [
+    react(),
     {
       // The dev server serves the pipeline's release folders at /release/<area>/..., the
       // layout a published release keeps. Only in development, so a build never copies them.

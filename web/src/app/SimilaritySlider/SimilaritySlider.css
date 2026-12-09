@@ -1,0 +1,237 @@
+.similarity-slider {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+/* The value at the thumb and the share of the area it lights */
+.slider-readout {
+  width: 104px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.slider-value {
+  color: var(--accent);
+  font-size: 22px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  transition: color 0.5s ease;
+}
+
+.slider-share {
+  color: var(--text-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.slider-body {
+  position: relative;
+  width: 440px;
+  padding-top: 10px;
+  transition: opacity var(--medium) ease;
+}
+
+.similarity-slider[data-disabled="true"] .slider-body {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+/* The class marks above the track, which glide the thumb to their position */
+.slider-marks {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 10px;
+}
+
+.slider-mark {
+  position: absolute;
+  top: 0;
+  width: 9px;
+  height: 9px;
+  margin-left: -4.5px;
+  border-radius: 2px;
+  background: var(--text-muted);
+  transform: rotate(45deg) scale(0.8);
+  animation: fade-in 0.4s ease both;
+  transition:
+    background var(--fast) ease,
+    transform var(--fast) var(--ease-spring);
+}
+
+.slider-mark:hover {
+  background: var(--accent);
+  transform: rotate(45deg) scale(1.15);
+}
+
+/* The track, which a press anywhere along it moves the thumb to */
+.slider-track {
+  position: relative;
+  height: 26px;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.slider-rail,
+.slider-lit {
+  position: absolute;
+  top: 11px;
+  left: 0;
+  height: 4px;
+  border-radius: 2px;
+}
+
+.slider-rail {
+  right: 0;
+  background: rgb(255 255 255 / 14%);
+}
+
+/* The lit part runs from the most similar end to the thumb */
+.slider-lit {
+  background: var(--accent);
+  box-shadow: 0 0 12px -2px var(--accent);
+  transition: background 0.5s ease;
+}
+
+/* The range of the cloud's similarity axis, a bracket under the track */
+.slider-bracket {
+  position: absolute;
+  top: 19px;
+  height: 5px;
+  box-sizing: border-box;
+  border: 1.5px solid var(--text-muted);
+  border-top: none;
+  border-radius: 0 0 3px 3px;
+  pointer-events: auto;
+  animation: fade-in var(--medium) ease both;
+}
+
+.slider-thumb {
+  position: absolute;
+  top: 5px;
+  width: 16px;
+  height: 16px;
+  margin-left: -8px;
+  box-sizing: border-box;
+  border: 2px solid var(--accent);
+  border-radius: 50%;
+  background: var(--background);
+  box-shadow: 0 0 0 4px var(--accent-soft);
+  cursor: grab;
+  transition:
+    box-shadow var(--fast) ease,
+    transform var(--fast) var(--ease-spring);
+}
+
+.slider-thumb:hover {
+  box-shadow: 0 0 0 7px var(--accent-soft);
+}
+
+.slider-track:active .slider-thumb {
+  transform: scale(1.15);
+  cursor: grabbing;
+}
+
+/* The labels under the track */
+.slider-ticks {
+  position: relative;
+  height: 12px;
+  color: var(--text-faint);
+  font-size: 9.5px;
+}
+
+.slider-ticks span {
+  position: absolute;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+/* The labels at the ends stay within the track */
+.slider-ticks span:first-child {
+  transform: none;
+}
+
+.slider-ticks span:last-child {
+  transform: translateX(-100%);
+}
+
+/* The loupe above the thumb while it is dragged */
+.loupe {
+  position: absolute;
+  bottom: calc(100% + 18px);
+  width: 200px;
+  margin-left: -100px;
+  padding: 7px 0 0;
+  border: 1px solid var(--accent-line);
+  border-radius: 9px;
+  background: rgb(4 7 10 / 94%);
+  box-shadow: 0 10px 30px rgb(0 0 0 / 50%);
+  pointer-events: none;
+  animation: rise 0.18s var(--ease-out) both;
+}
+
+.loupe-value {
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.loupe-speed {
+  margin-left: 8px;
+  color: var(--text-faint);
+  font-size: 10px;
+  font-weight: 400;
+}
+
+.loupe-scale {
+  position: relative;
+  height: 30px;
+  margin: 0 8px;
+  overflow: hidden;
+  mask-image: linear-gradient(
+    90deg,
+    transparent,
+    #000 18%,
+    #000 82%,
+    transparent
+  );
+}
+
+.loupe-tick {
+  position: absolute;
+  top: 4px;
+  width: 1px;
+  height: 6px;
+  background: rgb(255 255 255 / 35%);
+}
+
+.loupe-tick.major {
+  height: 10px;
+  background: rgb(255 255 255 / 70%);
+}
+
+.loupe-tick span {
+  position: absolute;
+  top: 12px;
+  left: 0;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  transform: translateX(-50%);
+}
+
+.loupe-needle {
+  position: absolute;
+  bottom: 4px;
+  left: 50%;
+  width: 2px;
+  height: 18px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--accent);
+}

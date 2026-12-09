@@ -1,0 +1,38 @@
+.polygon-labels {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* A white badge above the polygon's top vertex, pointing down at it */
+.polygon-label {
+  position: absolute;
+  top: -30px;
+  left: -11px;
+  min-width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  background: var(--selected);
+  box-shadow: 0 2px 10px rgb(0 0 0 / 45%);
+  color: var(--background);
+  font-size: 12px;
+  font-weight: 600;
+  animation: fade-in var(--medium) ease both;
+}
+
+.polygon-label::after {
+  content: "";
+  position: absolute;
+  bottom: -4px;
+  left: 50%;
+  width: 8px;
+  height: 8px;
+  margin-left: -4px;
+  background: var(--selected);
+  transform: rotate(45deg);
+  z-index: -1;
+}

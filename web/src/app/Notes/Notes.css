@@ -1,0 +1,37 @@
+.note {
+  max-width: 420px;
+  padding: 22px 24px;
+  color: var(--text);
+}
+
+.note::backdrop {
+  background: rgb(0 0 0 / 55%);
+  backdrop-filter: blur(3px);
+}
+
+.note h2 {
+  margin: 0;
+  font-family: var(--font-title);
+  font-size: 17px;
+}
+
+.note p {
+  margin: 10px 0 0;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.note button {
+  margin-top: 16px;
+  padding: 8px 14px;
+  border-radius: var(--radius-small);
+  background: rgb(255 255 255 / 10%);
+}
+
+.note button:hover {
+  background: rgb(255 255 255 / 16%);
+}
+
+.note button:active {
+  transform: scale(0.97);
+}

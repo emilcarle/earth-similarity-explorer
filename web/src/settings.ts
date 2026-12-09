@@ -1,4 +1,5 @@
-// Fixed values of the web page, in one place like settings.py in the Python package
+// Fixed values of the web page, in one place like settings.py in the Python package.
+// Colours live in theme/colors.ts and visible text in theme/text.ts.
 import sharedSettings from "../../src/earth_similarity_explorer/shared_settings.json";
 
 // ADDRESSES
@@ -22,17 +23,19 @@ export const NO_CODE_ID = 2 ** sharedSettings.CODE_ID_BITS - 1;
 // The API sends each score as a level from 0 (minus the stage's score bound) to this value
 // (plus the bound)
 export const SCORE_LEVEL_MAX = sharedSettings.SCORE_LEVEL_MAX;
-// Most polygons and vertices (in all rings) of a selection, which the API checks
+// Most polygons, vertices (in all rings), clicked cells and classes of a selection, which
+// the API checks. A selection holds one similar part, the API's cap, since a new one
+// replaces the old.
 export const SELECTION_MAX_POLYGONS = sharedSettings.SELECTION_MAX_POLYGONS;
 export const SELECTION_MAX_VERTICES = sharedSettings.SELECTION_MAX_VERTICES;
-// Most clicked cells of a selection, which the API checks
 export const SELECTION_MAX_CELLS = sharedSettings.SELECTION_MAX_CELLS;
-// The slider's log scale, from the whole area down to SLIDER_MIN_SHARE in
-// SLIDER_STEPS_PER_DECADE steps per factor of ten, with one threshold per position
-export const SLIDER_MIN_SHARE = sharedSettings.SLIDER_MIN_SHARE;
-export const SLIDER_STEPS_PER_DECADE = sharedSettings.SLIDER_STEPS_PER_DECADE;
+export const SELECTION_MAX_CLASSES = sharedSettings.SELECTION_MAX_CLASSES;
+// The slider splits the area's range of similarity into this many equal steps, so it has
+// one more position than steps
+export const SLIDER_STEPS = sharedSettings.SLIDER_STEPS;
 // Response headers that name the pyramid level a selection was read at, the class marks
-// and the query of a search, and a cloud's explained variance, centre and similarity unit
+// and the query of a search, a cloud's explained variance, centre, similarity unit and
+// classes, and a class's threshold
 export const SELECTION_LEVEL_HEADER = sharedSettings.SELECTION_LEVEL_HEADER;
 export const SLIDER_MARKS_HEADER = sharedSettings.SLIDER_MARKS_HEADER;
 export const QUERY_HEADER = sharedSettings.QUERY_HEADER;
@@ -41,12 +44,30 @@ export const CLOUD_EXPLAINED_VARIANCE_HEADER =
 export const CLOUD_CENTRE_HEADER = sharedSettings.CLOUD_CENTRE_HEADER;
 export const CLOUD_SIMILARITY_UNIT_HEADER =
   sharedSettings.CLOUD_SIMILARITY_UNIT_HEADER;
+export const CLOUD_CLASSES_HEADER = sharedSettings.CLOUD_CLASSES_HEADER;
+export const CLASS_THRESHOLD_HEADER = sharedSettings.CLASS_THRESHOLD_HEADER;
 // A request with a body carries the body's SHA-256 in this header, which CloudFront needs
 // to sign the request for the API
 export const BODY_HASH_HEADER = sharedSettings.BODY_HASH_HEADER;
 // Release of each area that the page shows and the API serves, by area ID
 export const PINNED_RELEASES: Record<string, string> =
   sharedSettings.PINNED_RELEASES;
+
+// VIEWS AND OVERLAYS
+// The map and the point cloud of the pixels in view
+export const VIEWS = ["map", "cloud"] as const;
+export type View = (typeof VIEWS)[number];
+// What colours the pixels in both views and what their tooltips show, in the order of
+// the overlay toggle. The shaders number them in this order.
+export const OVERLAYS = [
+  "trueColour",
+  "selection",
+  "similarity",
+  "codes",
+  "classes",
+  "association",
+] as const;
+export type Overlay = (typeof OVERLAYS)[number];
 
 // CODE TILES
 // The page loads the coarsest pyramid level whose pixels appear at most this many screen
@@ -66,6 +87,9 @@ export const TILE_REVEAL_WAIT_MS = 1000;
 export const TILE_FADE_S = 0.4;
 // The score and position textures hold one texel per code in rows of this many codes
 export const CODE_TEXTURE_WIDTH = 4096;
+// The map fades into the background towards the area's edge. The coarsest level's area
+// mask is blurred by this many of its pixels into the texture that sets the fade.
+export const EDGE_BLUR_PX = 1.5;
 
 // IMAGERY
 // True-colour imagery from EOX Sentinel-2 cloudless 2024, in Web Mercator tiles of 256 ×
@@ -91,19 +115,26 @@ export const MAX_CACHED_IMAGERY_TILES = 96;
 export const MAX_BACKDROP_TILES = 32;
 
 // SLIDER
-// Positions with a share (401), one per step and the first for the whole area. One more
-// position at the right end highlights nothing.
-export const SLIDER_SHARE_POSITIONS =
-  Math.round(-Math.log10(SLIDER_MIN_SHARE) * SLIDER_STEPS_PER_DECADE) + 1;
-// The slider starts at the position for this share of the area, for every search
-export const DEFAULT_SLIDER_SHARE = 0.01;
-// A click on a class mark glides the slider there in this time
+// A new search starts the slider at the position that lights the share of the area nearest
+// to this one
+export const DEFAULT_LIT_SHARE = 0.01;
+// A click on a class mark or on a tooltip glides the slider there in this time
 export const SLIDER_GLIDE_MS = 300;
-// The class marks of a search flash one after the other this far apart
-export const BREAK_FLASH_STAGGER_MS = 90;
 // Class marks this many positions apart or closer share one mark, which sits at the
 // position of the class with the best F1
-export const SLIDER_MARK_MERGE_POSITIONS = 10;
+export const SLIDER_MARK_MERGE_POSITIONS = 15;
+// A drag within SLIDER_SCRUB_TRACK_PX above or below the track moves the thumb with the
+// pointer. Further away it slows down, to SLIDER_SCRUB_MIN_SPEED of the pointer's speed
+// at SLIDER_SCRUB_RANGE_PX beyond that band.
+export const SLIDER_SCRUB_TRACK_PX = 16;
+export const SLIDER_SCRUB_RANGE_PX = 120;
+export const SLIDER_SCRUB_MIN_SPEED = 0.1;
+// The loupe above the thumb shows this many positions on either side of it (±5 points)
+export const SLIDER_LOUPE_POSITIONS = 50;
+// Arrow keys move the slider by one position (0.1 points), and with Shift by this many
+export const SLIDER_SHIFT_POSITIONS = 10;
+// Labels under the track every this many points
+export const SLIDER_TICK_POINTS = 25;
 
 // TOOLS AND SELECTION
 // A press that moves less than this many screen pixels before it ends is a click, and a
@@ -111,27 +142,32 @@ export const SLIDER_MARK_MERGE_POSITIONS = 10;
 export const CLICK_MAX_MOVE_PX = 5;
 // A click this close to the first vertex (in screen pixels) closes the polygon
 export const POLYGON_CLOSE_PX = 12;
-// At most this many selections get a label on the map, the largest ones
-export const SELECTION_LABEL_MAX = 12;
-// A label is left out when a larger selection's label lies closer than this, its
-// leader line and text included
-export const MAP_LABEL_WIDTH_PX = 230;
-export const MAP_LABEL_HEIGHT_PX = 28;
-// The search's categories, shown in the search field until category search exists
-export const SEARCH_CATEGORIES = [
-  "Water",
-  "Forest",
-  "Grassland",
-  "Cropland",
-  "Wetland",
-  "Built-up",
-  "Solar park",
-  "Rock and glacier",
-];
+// A zoom to a selection item fits it into this share of the window
+export const ZOOM_FIT_SHARE = 0.5;
+// The zoom to a selection item takes this long
+export const ZOOM_GLIDE_S = 0.9;
+// The class search lists at most this many matches
+export const CLASS_SEARCH_MAX_RESULTS = 8;
+// The page asks the API for at most this many class scores at once, since the API runs
+// at most five copies of itself
+export const CLASS_SCORE_MAX_PARALLEL_REQUESTS = 3;
+// The probability of each class is read from a table of this many evenly spaced scores
+// per class, so a pixel needs no search along the class's curve
+export const CLASS_CURVE_TABLE_SIZE = 1024;
+
+// TOOLTIPS
+// A pixel's tooltip appears once the pointer has rested on it this long
+export const TOOLTIP_DELAY_MS = 500;
+// Tooltips answered by the API, kept so a pixel visited again shows its tooltip at once
+export const MAX_CACHED_PIXEL_INFOS = 500;
+// The class list of the True Colour tooltip shows about this many classes before it
+// scrolls
+export const TOOLTIP_VISIBLE_CLASSES = 5;
 
 // ANIMATION
-// A new highlight fades in over the old one within this time
+// A new highlight fades in over the old one within this time, and so does a new overlay
 export const HIGHLIGHT_FADE_S = 0.45;
+export const OVERLAY_FADE_S = 0.35;
 // A switch from the map to a cloud. The pixels burst from where they are by about
 // TRANSITION_BURST_PX screen pixels and drift in swirls of about TRANSITION_SWIRL_PX
 // while the cloud is on its way, for at least TRANSITION_MIN_FLOAT_S. Then they settle
@@ -145,9 +181,8 @@ export const MAP_FADE_S = 0.45;
 // A switch from a cloud back to the map, where the camera and the points share one
 // motion of this length, so the points land on their pixels as the camera arrives
 export const TRANSITION_RETURN_S = 1.5;
-// The first-visit hint and the hint after the first search point at their buttons, and
-// the hint after the first search stays this long unless its buttons are used first
-export const SEARCH_HINT_S = 9;
+// A new search in the cloud moves the points to their new places within this time
+export const CLOUD_REFRESH_S = 0.9;
 
 // CAMERA AND CLOUD
 // Camera tilt when the cloud is shown, which looks at it from the side and above (in
@@ -160,6 +195,8 @@ export const CLOUD_HALF_WIDTH_SHARE = 0.8;
 // Smallest side of a point's square in the cloud in screen pixels. A square is its pixel's
 // ground size, which at the first camera is far smaller.
 export const CLOUD_MIN_POINT_PX = 2;
+// A selected point's halo reaches this many screen pixels beyond its square
+export const CLOUD_HALO_PX = 7;
 // The pixels of one code pair share one place in the cloud, so they are spread by a random
 // offset with this standard deviation per square root of their number, in cloud units (a
 // cloud position of 1). The patch's area then grows with the pixels like on the map, about
@@ -167,7 +204,7 @@ export const CLOUD_MIN_POINT_PX = 2;
 export const CLOUD_STACK_SPREAD = 0.002;
 // Largest standard deviation of the offset, which keeps the largest stacks near their place
 export const CLOUD_STACK_SPREAD_MAX = 0.05;
-// Seed of the offsets, so the same selection always gives the same cloud
+// Seed of the offsets, so the same view always gives the same cloud
 export const CLOUD_STACK_SEED = 0;
 // Lowest brightness of a point's true colour in the cloud (0 to 1). A colour's brightest
 // channel is lifted from 0 to 1 onto this value to 1 and the others by the same factor,
@@ -178,89 +215,27 @@ export const CLOUD_MIN_BRIGHTNESS = 0.15;
 export const CLOUD_SATURATION = 1.2;
 // The cloud draws the pixels of the finest pyramid level at which its view has at most
 // CLOUD_MAX_POINTS pixels in at most CLOUD_MAX_TILES code tiles
-export const CLOUD_MAX_POINTS = 300_000;
+export const CLOUD_MAX_POINTS = 500_000;
 export const CLOUD_MAX_TILES = 24;
 // Workers that decode code tiles off the page's main thread, at most one per spare core
 export const MAX_WORKERS = 4;
-// Colour of the cloud's axes, the colour of their labels, the labels' size in screen
-// pixels and their font (the page's font for numbers)
-export const CLOUD_AXIS_COLOR: [number, number, number] = [120, 130, 140];
-export const CLOUD_AXIS_LABEL_COLOR: [number, number, number] = [210, 215, 220];
-export const CLOUD_AXIS_LABEL_SIZE_PX = 12;
-export const CLOUD_AXIS_FONT = '"JetBrains Mono", monospace';
-// Opacity (0 to 255) of the fill of the plane at the slider's threshold in the cloud, and
-// of its outline. The plane takes the view's accent colour.
-export const CLOUD_PLANE_FILL_ALPHA = 40;
-export const CLOUD_PLANE_LINE_ALPHA = 170;
-
-// COLOURS (red, green, blue from 0 to 255)
-// The page's three views, two of the map and the cloud of the pixels in view. Each has
-// its own accent colour, which the highlight, the selected pixels, the slider and the
-// pressed buttons take on.
-export type ViewName = "imagery" | "heatmap" | "cloud";
-export const VIEW_LABELS: Record<ViewName, string> = {
-  imagery: "True Colour Imagery",
-  heatmap: "Similarity Heatmap",
-  cloud: "Cloud",
-};
-export const VIEW_ACCENTS: Record<ViewName, [number, number, number]> = {
-  imagery: [255, 95, 162],
-  heatmap: [70, 217, 255],
-  cloud: [255, 194, 74],
-};
-// Opacity (0 to 1) of the accent over the imagery for highlighted pixels and for the
-// selected pixels (the clicked code pair or the pixels inside the drawn polygons)
-export const HIGHLIGHT_OPACITY = 0.5;
-export const SELECTED_OPACITY = 0.8;
-// A glow in the accent reaches this many screen pixels around the selected pixels, with
-// this opacity (0 to 1) right next to them
-export const SELECTED_GLOW_PX = 6;
-export const SELECTED_GLOW_OPACITY = 0.6;
-// The cloud's highlighted points mix their true colour with this much of the accent (0 to
-// 1). The cloud has no imagery under its points, so its highlight is a tint.
-export const CLOUD_HIGHLIGHT_MIX = 0.7;
-// The heatmap colours the highlighted pixels on this ramp, from the threshold (first
-// colour) to the similarity of the most similar SLIDER_MIN_SHARE of the area (last
-// colour). The colours are stops of the magma colour map, evenly spaced.
-export const HEATMAP_RAMP: [number, number, number][] = [
-  [59, 15, 112],
-  [140, 41, 129],
-  [222, 73, 104],
-  [254, 159, 109],
-  [252, 253, 191],
-];
-// Opacity (0 to 1) of the heatmap's colours over the imagery
-export const HEATMAP_OPACITY = 0.95;
-// The heatmap shows the imagery without colour and darkened by this factor (0 to 1), so
-// the ramp's colours stand out
-export const HEATMAP_IMAGERY_BRIGHTNESS = 0.55;
-// Colour of the drawn polygons and of the polygon while its vertices are placed. The
-// polygons only mark what was selected, so they are thin outlines without a fill.
-export const SELECTOR_COLOR: [number, number, number] = [255, 255, 255];
-export const SELECTOR_WIDTH_PX = 1.5;
-// The pixel under the pointer lights in white with this opacity (0 to 1), and the point
-// under the pointer in the cloud gets a ring of this radius in screen pixels
-export const HOVER_OPACITY = 0.22;
-export const HOVER_RING_PX = 7;
-// Colour of the cloud's points whose imagery tile couldn't be loaded
-export const NO_IMAGERY_COLOR: [number, number, number] = [62, 68, 74];
-// Colour of the page around the area (the same as the background in style.css), which
-// also covers the imagery outside the area
-export const BACKGROUND_COLOR: [number, number, number] = [5, 7, 10];
-
-// CURSORS
-// The pointer's look for each tool, small SVGs with their hotspot in the middle: a ring for
-// selecting pixels and cross hairs for placing vertices
-const toCursor = (svg: string, fallback: string) =>
-  `url("data:image/svg+xml,${encodeURIComponent(svg)}") 12 12, ${fallback}`;
-export const PIXEL_CURSOR = toCursor(
-  '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><circle cx="12" cy="12" r="7" fill="none" stroke="#000" stroke-opacity=".5" stroke-width="3"/><circle cx="12" cy="12" r="7" fill="#fff" fill-opacity=".12" stroke="#fff" stroke-width="1.5"/><circle cx="12" cy="12" r="1.4" fill="#fff"/></svg>',
-  "crosshair",
-);
-export const POLYGON_CURSOR = toCursor(
-  '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><path d="M12 2v7M12 15v7M2 12h7M15 12h7" stroke="#000" stroke-opacity=".5" stroke-width="3"/><path d="M12 2v7M12 15v7M2 12h7M15 12h7" stroke="#fff" stroke-width="1.5"/><rect x="10.5" y="10.5" width="3" height="3" fill="#fff"/></svg>',
-  "crosshair",
-);
+// Size of the cloud's labels in screen pixels, and of its axis labels
+export const CLOUD_LABEL_SIZE_PX = 12;
+export const CLOUD_AXIS_LABEL_SIZE_PX = 11;
+// A class label joins another when their boxes on the screen would come closer than
+// CLOUD_LABEL_MERGE_PX. A box is about CLOUD_LABEL_CHAR_PX wide per character of its
+// longest line and CLOUD_LABEL_LINE_PX high per line.
+export const CLOUD_LABEL_MERGE_PX = 4;
+export const CLOUD_LABEL_CHAR_PX = 6.6;
+export const CLOUD_LABEL_LINE_PX = 15;
+// Space between a class label's text and the edge of its box, across and down
+export const CLOUD_LABEL_PADDING_PX: [number, number] = [7, 4];
+// Hovering a class label draws lines to the points that belong to the class with at least
+// this probability, to at most CLOUD_LINE_MAX_POINTS of them
+export const CLOUD_LINE_MIN_PROBABILITY = 0.5;
+export const CLOUD_LINE_MAX_POINTS = 2000;
+// The ticks on the similarity axis lie this many slider points apart
+export const CLOUD_AXIS_TICK_POINTS = 10;
 
 // PAGE ELEMENTS
 // Screens narrower than this, and screens without a mouse or trackpad, get a note at load

@@ -1,24 +1,24 @@
 import { encode } from "fast-png";
 import { expect, test } from "vitest";
-import type { Projection } from "../src/imagery";
+import type { Ring } from "../src/data/geometry";
+import type { Projection } from "../src/data/imagery";
 import {
   colorPoints,
   drawStackOffsets,
   findPointImageryTiles,
-  findSelectedPixels,
-} from "../src/points";
-import type { ReleaseMetadata } from "../src/release";
-import type { Ring } from "../src/selection";
+  findViewPixels,
+} from "../src/data/points";
+import type { ReleaseMetadata } from "../src/data/release";
 import {
   CLOUD_STACK_SPREAD,
   CLOUD_STACK_SPREAD_MAX,
   MERCATOR_WORLD_WIDTH_M,
-  NO_IMAGERY_COLOR,
 } from "../src/settings";
+import { NO_IMAGERY_COLOR } from "../src/theme/colors";
 
 // TESTS
 
-test("a tile's selected pixels are those of the area with their centres inside a polygon, each counted once", () => {
+test("a tile's pixels in view are those of the area with their centres inside the view", () => {
   // A 2 × 2 tile of 10 m pixels from 0 to 20 m in both directions. Its top row holds the
   // pairs (3, 1) and (2, 0) packed with 1 stage-2 bit, its bottom row a pixel outside the
   // area and the pair (1, 1). The alpha bytes 0 and 255 stand for the inverse lengths
@@ -46,36 +46,20 @@ test("a tile's selected pixels are those of the area with their centres inside a
     inverse_length_min: 0.9,
     inverse_length_max: 1.1,
   } as ReleaseMetadata;
-  // The tile's left half and its top half, which overlap on the top-left pixel
-  const rings: Ring[] = [
-    [
-      [0, 0],
-      [10, 0],
-      [10, 20],
-      [0, 20],
-    ],
-    [
-      [0, 10],
-      [20, 10],
-      [20, 20],
-      [0, 20],
-    ],
+  // A view of the tile's top half and its bottom-left pixel, leaving out the bottom-right
+  const view: Ring = [
+    [0, 0],
+    [10, 0],
+    [10, 10],
+    [20, 10],
+    [20, 20],
+    [0, 20],
   ];
 
-  const pixels = findSelectedPixels(
-    png,
-    {
-      polygons: rings.map((ring) => ({ ring, time: 1 })),
-      cells: new Map(),
-      similar: null,
-    },
-    null,
-    [0, 0, 20, 20],
-    metadata,
-  );
+  const pixels = findViewPixels(png, view, [0, 0, 20, 20], metadata);
 
   // The top row's two pixels, while the bottom-left one lies outside the area and the
-  // bottom-right one outside both polygons
+  // bottom-right one outside the view
   expect(pixels.count).toBe(2);
   expect([...pixels.positions]).toEqual([5, 15, 0, 15, 15, 0]);
   expect([...pixels.codes]).toEqual([3, 1, 2, 0]);

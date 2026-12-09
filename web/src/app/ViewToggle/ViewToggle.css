@@ -1,0 +1,21 @@
+.view-toggle {
+  position: relative;
+  z-index: 1;
+  padding: 9px 6px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.view-toggle h2 {
+  padding: 0 6px;
+}
+
+.cloud-info {
+  max-width: 112px;
+  margin: 2px 6px 3px;
+  color: var(--text-muted);
+  font-size: 9.5px;
+  line-height: 1.4;
+  animation: fade-in var(--medium) ease both;
+}

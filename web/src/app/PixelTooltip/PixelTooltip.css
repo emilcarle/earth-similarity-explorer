@@ -1,0 +1,168 @@
+.pixel-tooltip {
+  position: fixed;
+  z-index: 6;
+  min-width: 180px;
+  max-width: 340px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: rgb(6 9 13 / 90%);
+  font-size: 12px;
+  animation: rise 0.18s var(--ease-out) both;
+}
+
+.tooltip-loading {
+  margin: 0;
+  color: var(--text-muted);
+  animation: pulse 1s ease-in-out infinite;
+}
+
+.tooltip-message {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.tooltip-columns {
+  margin: 6px 0 2px;
+  padding-right: 2px;
+  display: grid;
+  grid-template-columns: 1fr 34px 34px;
+  justify-items: end;
+  color: var(--text-faint);
+  font-size: 9px;
+}
+
+.tooltip-columns span:first-child {
+  grid-column: 2;
+}
+
+/* The list shows about --visible classes and scrolls for the others */
+.tooltip-classes {
+  max-height: calc(var(--visible, 1) * 26px);
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  overscroll-behavior: contain;
+}
+
+.tooltip-class {
+  height: 26px;
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr) 44px 34px 34px;
+  align-items: center;
+  gap: 7px;
+}
+
+.tooltip-swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+.tooltip-class-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tooltip-class-set {
+  margin-left: 6px;
+  color: var(--text-faint);
+  font-size: 10.5px;
+}
+
+.tooltip-bar {
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: rgb(255 255 255 / 10%);
+}
+
+.tooltip-bar span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+.tooltip-number {
+  font-size: 11px;
+  text-align: right;
+}
+
+.tooltip-number.faint {
+  color: var(--text-faint);
+}
+
+/* A click on the rank sets the slider there */
+.tooltip-rank {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  text-align: left;
+}
+
+.tooltip-rank strong {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.tooltip-rank span {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.tooltip-rank:hover span {
+  color: var(--text);
+}
+
+.tooltip-rank:active {
+  transform: scale(0.97);
+}
+
+.tooltip-similarity {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.tooltip-ramp {
+  position: relative;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--similarity-ramp);
+}
+
+.tooltip-ramp-marker {
+  position: absolute;
+  top: -3px;
+  width: 2px;
+  height: 12px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: #fff;
+  box-shadow: 0 0 4px #000;
+}
+
+.tooltip-codes {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.tooltip-code-swatch {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 15%);
+}
+
+.tooltip-codes > span:last-child {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tooltip-code-id {
+  color: var(--text-faint);
+  font-size: 10.5px;
+}

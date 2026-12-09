@@ -1,0 +1,76 @@
+.legend {
+  padding: 10px 12px 11px;
+}
+
+.legend-content {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  animation: fade-in var(--medium) ease both;
+}
+
+.legend-ramp {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ramp-bar {
+  height: 8px;
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 10%);
+}
+
+.ramp-labels {
+  display: flex;
+  justify-content: space-between;
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+}
+
+.legend-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.swatch {
+  width: 18px;
+  height: 10px;
+  flex: none;
+  border-radius: 3px;
+}
+
+/* The highlight in the overlay's accent, and the selection's white glow */
+.swatch-lit {
+  background: var(--accent);
+  box-shadow: 0 0 10px -2px var(--accent);
+}
+
+.swatch-selected {
+  background: var(--selected);
+  box-shadow: 0 0 8px 1px rgb(255 255 255 / 55%);
+}
+
+.swatch-strip {
+  width: 60px;
+  height: 10px;
+  flex: none;
+  display: flex;
+  overflow: hidden;
+  border-radius: 3px;
+}
+
+.swatch-strip span {
+  flex: 1;
+}
+
+.legend-note {
+  margin: 0;
+  color: var(--text-faint);
+  font-size: 11px;
+}
