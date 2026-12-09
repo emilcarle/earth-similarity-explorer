@@ -2,7 +2,8 @@
 
 A release holds the files that the search API and the web page serve for one area. These
 are the metadata and the labels as JSON files, the codebook, the area statistics, the
-code pixel counts and the class means as binary files and the code tiles as PNG files.
+code pixel counts, the class means and the labelled pixels as binary files and the code
+tiles as PNG files.
 
 Every search ranks the area's pixels by a signature. get_signature_matrix turns the
 area's covariance into the signature matrix once per area. get_signature then finds the
@@ -39,6 +40,9 @@ Terms:
     code pixel counts: Number of the area's pixels that have each combination of packed
         ID and inverse length byte. The pixels are those of the code tiles at one
         pyramid level.
+    labelled pixels: Evaluation pixels drawn at random that the release keeps with
+        their class in every label set. Each labelled pixel holds its packed ID and its
+        inverse length byte as a code tile holds them.
     class key: A class's label set id and its code joined by a colon. The API and the
         web page name a class by its key.
 

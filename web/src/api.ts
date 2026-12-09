@@ -6,10 +6,10 @@ import {
   CLOUD_EXPLAINED_VARIANCE_HEADER,
   QUERY_HEADER,
   SELECTION_LEVEL_HEADER,
-  SLIDER_BREAKS_HEADER,
+  SLIDER_MARKS_HEADER,
   SLIDER_SHARE_POSITIONS,
 } from "./settings";
-import type { SliderTable } from "./slider";
+import type { ClassMark, SliderTable } from "./slider";
 
 /** The scores of one search, one 16-bit level per code in ID order, for each stage. */
 export type Scores = {
@@ -87,7 +87,7 @@ async function request(
   return response;
 }
 
-/** Read a search response, the stage-1 and stage-2 score levels and then the slider's thresholds and shares, and the slider positions of the natural breaks and the query from its headers. */
+/** Read a search response, the stage-1 and stage-2 score levels and then the slider's thresholds and shares, and the class marks and the query from its headers. */
 export async function readSearchResult(
   response: Response,
   release: ReleaseMetadata,
@@ -107,11 +107,10 @@ export async function readSearchResult(
   const levels = new Uint16Array(buffer, 0, codeCount);
   // A Float32Array must start at a multiple of 4 bytes, so the table gets its own copy
   const table = new Float32Array(buffer.slice(scoreBytes));
-  // The breaks are positions separated by commas, and the header is empty without one
-  const breaks = (response.headers.get(SLIDER_BREAKS_HEADER) ?? "")
-    .split(",")
-    .filter((position) => position !== "")
-    .map(Number);
+  // The class marks are a JSON list, which is empty when no class gets a mark
+  const marks: ClassMark[] = JSON.parse(
+    response.headers.get(SLIDER_MARKS_HEADER) ?? "[]",
+  );
   return {
     scores: {
       stage1: levels.subarray(0, release.stage1_codes),
@@ -120,7 +119,7 @@ export async function readSearchResult(
     slider: {
       thresholds: table.subarray(0, SLIDER_SHARE_POSITIONS),
       shares: table.subarray(SLIDER_SHARE_POSITIONS),
-      breaks,
+      marks,
     },
     // The API writes each number so that it reads back as exactly the same number
     query: (response.headers.get(QUERY_HEADER) ?? "").split(",").map(Number),

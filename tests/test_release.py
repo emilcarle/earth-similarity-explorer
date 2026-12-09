@@ -14,6 +14,7 @@ from earth_similarity_explorer.pipeline.stages.release import (
     build_release_labels,
     choose_code_pixel_counts_level,
     count_code_pixels,
+    encode_labelled_pixels,
     get_inverse_length_bytes,
     get_inverse_lengths,
     get_level_count,
@@ -227,6 +228,29 @@ def test_inverse_length_bytes_span_the_release_range() -> None:
 
     # (1.1 − 0.9) / (1.2 − 0.9) × INVERSE_LENGTH_BYTE_MAX = 170
     np.testing.assert_array_equal(actual=inverse_length_bytes, desired=[[0, 170, 0]])
+
+
+def test_labelled_pixels_hold_their_packed_id_and_inverse_length_byte() -> None:
+    """A labelled pixel holds its packed ID and inverse length byte as a tile does."""
+    # Two labelled pixels with the code pairs (1, 0) and (0, 1), whose inverse lengths
+    # are 1.1 and 1.0
+    inverse_lengths: np.ndarray = np.array(object=[[0.9, 1.0], [1.1, 1.2]])
+    codes: np.ndarray = np.array(object=[[1, 0], [0, 1]], dtype=np.uint16)
+
+    labelled_pixels: np.ndarray = encode_labelled_pixels(
+        codes=codes,
+        stage2_bits=1,
+        inverse_lengths=inverse_lengths,
+        inverse_length_min=0.9,
+        inverse_length_max=1.2,
+    )
+
+    # Packed IDs 1 × 2 + 0 and 0 × 2 + 1, and the bytes (1.1 − 0.9) / 0.3 × 255 and
+    # (1.0 − 0.9) / 0.3 × 255
+    np.testing.assert_array_equal(actual=labelled_pixels["packed_id"], desired=[2, 1])
+    np.testing.assert_array_equal(
+        actual=labelled_pixels["inverse_length_byte"], desired=[170, 85]
+    )
 
 
 def test_score_bound_holds_every_score() -> None:

@@ -11,7 +11,6 @@ from fastapi.testclient import TestClient
 from httpx import Response
 
 from earth_similarity_explorer.api import app as app_module
-from earth_similarity_explorer.api import slider_thresholds as slider_thresholds_module
 from earth_similarity_explorer.api.search import decode_scores
 from earth_similarity_explorer.pipeline.stages.release import (
     encode_code_tile,
@@ -31,18 +30,28 @@ from earth_similarity_explorer.settings import (
     CODEBOOK_DTYPE,
     CODES_NODATA,
     EMBEDDING_BANDS,
+    LABELLED_PIXEL_CLASSES_DTYPE,
+    LABELLED_PIXEL_CLASSES_FILE,
+    LABELLED_PIXELS_DTYPE,
+    LABELLED_PIXELS_FILE,
     POSITION_DTYPE,
     QUERY_HEADER,
+    RELEASE_LABELS_FILE,
     RELEASE_METADATA_FILE,
     SCORE_DTYPE,
     SELECTION_LEVEL_HEADER,
     SELECTION_MAX_BODY_BYTES,
     SELECTION_MAX_POLYGONS,
     SITE_ORIGIN,
-    SLIDER_BREAKS_HEADER,
     SLIDER_DTYPE,
+    SLIDER_MARKS_HEADER,
 )
-from earth_similarity_explorer.shared import ReleaseMetadata
+from earth_similarity_explorer.shared import (
+    ReleaseClass,
+    ReleaseLabels,
+    ReleaseLabelSet,
+    ReleaseMetadata,
+)
 
 # The inverse length that the fixture's inverse length byte 12 stands for
 INVERSE_LENGTH: float = 0.9 + 12 / 255 * 0.2
@@ -63,7 +72,9 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
         y 0–10     ·      (2, 0)
 
     Every pixel has the inverse length byte 12, and the code pixel counts count the
-    tile's pixels at level 0. The area statistics have the mean 0 and the covariance I,
+    tile's pixels at level 0. The area's three pixels are also its labelled pixels. In
+    the one label set, class 0 (key test-set:W) holds the pixel (2, 0) and class 1 (key
+    test-set:R) the other two. The area statistics have the mean 0 and the covariance I,
     so a selection's signature points along the selection's mean. The API serves the
     area's release v1, which lies in tmp_path/test/v1.
 
@@ -135,6 +146,49 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
         ).tobytes()
     )
 
+    # One label set with the classes W (class ID 0) and R (class ID 1)
+    labels: ReleaseLabels = ReleaseLabels(
+        label_sets=[
+            ReleaseLabelSet(
+                id="test-set",
+                name="Test",
+                source="Test map",
+                producer="Tests",
+                url="https://example.org",
+                license="CC BY 4.0",
+                attribution="Tests",
+                changes="None",
+            )
+        ],
+        classes=[
+            ReleaseClass(
+                key=f"test-set:{code}",
+                label_set="test-set",
+                name=code,
+                pixels=pixels,
+                best_f1=1.0,
+                threshold=0.0,
+                curve_scores=[0.0],
+                curve_probabilities=[1.0],
+            )
+            for code, pixels in [("W", 1), ("R", 2)]
+        ],
+    )
+    (release_dir / RELEASE_LABELS_FILE).write_text(
+        data=labels.model_dump_json(), encoding="utf-8"
+    )
+    # The area's three pixels as labelled pixels, and their class IDs (pixels × 1)
+    (release_dir / LABELLED_PIXELS_FILE).write_bytes(
+        data=np.array(
+            object=[(0, 12), (3, 12), (4, 12)], dtype=LABELLED_PIXELS_DTYPE
+        ).tobytes()
+    )
+    (release_dir / LABELLED_PIXEL_CLASSES_FILE).write_bytes(
+        data=np.array(
+            object=[[1], [1], [0]], dtype=LABELLED_PIXEL_CLASSES_DTYPE
+        ).tobytes()
+    )
+
     # The lifespan loads the pinned release of the test area from tmp_path instead of
     # the pinned releases from data/release
     monkeypatch.setattr(target=app_module, name="PINNED_RELEASES", value={"test": "v1"})
@@ -187,7 +241,7 @@ def test_the_site_may_send_searches_with_the_body_hash_and_read_their_headers(
     assert response.headers["access-control-allow-origin"] == SITE_ORIGIN
     assert set(response.headers["access-control-expose-headers"].split(", ")) == {
         SELECTION_LEVEL_HEADER,
-        SLIDER_BREAKS_HEADER,
+        SLIDER_MARKS_HEADER,
         QUERY_HEADER,
         CLOUD_EXPLAINED_VARIANCE_HEADER,
         CLOUD_CENTRE_HEADER,
@@ -247,19 +301,14 @@ def test_similar_ends_with_the_slider_thresholds_and_their_shares_of_the_area(
     )
 
 
-def test_similar_names_the_slider_positions_of_its_natural_breaks_in_a_header(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
+def test_similar_names_the_classes_it_finds_better_than_chance_in_a_header(
+    client: TestClient,
 ) -> None:
-    """The slider positions of a search's natural breaks come in a header."""
-    # The same pixel as above. The area's three pixels lie at three similarities with
-    # shallow valleys between them, which count as breaks at a lower depth. The valley
-    # below the top third is at position 48 (log10 of 3 times SLIDER_STEPS_PER_DECADE).
-    # The one below the top two thirds is left out because two thirds exceed
-    # SLIDER_BREAK_MAX_SHARE.
-    monkeypatch.setattr(
-        target=slider_thresholds_module, name="SLIDER_VALLEY_MIN_DEPTH", value=0.01
-    )
-
+    """A search's class marks give each class's key, slider position and F1."""
+    # The same pixel as above, the most similar pixel and the only one of class W.
+    # Position 48 is the first to light only the top third (log10 of 3 times
+    # SLIDER_STEPS_PER_DECADE), where class W has the F1 1. Class R is found best by
+    # lighting the whole area, which is no better than chance.
     response: Response = client.post(
         url="/areas/test/similar",
         json={
@@ -268,7 +317,9 @@ def test_similar_names_the_slider_positions_of_its_natural_breaks_in_a_header(
         },
     )
 
-    assert response.headers[SLIDER_BREAKS_HEADER] == "48"
+    assert json.loads(s=response.headers[SLIDER_MARKS_HEADER]) == [
+        {"key": "test-set:W", "position": 48, "f1": 1.0}
+    ]
 
 
 def test_similar_to_selection_scores_the_codes_against_the_mean_of_its_pixels(

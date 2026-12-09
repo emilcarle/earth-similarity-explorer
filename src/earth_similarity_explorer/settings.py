@@ -63,6 +63,8 @@ AREA_STATISTICS_BIN_FILE: str = "area_statistics.bin"
 CODE_PIXEL_COUNTS_FILE: str = "code_pixel_counts.bin"
 RELEASE_LABELS_FILE: str = "labels.json"
 CLASS_MEANS_BIN_FILE: str = "class_means.bin"
+LABELLED_PIXELS_FILE: str = "labelled_pixels.bin"
+LABELLED_PIXEL_CLASSES_FILE: str = "labelled_pixel_classes.bin"
 CODE_TILES_DIR: str = "codes"
 
 
@@ -129,6 +131,20 @@ CODE_PIXEL_COUNTS_DTYPE: DTypeLike = {
     "names": ["packed_id", "inverse_length_byte", "pixel_count"],
     "formats": ["<u4", "u1", "<u4"],
 }
+# The release's labelled pixels file holds one record of 5 bytes per labelled pixel,
+# with its packed ID and inverse length byte as a code tile holds them (as a numpy dtype
+# of named fields in lists, which DVC reads back unchanged)
+LABELLED_PIXELS_DTYPE: DTypeLike = {
+    "names": ["packed_id", "inverse_length_byte"],
+    "formats": ["<u4", "u1"],
+}
+# The release's labelled pixel classes file holds each labelled pixel's class ID in
+# every label set as little-endian int16, one row per pixel in the order of the
+# labelled pixels file and one column per label set in the order of the labels file
+LABELLED_PIXEL_CLASSES_DTYPE: str = "<i2"
+# The release keeps this many evaluation pixels as labelled pixels, which place each
+# class on the slider as well as all evaluation pixels do
+LABELLED_PIXELS_COUNT: int = 50_000
 # The release counts the area's pixels at the finest pyramid level whose tiles hold at
 # most this many pixels, which keeps the counts' accuracy and the API's memory and
 # startup time the same for areas of every size
@@ -146,10 +162,12 @@ INVERSE_LENGTH_BYTE_MAX: int = 255
 AREA_NAME_MAX_LENGTH: int = 100
 # Seeds of the stages that draw at random, so a rerun gives the same outputs. Sampling
 # draws the evaluation pixels, the pilot, the scan codes and the sample pools. Training
-# trains k-means, and evaluation draws the bootstrap resamples of the classes.
+# trains k-means, evaluation draws the bootstrap resamples of the classes, and release
+# draws the labelled pixels.
 SAMPLING_SEED: int = 0
 TRAINING_SEED: int = 0
 EVALUATION_SEED: int = 0
+RELEASE_SEED: int = 0
 # Smallest rarity in the sample weight rarity^alpha, so a pixel identical to its scan
 # code (rarity 0) can still be drawn
 MIN_RARITY: float = 1e-4
@@ -209,26 +227,13 @@ CLOUD_MIN_PAIRS: int = 20
 # A cloud is scaled so that this percentile of the selected pixels' coordinates lies
 # within ±1, so a few outliers don't squeeze the rest of the cloud together
 CLOUD_RADIUS_PERCENTILE: float = 99.9
+# A class gets a mark on the slider when the search's best F1 for the class beats the F1
+# of lighting as many labelled pixels at random by at least this much. Lighting at
+# random already gives a large class a high F1.
+CLASS_MARK_MIN_GAIN: float = 0.25
 # The slider's thresholds come from a histogram of the area's similarities with this
 # many bins
 SLIDER_HISTOGRAM_BINS: int = 65_536
-# Natural breaks are found in the histogram merged into this many bins, which must
-# divide SLIDER_HISTOGRAM_BINS
-SLIDER_BREAK_BINS: int = 256
-# A valley is a break when it lies at least this many factors of ten below the lower of
-# the two peaks beside it, in counts smoothed with a Gaussian of this many bins
-SLIDER_VALLEY_MIN_DEPTH: float = 0.15
-SLIDER_VALLEY_SMOOTHING_BINS: float = 2.0
-# A bend is a break when the curvature of the counts reaches this many factors of ten
-# per bin squared, in counts smoothed wider than for valleys since the few most similar
-# pixels make them wobble
-SLIDER_BEND_MIN_CURVATURE: float = 0.002
-SLIDER_BEND_SMOOTHING_BINS: float = 5.0
-# Breaks with more than this share of the area above them are left out, since they only
-# separate the pixels least like the query from the rest
-SLIDER_BREAK_MAX_SHARE: float = 0.5
-# Breaks lie at least this many slider positions apart, so their marks stay apart
-SLIDER_BREAK_MIN_GAP: int = 10
 
 
 # VALUES SHARED WITH THE WEB PAGE
@@ -256,13 +261,13 @@ SELECTION_MAX_VERTICES: int = SHARED_SETTINGS["SELECTION_MAX_VERTICES"]
 # API sends one threshold per position and the page picks them by position.
 SLIDER_MIN_SHARE: float = SHARED_SETTINGS["SLIDER_MIN_SHARE"]
 SLIDER_STEPS_PER_DECADE: int = SHARED_SETTINGS["SLIDER_STEPS_PER_DECADE"]
-# Response headers that name the pyramid level a selection was read at, the slider
-# positions of a search's natural breaks, the query of a search, the share of a
+# Response headers that name the pyramid level a selection was read at, the class marks
+# of a search, the query of a search, the share of a
 # selection's variance along each of its cloud's three axes, the cloud's centre along
 # them, and the page's similarity per unit along a query's axis (lists separated by
 # commas)
 SELECTION_LEVEL_HEADER: str = SHARED_SETTINGS["SELECTION_LEVEL_HEADER"]
-SLIDER_BREAKS_HEADER: str = SHARED_SETTINGS["SLIDER_BREAKS_HEADER"]
+SLIDER_MARKS_HEADER: str = SHARED_SETTINGS["SLIDER_MARKS_HEADER"]
 QUERY_HEADER: str = SHARED_SETTINGS["QUERY_HEADER"]
 CLOUD_EXPLAINED_VARIANCE_HEADER: str = SHARED_SETTINGS[
     "CLOUD_EXPLAINED_VARIANCE_HEADER"

@@ -21,7 +21,7 @@ from scipy.stats import spearmanr
 from earth_similarity_explorer.api import app as app_module
 from earth_similarity_explorer.api.app import LoadedArea, app, load_area
 from earth_similarity_explorer.api.search import decode_scores
-from earth_similarity_explorer.api.slider_thresholds import (
+from earth_similarity_explorer.api.thresholds import (
     PixelCounts,
     get_combination_similarities,
 )

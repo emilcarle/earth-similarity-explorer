@@ -1,27 +1,25 @@
-"""Tests of the slider thresholds and natural breaks (api.slider_thresholds)."""
+"""Tests of the slider thresholds and the class marks (api.thresholds)."""
 
-from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
-import pytest
 from obstore.store import LocalStore
 
-from earth_similarity_explorer.api.slider_thresholds import (
+from earth_similarity_explorer.api.thresholds import (
     PixelCounts,
-    find_bend_breaks,
+    count_lit_pixels,
+    find_class_marks,
     find_highlighted_combinations,
-    find_valley_breaks,
     get_combination_code_weights,
     get_combination_similarities,
     get_similarity_histogram,
     get_slider_thresholds,
     read_code_pixel_counts,
-    space_slider_breaks,
 )
 from earth_similarity_explorer.settings import (
     CODE_PIXEL_COUNTS_DTYPE,
     CODE_PIXEL_COUNTS_FILE,
+    NO_CLASS,
 )
 from earth_similarity_explorer.shared import ReleaseMetadata
 
@@ -122,81 +120,6 @@ def test_slider_thresholds_highlight_the_smallest_share_at_least_each_positions(
     )
 
 
-@pytest.mark.parametrize(
-    argnames=("bulk_pixels", "gap_pixels", "top_pixels", "expected_positions"),
-    argvalues=[
-        # An empty gap below the top 10 % of the area is a break at position 100
-        (12, 0, 4, [100]),
-        # A gap with a quarter fewer pixels than the top lies 0.12 factors of ten below
-        # it, too shallow for a break
-        (12, 3, 4, []),
-        # A top below the slider's smallest share (0.001 %) gives no position, and one
-        # above the largest share of a break (57 %) is left out
-        (40_000, 0, 1, []),
-        (1, 0, 4, []),
-    ],
-)
-def test_valley_breaks_are_deep_valleys_within_the_shares_a_break_may_have(
-    bulk_pixels: int, gap_pixels: int, top_pixels: int, expected_positions: list[int]
-) -> None:
-    """A deep valley in the allowed shares is a break at the share above the valley."""
-    # 100,000 similarities from 0 to 1 in even steps, the bulk below 0.6, a gap up to
-    # 0.8 and the top above, each with its own pixels per similarity
-    similarities: np.ndarray = np.linspace(start=0, stop=1, num=100_000, endpoint=False)
-    pixel_counts: np.ndarray = np.select(
-        condlist=[similarities < 0.6, similarities < 0.8],
-        choicelist=[bulk_pixels, gap_pixels],
-        default=top_pixels,
-    )
-
-    bin_pixels, _ = get_similarity_histogram(
-        similarities=similarities, pixel_counts=pixel_counts
-    )
-
-    np.testing.assert_array_equal(
-        actual=find_valley_breaks(bin_pixels=bin_pixels), desired=expected_positions
-    )
-
-
-@pytest.mark.parametrize(
-    argnames=("pixel_counts_by_similarity", "expected_positions"),
-    argvalues=[
-        # 660 pixels per similarity below 0.6 and a plateau of 10 above, 1 % of the
-        # area. The bend lies a few bins into the plateau, 2 positions past 1 %.
-        (lambda similarities: np.where(similarities < 0.6, 660, 10), [202]),
-        # A straight fall by 4 factors of ten never stops falling
-        (lambda similarities: np.round(10 ** (6 - 4 * similarities)), []),
-    ],
-)
-def test_bend_breaks_are_where_the_pixels_stop_falling(
-    pixel_counts_by_similarity: Callable[[np.ndarray], np.ndarray],
-    expected_positions: list[int],
-) -> None:
-    """A break lies where the pixel counts stop falling, and a steady fall has none."""
-    # 100,000 similarities from 0 to 1 in even steps
-    similarities: np.ndarray = np.linspace(start=0, stop=1, num=100_000, endpoint=False)
-
-    bin_pixels, _ = get_similarity_histogram(
-        similarities=similarities,
-        pixel_counts=pixel_counts_by_similarity(similarities),
-    )
-
-    np.testing.assert_array_equal(
-        actual=find_bend_breaks(bin_pixels=bin_pixels), desired=expected_positions
-    )
-
-
-def test_breaks_too_close_to_a_stronger_one_are_left_out() -> None:
-    """A break within the minimum gap of an earlier listed break is left out."""
-    # 105 lies 5 positions from 100 and 92 lies 8 from it, while 130 lies exactly
-    # SLIDER_BREAK_MIN_GAP positions from 120
-    spaced_positions: np.ndarray = space_slider_breaks(
-        break_positions=np.array(object=[100, 105, 120, 92, 130])
-    )
-
-    np.testing.assert_array_equal(actual=spaced_positions, desired=[100, 120, 130])
-
-
 def test_combination_similarity_is_its_two_scores_times_its_inverse_length() -> None:
     """A combination's similarity is its score sum times its inverse length."""
     # The combinations (1, 0, 1.1) and (0, 1, 0.9)
@@ -253,3 +176,39 @@ def test_code_weights_sum_the_inverse_lengths_of_the_counted_pixels() -> None:
     # 4 · 1.1 for codes (1, 0) and 2 · 0.9 for codes (0, 1), nothing for stage-1 code 2
     np.testing.assert_allclose(actual=stage1_weights, desired=[1.8, 4.4, 0.0])
     np.testing.assert_allclose(actual=stage2_weights, desired=[4.4, 1.8])
+
+
+def test_a_position_lights_the_pixels_at_or_above_its_threshold() -> None:
+    """A position lights every pixel whose similarity reaches its threshold."""
+    lit_pixels: np.ndarray = count_lit_pixels(
+        similarities=np.array(object=[0.1, 0.5, 0.5, 0.9]),
+        thresholds=np.array(object=[0.0, 0.5, 0.95]),
+    )
+
+    np.testing.assert_array_equal(actual=lit_pixels, desired=[4, 3, 0])
+
+
+def test_only_a_class_the_search_finds_better_than_chance_gets_a_mark() -> None:
+    """A class at the top of the search gets a mark, a class spread evenly gets none."""
+    # 100 labelled pixels with the similarities 0 to 99, and four slider positions
+    # that light all, the top 50, the top 10 and the top 5 of them
+    similarities: np.ndarray = np.arange(100, dtype=np.float64)
+    thresholds: np.ndarray = np.array(object=[0.0, 50.0, 90.0, 95.0])
+    # Class 0 in the first label set holds the 10 most similar pixels. Class 1 in the
+    # second label set holds every tenth pixel. Class 2 has no labelled pixels.
+    class_ids: np.ndarray = np.full(shape=(100, 2), fill_value=NO_CLASS, dtype=np.int16)
+    class_ids[90:, 0] = 0
+    class_ids[::10, 1] = 1
+
+    marked_class_ids, mark_positions, mark_f1s = find_class_marks(
+        similarities=similarities,
+        class_ids=class_ids,
+        class_count=3,
+        thresholds=thresholds,
+    )
+
+    # Position 2 lights exactly the 10 pixels of class 0. Class 1 is found best by
+    # lighting everything, which random lighting matches.
+    np.testing.assert_array_equal(actual=marked_class_ids, desired=[0])
+    np.testing.assert_array_equal(actual=mark_positions, desired=[2])
+    np.testing.assert_allclose(actual=mark_f1s, desired=[1.0])

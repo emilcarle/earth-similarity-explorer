@@ -1,9 +1,12 @@
-"""Thresholds of the similarity slider and the natural breaks of a search.
+"""Thresholds of the similarity slider and the class marks of a search.
 
 The release counts the area's pixels once per combination of codes and inverse length.
 For each search, the similarities of these combinations give a histogram of the area's
-pixels by similarity. This histogram gives the threshold at every slider position and
-the search's natural breaks.
+pixels by similarity. This histogram gives the threshold at every slider position. The
+thresholds then light the release's labelled pixels. For every class, the F1 at each
+slider position says how well that position finds the class's labelled pixels. A class
+gets a mark at its best position when the search finds the class clearly better than
+lighting pixels at random would.
 
 Terms:
     slider position: One step of the similarity slider. Position 0 stands for the whole
@@ -13,16 +16,14 @@ Terms:
     bin: Narrow range of similarity in the histogram of a search. Arrays with one value
         per bin run from the least similar bin up.
     threshold: Similarity at or above which a pixel is highlighted.
-    natural break: Slider position of a valley or a bend in the histogram of the area's
-        pixels by similarity to the query. The slider marks each natural break.
-    valley: Range of similarities with few pixels between more pixels on both sides. A
-        valley lies at least SLIDER_VALLEY_MIN_DEPTH factors of ten below the lower peak
-        beside it.
-    bend: Similarity at which the number of pixels per bin stops falling towards the
-        most similar pixels. Above a bend, a small group of similar pixels stands out
-        from the many less similar pixels.
+    class mark: Slider position at which a search finds a class best. The slider marks
+        it when the class's chance gain there reaches CLASS_MARK_MIN_GAIN.
+    chance gain: A position's F1 for a class minus the F1 that lighting as many
+        labelled pixels at random would reach. Lighting the whole area already gives a
+        large class a high F1 but a chance gain of 0.
 
-Terms of the release are defined in shared and those of the search in api.search.
+Terms of the release are defined in shared, those of the search in api.search and those
+of the classes in pipeline.stages.labels.
 """
 
 from dataclasses import dataclass
@@ -30,27 +31,24 @@ from dataclasses import dataclass
 import numpy as np
 import obstore
 from obstore.store import ObjectStore
-from scipy.ndimage import gaussian_filter1d
-from scipy.signal import find_peaks
 
 from earth_similarity_explorer.api.tiles import decode_inverse_lengths, split_code_ids
 from earth_similarity_explorer.settings import (
+    CLASS_MARK_MIN_GAIN,
     CODE_PIXEL_COUNTS_DTYPE,
     CODE_PIXEL_COUNTS_FILE,
-    SLIDER_BEND_MIN_CURVATURE,
-    SLIDER_BEND_SMOOTHING_BINS,
-    SLIDER_BREAK_BINS,
-    SLIDER_BREAK_MAX_SHARE,
-    SLIDER_BREAK_MIN_GAP,
+    LABELLED_PIXEL_CLASSES_DTYPE,
+    LABELLED_PIXEL_CLASSES_FILE,
+    LABELLED_PIXELS_DTYPE,
+    LABELLED_PIXELS_FILE,
     SLIDER_HISTOGRAM_BINS,
     SLIDER_MIN_SHARE,
     SLIDER_STEPS_PER_DECADE,
-    SLIDER_VALLEY_MIN_DEPTH,
-    SLIDER_VALLEY_SMOOTHING_BINS,
 )
 from earth_similarity_explorer.shared import ReleaseMetadata
 
 
+# SLIDER THRESHOLDS
 @dataclass(frozen=True)
 class PixelCounts:
     """The area's pixels counted per combination of codes and inverse length.
@@ -166,152 +164,6 @@ def get_slider_thresholds(
     return lower_edges_from_top[bins_reached], shares_from_top[bins_reached]
 
 
-# NATURAL BREAKS
-def get_break_positions(
-    merged_pixels: np.ndarray, break_bins: np.ndarray
-) -> np.ndarray:
-    """Return the slider position of each break that falls within the slider's range.
-
-    The slider position of a break is the position for the share of the area that lies
-    at or above the break's bin. Breaks with a share below SLIDER_MIN_SHARE or above
-    SLIDER_BREAK_MAX_SHARE are left out.
-
-    Args:
-        merged_pixels: Number of pixels in each merged bin (int64 array,
-            SLIDER_BREAK_BINS).
-        break_bins: Merged bin of each break (int64 array, breaks).
-
-    Returns:
-        Slider position of each kept break in the order of break_bins (int64 array,
-        breaks).
-    """
-    # Calculate the share of the area at or above each break's bin
-    break_shares: np.ndarray = (
-        np.cumsum(a=merged_pixels[::-1])[::-1][break_bins] / merged_pixels.sum()
-    )
-    # Keep the breaks within the slider's shares, up to SLIDER_BREAK_MAX_SHARE, and give
-    # each the position of its share on the slider's log scale
-    is_kept: np.ndarray = (break_shares >= SLIDER_MIN_SHARE) & (
-        break_shares <= SLIDER_BREAK_MAX_SHARE
-    )
-    return np.round(-np.log10(break_shares[is_kept]) * SLIDER_STEPS_PER_DECADE).astype(
-        int
-    )
-
-
-def find_valley_breaks(bin_pixels: np.ndarray) -> np.ndarray:
-    """Return the slider positions of the valleys in a search's similarities.
-
-    The function merges the narrow bins into SLIDER_BREAK_BINS wider bins and smooths
-    their pixel counts over SLIDER_VALLEY_SMOOTHING_BINS bins before it looks for
-    valleys.
-
-    Args:
-        bin_pixels: Number of pixels in each bin (int64 array, bins).
-
-    Returns:
-        Slider positions of the valleys with the deepest valley first (int64 array,
-        valleys).
-    """
-    # Merge the narrow bins into wider ones (SLIDER_BREAK_BINS)
-    merged_pixels: np.ndarray = bin_pixels.reshape(SLIDER_BREAK_BINS, -1).sum(axis=1)
-    # Count the pixels of each bin in factors of ten (plus one, so an empty bin is 0)
-    # and smooth them
-    smoothed_log_pixels: np.ndarray = gaussian_filter1d(
-        input=np.log10(1 + merged_pixels), sigma=SLIDER_VALLEY_SMOOTHING_BINS
-    )
-    # Find the valleys at least SLIDER_VALLEY_MIN_DEPTH below the lower peak beside
-    # them, as the peaks of the negated counts, and order them deepest first
-    valley_bins, valley_properties = find_peaks(
-        x=-smoothed_log_pixels, prominence=SLIDER_VALLEY_MIN_DEPTH
-    )
-    return get_break_positions(
-        merged_pixels=merged_pixels,
-        break_bins=valley_bins[np.argsort(-valley_properties["prominences"])],
-    )
-
-
-def find_bend_breaks(bin_pixels: np.ndarray) -> np.ndarray:
-    """Return the slider positions of the bends in a search's similarities.
-
-    The function merges the narrow bins into SLIDER_BREAK_BINS wider bins and smooths
-    their pixel counts over SLIDER_BEND_SMOOTHING_BINS bins. A bend curves upward by at
-    least SLIDER_BEND_MIN_CURVATURE factors of ten per bin squared.
-
-    Args:
-        bin_pixels: Number of pixels in each bin (int64 array, bins).
-
-    Returns:
-        Slider positions of the bends with the sharpest bend first (int64 array, bends).
-    """
-    # Merge the narrow bins into wider ones (SLIDER_BREAK_BINS)
-    merged_pixels: np.ndarray = bin_pixels.reshape(SLIDER_BREAK_BINS, -1).sum(axis=1)
-    # Calculate the curvature of the pixel counts in factors of ten (plus one, so an
-    # empty bin is 0), as the second derivative of the counts smoothed with a Gaussian
-    # (per bin²)
-    curvature: np.ndarray = gaussian_filter1d(
-        input=np.log10(1 + merged_pixels), sigma=SLIDER_BEND_SMOOTHING_BINS, order=2
-    )
-    # Find the upward bends of at least SLIDER_BEND_MIN_CURVATURE, as the peaks of the
-    # curvature, and order them sharpest first
-    bend_bins, bend_properties = find_peaks(
-        x=curvature, height=SLIDER_BEND_MIN_CURVATURE
-    )
-    return get_break_positions(
-        merged_pixels=merged_pixels,
-        break_bins=bend_bins[np.argsort(-bend_properties["peak_heights"])],
-    )
-
-
-def space_slider_breaks(break_positions: np.ndarray) -> np.ndarray:
-    """Keep the breaks that lie far enough from every break kept before them.
-
-    A break is kept if it lies at least SLIDER_BREAK_MIN_GAP positions from every
-    earlier kept break in the list. A break earlier in the list therefore wins over a
-    later break near it.
-
-    Args:
-        break_positions: Slider positions of the breaks in order of priority (int64
-            array, breaks).
-
-    Returns:
-        Slider positions of the kept breaks from the least similar break up (int64
-        array, breaks).
-    """
-    spaced_positions: list[int] = []
-    for position in break_positions:
-        # Keep a break only if no break kept before it lies too close
-        if all(
-            abs(position - kept) >= SLIDER_BREAK_MIN_GAP for kept in spaced_positions
-        ):
-            spaced_positions.append(int(position))
-    return np.sort(np.array(object=spaced_positions, dtype=int))
-
-
-def get_slider_breaks(bin_pixels: np.ndarray) -> np.ndarray:
-    """Return the slider positions of a search's natural breaks.
-
-    The breaks are the search's valleys and bends at least SLIDER_BREAK_MIN_GAP
-    positions apart. A valley wins over a bend near it.
-
-    Args:
-        bin_pixels: Number of pixels in each bin (int64 array, bins).
-
-    Returns:
-        Slider positions of the natural breaks from the least similar break up (int64
-        array, breaks).
-    """
-    # Put the valleys first, so a valley wins over a bend near it
-    return space_slider_breaks(
-        break_positions=np.concatenate(
-            [
-                find_valley_breaks(bin_pixels=bin_pixels),
-                find_bend_breaks(bin_pixels=bin_pixels),
-            ]
-        )
-    )
-
-
 def get_combination_similarities(
     combinations: PixelCounts, stage1_scores: np.ndarray, stage2_scores: np.ndarray
 ) -> np.ndarray:
@@ -393,4 +245,152 @@ def get_combination_code_weights(
             weights=combination_weights,
             minlength=stage2_count,
         ),
+    )
+
+
+# CLASS MARKS
+@dataclass(frozen=True)
+class LabelledPixels:
+    """The release's labelled pixels with their classes.
+
+    Attributes:
+        pixels: Codes and inverse length of each labelled pixel, with a count of 1 each
+            (PixelCounts, one combination per pixel).
+        class_ids: Class ID of each pixel in every label set, or NO_CLASS (int16 array,
+            pixels × label sets).
+    """
+
+    pixels: PixelCounts
+    class_ids: np.ndarray
+
+
+def read_labelled_pixels(
+    release: ObjectStore, metadata: ReleaseMetadata, label_set_count: int
+) -> LabelledPixels:
+    """Read the labelled pixels and their classes from the release.
+
+    Args:
+        release: Storage of the area's release folder (obstore ObjectStore).
+        metadata: Metadata of the release (ReleaseMetadata).
+        label_set_count: Number of label sets in the release's labels.
+
+    Returns:
+        The labelled pixels with their classes (LabelledPixels).
+
+    Raises:
+        ValueError: A file doesn't hold whole records, or the class file doesn't hold
+            one class ID per pixel and label set.
+    """
+    records: np.ndarray = np.frombuffer(
+        buffer=obstore.get(store=release, path=LABELLED_PIXELS_FILE).bytes(),
+        dtype=LABELLED_PIXELS_DTYPE,
+    )
+    # Split each packed ID into its two codes
+    stage1_codes, stage2_codes = split_code_ids(
+        packed_ids=records["packed_id"], stage2_bits=metadata.stage2_bits
+    )
+    # Read the class IDs as one row per pixel
+    # The reshape fails if the file doesn't hold one class ID per pixel and label set
+    class_ids: np.ndarray = np.reshape(
+        np.frombuffer(
+            buffer=obstore.get(store=release, path=LABELLED_PIXEL_CLASSES_FILE).bytes(),
+            dtype=LABELLED_PIXEL_CLASSES_DTYPE,
+        ),
+        shape=(len(records), label_set_count),
+    )
+    return LabelledPixels(
+        pixels=PixelCounts(
+            stage1_codes=stage1_codes,
+            stage2_codes=stage2_codes,
+            inverse_lengths=decode_inverse_lengths(
+                inverse_length_bytes=records["inverse_length_byte"],
+                metadata=metadata,
+            ),
+            pixel_counts=np.ones(shape=len(records), dtype=np.int64),
+        ),
+        class_ids=class_ids,
+    )
+
+
+def count_lit_pixels(similarities: np.ndarray, thresholds: np.ndarray) -> np.ndarray:
+    """Count the pixels that each slider position lights.
+
+    Args:
+        similarities: Similarity of each pixel to the query (float64 array, pixels).
+        thresholds: Threshold of each slider position (float64 array, positions).
+
+    Returns:
+        Number of pixels at or above each position's threshold (int64 array,
+        positions).
+    """
+    # Sort the similarities, so each threshold finds the pixels below it in one search
+    sorted_similarities: np.ndarray = np.sort(a=similarities)
+    # Subtract the pixels below each threshold from all pixels
+    return len(similarities) - np.searchsorted(
+        a=sorted_similarities, v=thresholds, side="left"
+    )
+
+
+def find_class_marks(
+    similarities: np.ndarray,
+    class_ids: np.ndarray,
+    class_count: int,
+    thresholds: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Find the classes that a search finds clearly better than chance, and where.
+
+    A class without labelled pixels gets no mark.
+
+    Args:
+        similarities: Similarity of each labelled pixel to the query (float64 array,
+            pixels).
+        class_ids: Class ID of each labelled pixel in every label set, or NO_CLASS
+            (int16 array, pixels × label sets).
+        class_count: Number of classes in the release.
+        thresholds: Threshold of each slider position (float64 array, positions).
+
+    Returns:
+        marked_class_ids: Class ID of each mark, from the lowest class ID up (int64
+            array, marks).
+        mark_positions: Slider position of each mark (int64 array, marks).
+        mark_f1s: F1 of the class at its mark (float64 array, marks).
+    """
+    pixel_count: int = len(similarities)
+    lit_pixels: np.ndarray = count_lit_pixels(
+        similarities=similarities, thresholds=thresholds
+    )
+    marked_class_ids: list[int] = []
+    mark_positions: list[int] = []
+    mark_f1s: list[float] = []
+    for class_id in range(class_count):
+        # Find the class's labelled pixels in whichever label set the class belongs to
+        is_class: np.ndarray = np.any(a=class_ids == class_id, axis=1)
+        class_pixels: int = int(is_class.sum())
+        if class_pixels == 0:
+            continue
+        # Count the class's pixels that each position lights
+        lit_class_pixels: np.ndarray = count_lit_pixels(
+            similarities=similarities[is_class], thresholds=thresholds
+        )
+        # Calculate the F1 at every position (2 TP / (lit pixels + class pixels)) and
+        # take the best position (the lowest of several tied positions)
+        f1: np.ndarray = 2 * lit_class_pixels / (lit_pixels + class_pixels)
+        best: int = int(np.argmax(a=f1))
+        # Calculate the chance gain at the best position, with the class pixels that
+        # lighting as many pixels at random would light (lit pixels × class share)
+        expected_class_pixels: float = lit_pixels[best] * class_pixels / pixel_count
+        chance_gain: float = (
+            2
+            * (lit_class_pixels[best] - expected_class_pixels)
+            / (lit_pixels[best] + class_pixels)
+        )
+        # Keep the classes that the search finds clearly better than chance
+        if chance_gain >= CLASS_MARK_MIN_GAIN:
+            marked_class_ids.append(class_id)
+            mark_positions.append(best)
+            mark_f1s.append(float(f1[best]))
+    return (
+        np.array(object=marked_class_ids, dtype=np.int64),
+        np.array(object=mark_positions, dtype=np.int64),
+        np.array(object=mark_f1s, dtype=np.float64),
     )

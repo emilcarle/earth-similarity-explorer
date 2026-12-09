@@ -10,11 +10,18 @@ import {
 // On screen the slider runs the other way, from nothing at the left to the whole area at
 // the right, so a move to the right highlights more.
 
-/** The similarity threshold of every slider position with a share, the share of the area each one highlights, and the positions of the natural breaks in the similarities, for one search. */
+/** A class that a search marks on the slider, with the class's key, the mark's slider position and the class's F1 there. */
+export type ClassMark = {
+  key: string;
+  position: number;
+  f1: number;
+};
+
+/** The similarity threshold of every slider position with a share, the share of the area each one highlights, and the class marks, for one search. */
 export type SliderTable = {
   thresholds: Float32Array;
   shares: Float32Array;
-  breaks: number[];
+  marks: ClassMark[];
 };
 
 /** A mark on the slider at one of a search's natural breaks, with its position, where it sits along the track and what it highlights. */
@@ -107,11 +114,11 @@ export function describeShare(
   );
 }
 
-/** Return a mark for each natural break of the latest search, and none before a search. */
+/** Return a mark for each class mark of the latest search, and none before a search. */
 export function listSliderBreaks(table: SliderTable | null): SliderBreak[] {
-  return (table?.breaks ?? []).map((position) => ({
-    position,
-    offset: getSliderOffset(position),
-    text: `Natural break at ${describePosition(position, table)}`,
+  return (table?.marks ?? []).map((mark) => ({
+    position: mark.position,
+    offset: getSliderOffset(mark.position),
+    text: `${mark.key} at ${describePosition(mark.position, table)} (F1 ${mark.f1.toFixed(2)})`,
   }));
 }

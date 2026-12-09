@@ -246,8 +246,9 @@ stages:
         - data/codebook/${item}/area_statistics.npz
         # The evaluation stage's metrics, for the winner's split of the ID bits
         - data/evaluation/${item}/metrics.json
-        # The labels stage's class table
+        # The labels stage's class table, and the evaluation pixels' codes and classes
         - data/labels/${item}/classes.parquet
+        - data/labels/${item}/evaluation_classes.parquet
       params:
         - signature.alpha
         - src/earth_similarity_explorer/settings.py:
@@ -256,6 +257,10 @@ stages:
             - CLASS_MEANS_DTYPE
             - CODE_PIXEL_COUNTS_DTYPE
             - CODE_PIXEL_COUNTS_MAX_TILE_PIXELS
+            - LABELLED_PIXELS_DTYPE
+            - LABELLED_PIXEL_CLASSES_DTYPE
+            - LABELLED_PIXELS_COUNT
+            - RELEASE_SEED
             - CODE_TILE_SIZE_PX
             - CODES_NODATA
             - INVERSE_LENGTH_BYTE_MAX
