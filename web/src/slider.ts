@@ -83,7 +83,7 @@ export function formatShare(share: number): string {
   return `${(share * 100).toPrecision(3)} %`;
 }
 
-/** Describe what a slider position highlights, with the share it actually highlights and its similarity once a search has found them. */
+/** Describe what a slider position highlights, with the share it actually highlights once a search has found it. */
 export function describePosition(
   position: number,
   table: SliderTable | null,
@@ -91,15 +91,7 @@ export function describePosition(
   if (position >= SLIDER_SHARE_POSITIONS) {
     return "nothing";
   }
-  // Before a search only the share the position stands for is known
-  if (!table) {
-    return `${formatShare(getPositionShare(position))} of the area`;
-  }
-  // Pixels of equal similarity are highlighted together, so the actual share can be
-  // larger than the position's. Non-breaking spaces (\u00a0) keep the similarity on one
-  // line when the label wraps.
-  const similarity = table.thresholds[position].toFixed(4);
-  return `${formatShare(table.shares[position])} of the area · similarity\u00a0≥\u00a0${similarity}`;
+  return `${describeShare(position, table)} of the area`;
 }
 
 /** Return the share of the area a slider position highlights as a percentage, the share it actually highlights once a search has found it. */
@@ -113,17 +105,6 @@ export function describeShare(
   return formatShare(
     table ? table.shares[position] : getPositionShare(position),
   );
-}
-
-/** Return the similarity at or above which a slider position highlights, with four decimals, or null before a search and at the position for nothing. */
-export function describeThreshold(
-  position: number,
-  table: SliderTable | null,
-): string | null {
-  if (!table || position >= SLIDER_SHARE_POSITIONS) {
-    return null;
-  }
-  return table.thresholds[position].toFixed(4);
 }
 
 /** Return a mark for each natural break of the latest search, and none before a search. */

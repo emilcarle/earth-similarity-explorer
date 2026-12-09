@@ -63,8 +63,8 @@ test.each([
   // Before a search the share the position stands for
   [200, false, "1.00 % of the area"],
   [400, false, "0.0100 % of the area"],
-  // After a search the share actually highlighted and the threshold
-  [3, true, "25.0 % of the area · similarity\u00a0≥\u00a00.0030"],
+  // After a search the share actually highlighted
+  [3, true, "25.0 % of the area"],
   [SLIDER_SHARE_POSITIONS, true, "nothing"],
 ])(
   "slider position %i (searched %s) is described as %s",
@@ -103,8 +103,6 @@ test("a search's natural breaks become marks at their slider positions that say 
   expect(marks.map((mark) => mark.position)).toEqual([63, 169]);
   // Position 63 is 401 − 63 = 338 values from the left end of 401
   expect(marks[0].offset).toBeCloseTo(338 / 401, 12);
-  expect(marks[1].text).toBe(
-    "Natural break at 0.588 % of the area · similarity\u00a0≥\u00a00.1690",
-  );
+  expect(marks[1].text).toBe("Natural break at 0.588 % of the area");
   expect(listSliderBreaks(null)).toEqual([]);
 });

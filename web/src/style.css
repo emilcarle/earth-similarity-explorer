@@ -513,12 +513,17 @@ a {
   letter-spacing: 0.08em;
 }
 
-#share-threshold {
+#share-status {
   margin-top: 2px;
   color: var(--text-faint);
   font-size: 10px;
   line-height: 1;
   letter-spacing: 0.06em;
+}
+
+/* Hidden instead of removed after the first search, so the dock keeps its height */
+#dock[data-searched="true"] #share-status {
+  visibility: hidden;
 }
 
 #slider {
