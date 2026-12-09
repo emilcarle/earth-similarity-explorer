@@ -1,21 +1,20 @@
-"""Tests of params.yaml and the files in inputs/ (configs, boundaries, classes)."""
+"""Tests of params.yaml and the files in inputs/ (configs, boundaries, label sets).
 
-import json
+Label sets are tested where their files are present, which in CI is the fixture's.
+"""
+
 from pathlib import Path
-from typing import Any
 
 import pytest
-import shapely
-from shapely import MultiPolygon, Polygon
-from shapely.geometry import shape
-from shapely.geometry.base import BaseGeometry
 
 from earth_similarity_explorer.pipeline.boundary import load_boundary
 from earth_similarity_explorer.pipeline.config import AreaConfig, load_area_config
+from earth_similarity_explorer.pipeline.label_sets import LabelSet, load_label_set
 from earth_similarity_explorer.pipeline.params import load_params
 
 REPOSITORY_ROOT: Path = Path(__file__).parents[1]
 AREAS_DIR: Path = REPOSITORY_ROOT / "inputs" / "areas"
+LABELS_DIR: Path = REPOSITORY_ROOT / "inputs" / "labels"
 
 
 # TESTS
@@ -31,44 +30,9 @@ def test_area_config_and_boundary_are_valid(config_path: Path) -> None:
     load_boundary(path=REPOSITORY_ROOT / config.boundary)
     # dvc.yaml finds the boundary by this name, not by reading the config
     assert config.boundary == Path("inputs/boundaries") / config.id / "boundary.geojson"
-
-
-@pytest.mark.parametrize(
-    argnames=("config_path", "class_name"),
-    argvalues=[
-        (path, name)
-        for path in sorted(AREAS_DIR.glob(pattern="*.yaml"))
-        for name in load_area_config(config_yaml_path=path).evaluation_classes
-    ],
-    ids=lambda value: value.stem if isinstance(value, Path) else value,
-)
-def test_class_file_is_valid(config_path: Path, class_name: str) -> None:
-    """Each evaluation class has a file of valid OSM polygons in its area's folder."""
-    config: AreaConfig = load_area_config(config_yaml_path=config_path)
-    path: Path = config.evaluation_classes[class_name]
-
-    # dvc.yaml lists the area's class folder as an input, so every file must lie in it
-    assert path == (
-        Path("inputs/evaluation_classes")
-        / config.id
-        / f"{class_name.replace(' ', '-')}.geojson"
-    )
-    collection: dict[str, Any] = json.loads(
-        s=(REPOSITORY_ROOT / path).read_text(encoding="utf-8")
-    )
-    polygons: list[BaseGeometry] = [
-        shape(context=feature["geometry"]) for feature in collection["features"]
-    ]
-
-    # The evaluation leaves out the clicked polygon, so a class needs at least two
-    assert len(polygons) >= 2
-    assert all(isinstance(p, Polygon | MultiPolygon) and p.is_valid for p in polygons)
-    # Coordinates beyond ±180°/±90° are not degrees, e.g. UTM metres
-    assert shapely.box(xmin=-180, ymin=-90, xmax=180, ymax=90).covers(
-        shapely.union_all(geometries=polygons)
-    )
-    # OSM data may only be published with its ODbL attribution
-    assert "OpenStreetMap" in collection["licence"]
+    # dvc.yaml finds the label sets by their folder
+    for path in config.labels:
+        assert path.parent == Path("inputs/labels") / config.id
 
 
 def test_params_are_valid_and_list_existing_areas() -> None:
@@ -81,3 +45,15 @@ def test_params_are_valid_and_list_existing_areas() -> None:
             params_yaml_path=REPOSITORY_ROOT / "params.yaml",
             overrides=load_area_config(config_yaml_path=config_path).overrides,
         )
+
+
+@pytest.mark.parametrize(
+    argnames="label_set_path",
+    argvalues=sorted(LABELS_DIR.glob(pattern="*/*.yaml")),
+    ids=lambda p: f"{p.parent.name}/{p.stem}",
+)
+def test_label_set_is_valid_and_names_its_map(label_set_path: Path) -> None:
+    """Every label set in inputs/labels/ is valid and its map file exists."""
+    label_set: LabelSet = load_label_set(path=label_set_path)
+
+    assert (label_set_path.parent / label_set.file).is_file()

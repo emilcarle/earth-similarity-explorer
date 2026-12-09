@@ -1,3 +1,4 @@
+name: Crop types
 source: 'Agricultural land use (raster): National-scale crop type maps for Germany from combined time
   series of Sentinel-2 and Landsat data (2024), v302'
 producer: Thuenen-Institut (Tetteh, Schwieder, Blickensdoerfer, Gocht, Erasmi)
@@ -8,53 +9,29 @@ attribution: Agricultural land use (raster) (2024) (Version v302) © 2025 by Tet
   M., Blickensdoerfer, L., Gocht, A., & Erasmi, S., licensed under CC BY 4.0. Funded within the MonViA
   project.
 changes: Clipped to the study area and resampled (nearest neighbour) onto its 10 m embedding grid
-accuracy_note: f_score per class from the producer's accuracy report for 2024 (Germany)
 source_crs: EPSG:3035 (ETRS89-extended / LAEA Europe), 10 m pixels
 file: crop-types-2024.tif
-crs: EPSG:32632, 10 m pixels on the embedding grid
 class_column: band 1
 classes:
 - code: 200
   name: Permanent grassland
-  f_score: 0.891
-  pixels: 71474
 - code: 1300
   name: Maize
-  f_score: 0.952
-  pixels: 2522
 - code: 1402
   name: Sugar beet
-  f_score: 0.966
-  pixels: 1
 - code: 1602
   name: Cultivated grassland
-  f_score: 0.588
-  pixels: 835
 - code: 1603
   name: Vegetables
-  f_score: 0.816
-  pixels: 6
 - code: 1614
   name: Soy
-  f_score: 0.547
-  pixels: 1
 - code: 3001
   name: Small woody features
-  f_score: 0.615
-  pixels: 5733
 - code: 3002
   name: Other agricultural areas
-  f_score: 0.038
-  pixels: 6701
 - code: 3003
   name: Fallow land
-  f_score: 0.326
-  pixels: 1
 - code: 3004
   name: Other areas
-  f_score: null
-  pixels: 1983
 - code: 3011
   name: Small woody features on other land
-  f_score: null
-  pixels: 824

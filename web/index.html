@@ -14,7 +14,7 @@
       <p class="mono">Upper Bavaria · AlphaEarth 2024</p>
     </header>
 
-    <!-- The four views, each with its own accent colour. The switch is as wide as the name
+    <!-- The three views, each with its own accent colour. The switch is as wide as the name
          of the view shown. -->
     <nav id="views" class="panel" aria-label="View">
       <span id="view-name" class="mono">True Colour Imagery</span>
@@ -26,13 +26,9 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke-opacity=".4" /><circle cx="12" cy="12" r="5.5" stroke-opacity=".7" /><circle cx="12" cy="12" r="2" fill="currentColor" /></svg>
         <span class="tip">Similarity heatmap</span>
       </button>
-      <button id="view-view-cloud" class="icon has-tip" type="button" data-view="viewCloud" aria-pressed="false" aria-label="View Cloud">
+      <button class="icon has-tip" type="button" data-view="cloud" aria-pressed="false" aria-label="Cloud">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="2.5" stroke-dasharray="3 2.4" /><g class="filled"><circle cx="8" cy="14" r="1.5" /><circle cx="11.5" cy="9" r="1.5" /><circle cx="16" cy="12" r="1.5" /><circle cx="13" cy="16.5" r="1.2" /></g></svg>
-        <span class="tip">View Cloud · the pixels in view</span>
-      </button>
-      <button id="view-selection-cloud" class="icon has-tip" type="button" data-view="selectionCloud" aria-pressed="false" aria-label="Selection Cloud">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 8.5l7-4.5 8 5-2 9.5-9 1.5z" /><g class="filled"><circle cx="9" cy="13" r="1.5" /><circle cx="12.5" cy="9" r="1.5" /><circle cx="15" cy="13.5" r="1.5" /><circle cx="11.5" cy="16.5" r="1.2" /></g></svg>
-        <span class="tip">Selection Cloud</span>
+        <span class="tip">Cloud · the pixels in view</span>
       </button>
     </nav>
 
@@ -79,9 +75,10 @@
 
     <section id="about" class="panel" aria-labelledby="about-heading" hidden>
       <h2 id="about-heading">About this map</h2>
-      <p>Every 10 m pixel of Upper Bavaria carries 64 numbers that describe its surface through the year, from Google's AlphaEarth satellite embeddings of 2024. Click places, or draw polygons, and the map highlights the places whose numbers are most alike.</p>
-      <p>The slider sets how much of the total area to highlight, the most similar places first. Marks above it point out natural breaks between levels of similarity. The heatmap colours the highlighted places by how similar they are.</p>
-      <p>The View Cloud places the pixels in view, and the Selection Cloud the pixels of your selection, by the three directions in which they differ most (a principal component analysis). Points close together in the cloud are often similar, but not always, since three directions keep only part of the 64 numbers.</p>
+      <p>Every 10 m pixel of Upper Bavaria carries 64 numbers that describe its surface through the year, from Google's AlphaEarth satellite embeddings of 2024. Click places, or draw polygons, and the map highlights similar places.</p>
+      <p>A place is similar when it shares what sets your selection apart from Upper Bavaria as a whole. A difference counts more the less the area varies in it, so a trait that few places have weighs more than one that most places share. Similarity has no fixed scale, so the map shows shares of the area instead of a number.</p>
+      <p>The slider sets how much of the total area to highlight, the most similar places first. Marks above it point out where the highlight best matches a land cover or crop class from the maps below, with its F1 score there (1 for a perfect match). The heatmap colours the highlighted places by how similar they are.</p>
+      <p>The Cloud places the pixels in view in three dimensions. After a search, the first axis is each pixel's similarity, stretched to fill the cloud, and a plane marks the slider's threshold, beyond which the pixels are highlighted. The other axes are the directions in which the pixels differ most apart from their similarity (a principal component analysis), and without a search all three are. Points close together in the cloud are often similar, but not always, since three directions keep only part of the 64 numbers.</p>
       <p class="sources">Imagery <a href="https://cloudless.eox.at">EOxCloudless</a> by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2024). Embeddings from the AlphaEarth Foundations Satellite Embedding dataset, produced by Google and Google DeepMind. Boundary © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors.</p>
     </section>
 
@@ -121,14 +118,14 @@
         </button>
       </div>
       <span class="divider"></span>
-      <!-- The share the slider highlights, and its similarity threshold below -->
+      <!-- The share the slider highlights, and below it a note that stays until the first search -->
       <div id="readout">
         <output id="share-value" class="mono" for="share"></output>
         <span id="share-unit" class="mono">of total area</span>
-        <span id="share-threshold" class="mono"></span>
+        <span id="share-status" class="mono">No search yet</span>
       </div>
       <div id="slider">
-        <!-- Marks at the latest search's natural breaks, which move the slider there -->
+        <!-- Marks at the latest search's class marks, which move the slider there -->
         <div id="share-breaks"></div>
         <div id="share-track">
           <input id="share" type="range" aria-label="Share of the total area to highlight" />
@@ -162,7 +159,9 @@
       <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, compressed
       into a codebook ·
       Boundary: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>
-      contributors
+      contributors ·
+      Land cover: © BKG (2026) · Crop types: © 2025 Tetteh et al., Thünen-Institut ·
+      both CC BY 4.0 and changed, see About
     </p>
     <script type="module" src="/src/main.ts"></script>
   </body>

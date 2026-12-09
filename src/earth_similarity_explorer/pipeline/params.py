@@ -1,7 +1,7 @@
 """Pipeline parameters, read from params.yaml and validated.
 
-Terms of the codebook are defined in pipeline.codebook, those of the evaluation in
-pipeline.evaluation, those of the sampling in pipeline.stages.sampling and those of the
+Terms of the codebook are defined in pipeline.codebook, those of the scoring in
+pipeline.scoring, those of the sampling in pipeline.stages.sampling and those of the
 sweep in pipeline.stages.training.
 """
 
@@ -171,27 +171,23 @@ class SweepParams(BaseModel):
 
 
 class EvaluationParams(BaseModel):
-    """Parameters of the class queries, the rarity bands and the bootstrap of C.
+    """Parameters of the evaluation.
 
     Attributes:
-        max_queries_per_class: Most class queries per class.
-        max_queries_per_polygon: Most class queries from one polygon (at most
-            max_queries_per_class).
         band_percentiles: Edges of the rarity bands as percentiles of the evaluation
             pixels' rarity (list of floats from 0 to 100, increasing).
-        score_bins: Number of equal bins from -1 to 1 that a search's similarities are
-            counted in.
-        bootstrap_resamples: Number of resamples of the queries for the confidence
-            intervals.
-        confidence: Level of the confidence intervals (0 to 1).
+        signature_alphas: Alphas of the signature matrix that the class searches are
+            compared at (list of floats of at least 0, increasing).
+        bootstrap_resamples: Number of resamples of the classes for the confidence
+            interval of C.
+        confidence: Share of the resampled scores inside the confidence interval (0 to
+            1).
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    max_queries_per_class: PositiveInt
-    max_queries_per_polygon: PositiveInt
     band_percentiles: IncreasingList[float]
-    score_bins: PositiveInt
+    signature_alphas: IncreasingList[Annotated[float, Field(ge=0)]]
     bootstrap_resamples: PositiveInt
     confidence: float = Field(gt=0, lt=1)
 
@@ -215,21 +211,18 @@ class EvaluationParams(BaseModel):
             raise ValueError("band_percentiles must start at 0 and end at 100")
         return value
 
-    @model_validator(mode="after")
-    def check_queries_per_polygon(self) -> Self:
-        """Check that one polygon cannot take more queries than its whole class.
 
-        Returns:
-            The unchanged parameters (EvaluationParams).
+class SignatureParams(BaseModel):
+    """Parameters of the signature that every search ranks the pixels by.
 
-        Raises:
-            ValueError: max_queries_per_polygon is larger than max_queries_per_class.
-        """
-        if self.max_queries_per_polygon > self.max_queries_per_class:
-            raise ValueError(
-                "max_queries_per_polygon must not exceed max_queries_per_class"
-            )
-        return self
+    Attributes:
+        alpha: Share of the mean variance of the bands that is added to every band's
+            variance before the covariance is inverted (at least 0).
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    alpha: float = Field(ge=0)
 
 
 class Params(BaseModel):
@@ -242,6 +235,7 @@ class Params(BaseModel):
         sample: Parameters of the training samples (SampleParams).
         sweep: Parameters of the codebooks to train (SweepParams).
         evaluation: Parameters of the evaluation (EvaluationParams).
+        signature: Parameters of the signature (SignatureParams).
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -252,6 +246,7 @@ class Params(BaseModel):
     sample: SampleParams
     sweep: SweepParams
     evaluation: EvaluationParams
+    signature: SignatureParams
 
 
 def load_params(
@@ -263,8 +258,8 @@ def load_params(
     override that breaks a rule therefore fails like an invalid params.yaml.
 
     Args:
-        params_yaml_path: YAML file with the sections areas, export, scan, sample, sweep
-            and evaluation.
+        params_yaml_path: YAML file with the sections areas, export, scan, sample,
+            sweep, evaluation and signature.
         overrides: Values of params.yaml that differ for one area (ParamOverrides) or
             None.
 

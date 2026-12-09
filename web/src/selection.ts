@@ -25,10 +25,18 @@ export type Ring = [number, number][];
 /** A polygon as its outer ring followed by its holes. */
 export type Polygon = Ring[];
 
-/** A GeoJSON MultiPolygon in the area's UTM metres, the selection the API reads. */
-export type Selection = {
+/** A GeoJSON MultiPolygon in the area's UTM metres, the polygons the API reads. */
+export type SelectionPolygons = {
   type: "MultiPolygon";
   coordinates: [number, number][][][];
+};
+
+/** A selection as the API reads it. Clicked cells are [level, column, row], similar parts the query and threshold of an earlier search, and classes their keys. The API counts a pixel in several parts once. */
+export type Selection = {
+  cells: [number, number, number][];
+  polygons: SelectionPolygons | null;
+  similar: { query: number[]; threshold: number }[];
+  classes: string[];
 };
 
 /** A polygon drawn with the polygon tool and the time it was closed. */
@@ -47,9 +55,9 @@ export type SelectionPart = {
   area: number;
 };
 
-/** The selection the API reads, and how many groups of cells didn't fit within the API's caps. */
+/** The polygons the API reads, and how many groups of cells didn't fit within the API's caps. */
 export type BuiltSelection = {
-  selection: Selection;
+  polygons: SelectionPolygons;
   droppedParts: number;
 };
 
@@ -64,6 +72,30 @@ function getGridSize(
     Math.ceil(metadata.width / 2 ** level),
     Math.ceil(metadata.height / 2 ** level),
   ];
+}
+
+/** Return every clicked cell as its level, column and row, the form the API reads. */
+export function listCells(
+  cells: Cells,
+  metadata: ReleaseMetadata,
+): [number, number, number][] {
+  return [...cells].flatMap(([level, levelCells]) => {
+    // A cell's index is its row times the level's columns plus its column
+    const [cols] = getGridSize(metadata, level);
+    return [...levelCells.keys()].map((index): [number, number, number] => [
+      level,
+      index % cols,
+      Math.floor(index / cols),
+    ]);
+  });
+}
+
+/** Return the number of clicked cells at all levels. */
+export function countCells(cells: Cells): number {
+  return [...cells.values()].reduce(
+    (sum, levelCells) => sum + levelCells.size,
+    0,
+  );
 }
 
 /** Return the index of the cell of a level under a point, or null outside the code raster. */
@@ -440,7 +472,7 @@ export function buildSelection(
     vertexCount += polygonVertices;
   }
   return {
-    selection: { type: "MultiPolygon", coordinates },
+    polygons: { type: "MultiPolygon", coordinates },
     droppedParts,
   };
 }

@@ -1,4 +1,5 @@
 import {
+  SLIDER_MARK_MERGE_POSITIONS,
   SLIDER_MIN_SHARE,
   SLIDER_SHARE_POSITIONS,
   SLIDER_STEPS_PER_DECADE,
@@ -10,14 +11,21 @@ import {
 // On screen the slider runs the other way, from nothing at the left to the whole area at
 // the right, so a move to the right highlights more.
 
-/** The similarity threshold of every slider position with a share, the share of the area each one highlights, and the positions of the natural breaks in the similarities, for one search. */
+/** A class that a search marks on the slider, with the class's key, the mark's slider position and the class's F1 there. */
+export type ClassMark = {
+  key: string;
+  position: number;
+  f1: number;
+};
+
+/** The similarity threshold of every slider position with a share, the share of the area each one highlights, and the class marks, for one search. */
 export type SliderTable = {
   thresholds: Float32Array;
   shares: Float32Array;
-  breaks: number[];
+  marks: ClassMark[];
 };
 
-/** A mark on the slider at one of a search's natural breaks, with its position, where it sits along the track and what it highlights. */
+/** A mark on the slider for one or more class marks of a search, with its position, where it sits along the track, and the classes it names. */
 export type SliderBreak = {
   position: number;
   offset: number;
@@ -83,7 +91,7 @@ export function formatShare(share: number): string {
   return `${(share * 100).toPrecision(3)} %`;
 }
 
-/** Describe what a slider position highlights, with the share it actually highlights and its similarity once a search has found them. */
+/** Describe what a slider position highlights, with the share it actually highlights once a search has found it. */
 export function describePosition(
   position: number,
   table: SliderTable | null,
@@ -91,15 +99,7 @@ export function describePosition(
   if (position >= SLIDER_SHARE_POSITIONS) {
     return "nothing";
   }
-  // Before a search only the share the position stands for is known
-  if (!table) {
-    return `${formatShare(getPositionShare(position))} of the area`;
-  }
-  // Pixels of equal similarity are highlighted together, so the actual share can be
-  // larger than the position's. Non-breaking spaces (\u00a0) keep the similarity on one
-  // line when the label wraps.
-  const similarity = table.thresholds[position].toFixed(4);
-  return `${formatShare(table.shares[position])} of the area · similarity\u00a0≥\u00a0${similarity}`;
+  return `${describeShare(position, table)} of the area`;
 }
 
 /** Return the share of the area a slider position highlights as a percentage, the share it actually highlights once a search has found it. */
@@ -115,22 +115,37 @@ export function describeShare(
   );
 }
 
-/** Return the similarity at or above which a slider position highlights, with four decimals, or null before a search and at the position for nothing. */
-export function describeThreshold(
-  position: number,
+/** Return a mark on the slider for each group of class marks of the latest search, and none before a search. Class marks within SLIDER_MARK_MERGE_POSITIONS of the group's best class join its group. */
+export function listSliderBreaks(
   table: SliderTable | null,
-): string | null {
-  if (!table || position >= SLIDER_SHARE_POSITIONS) {
-    return null;
+  classNames: Map<string, string>,
+): SliderBreak[] {
+  // Go through the class marks from the best F1 down, so each group's first class is its
+  // best one
+  const groups: ClassMark[][] = [];
+  const byF1 = [...(table?.marks ?? [])].sort((a, b) => b.f1 - a.f1);
+  for (const mark of byF1) {
+    const group = groups.find(
+      ([best]) =>
+        Math.abs(best.position - mark.position) <= SLIDER_MARK_MERGE_POSITIONS,
+    );
+    if (group) {
+      group.push(mark);
+    } else {
+      groups.push([mark]);
+    }
   }
-  return table.thresholds[position].toFixed(4);
-}
-
-/** Return a mark for each natural break of the latest search, and none before a search. */
-export function listSliderBreaks(table: SliderTable | null): SliderBreak[] {
-  return (table?.breaks ?? []).map((position) => ({
-    position,
-    offset: getSliderOffset(position),
-    text: `Natural break at ${describePosition(position, table)}`,
-  }));
+  // Each group's mark sits at its best class's position and names every class in it
+  return groups
+    .map(([best, ...others]) => ({
+      position: best.position,
+      offset: getSliderOffset(best.position),
+      text: `${[best, ...others]
+        .map(
+          (mark) =>
+            `${classNames.get(mark.key) ?? mark.key} (F1 ${mark.f1.toFixed(2)})`,
+        )
+        .join(", ")} at ${describePosition(best.position, table)}`,
+    }))
+    .sort((a, b) => a.position - b.position);
 }

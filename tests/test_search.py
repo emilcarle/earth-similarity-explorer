@@ -1,14 +1,19 @@
 """Tests of the similarity search over the codebook (api.search)."""
 
 import numpy as np
+import pytest
 
 from earth_similarity_explorer.api.search import (
     decode_scores,
     encode_scores,
-    get_selection_query,
+    get_score_scale,
+    get_selection_mean,
     score_codes,
 )
-from earth_similarity_explorer.api.selection import get_code_weights
+from earth_similarity_explorer.api.thresholds import (
+    PixelCounts,
+    get_combination_code_weights,
+)
 from earth_similarity_explorer.settings import SCORE_DTYPE, SCORE_LEVEL_MAX
 
 
@@ -39,8 +44,8 @@ def test_code_scores_combine_into_the_cosine_of_two_approximations() -> None:
     np.testing.assert_allclose(actual=combined, desired=cosines)
 
 
-def test_selection_query_is_the_mean_of_the_unit_approximations() -> None:
-    """The query built from the code weights points along the mean approximation."""
+def test_selection_mean_is_the_mean_of_the_unit_approximations() -> None:
+    """The mean built from the code weights is the mean of the unit approximations."""
     # Four stage-1 means and three shorter stage-2 codes of 64 values, and five selected
     # pixels whose code pairs repeat both codes
     rng: np.random.Generator = np.random.default_rng(seed=0)
@@ -53,24 +58,43 @@ def test_selection_query_is_the_mean_of_the_unit_approximations() -> None:
         stage1_means[pixel_stage1_codes] + stage2_codes[pixel_stage2_codes]
     )
     inverse_lengths: np.ndarray = 1 / np.linalg.norm(x=approximations, axis=1)
+    stage1_weights, stage2_weights = get_combination_code_weights(
+        combinations=PixelCounts(
+            stage1_codes=pixel_stage1_codes,
+            stage2_codes=pixel_stage2_codes,
+            inverse_lengths=inverse_lengths,
+            pixel_counts=np.ones(shape=5, dtype=np.int64),
+        ),
+        stage1_count=4,
+        stage2_count=3,
+    )
 
-    query_vector: np.ndarray = get_selection_query(
+    selection_mean: np.ndarray = get_selection_mean(
         stage1_means=stage1_means,
         stage2_codes=stage2_codes,
-        stage1_weights=get_code_weights(
-            codes=pixel_stage1_codes, inverse_lengths=inverse_lengths, code_count=4
-        ),
-        stage2_weights=get_code_weights(
-            codes=pixel_stage2_codes, inverse_lengths=inverse_lengths, code_count=3
-        ),
+        stage1_weights=stage1_weights,
+        stage2_weights=stage2_weights,
+        pixel_count=5,
     )
 
     # Mean of the unit approximations, computed pixel by pixel (64)
-    mean: np.ndarray = (approximations * inverse_lengths[:, None]).mean(axis=0)
     np.testing.assert_allclose(
-        actual=query_vector / np.linalg.norm(x=query_vector),
-        desired=mean / np.linalg.norm(x=mean),
+        actual=selection_mean,
+        desired=(approximations * inverse_lengths[:, None]).mean(axis=0),
     )
+
+
+def test_score_scale_lets_the_stage_closer_to_its_bound_reach_it() -> None:
+    """The scale stretches both stages until the first of them reaches its bound."""
+    # Stage 1 could stretch 2 times to its bound 1, stage 2 only 1.25 times to 0.1
+    scale: float = get_score_scale(
+        stage1_scores=np.array(object=[-0.5, 0.2]),
+        stage2_scores=np.array(object=[0.08, -0.01]),
+        stage1_score_bound=1.0,
+        stage2_score_bound=0.1,
+    )
+
+    assert scale == pytest.approx(expected=1.25)
 
 
 def test_encode_scores_maps_the_score_range_onto_16_bit_integers() -> None:

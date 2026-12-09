@@ -36,6 +36,8 @@ import {
   CLOUD_AXIS_FONT,
   CLOUD_AXIS_LABEL_COLOR,
   CLOUD_AXIS_LABEL_SIZE_PX,
+  CLOUD_PLANE_FILL_ALPHA,
+  CLOUD_PLANE_LINE_ALPHA,
   HEATMAP_IMAGERY_BRIGHTNESS,
   HOVER_OPACITY,
   HOVER_RING_PX,
@@ -509,20 +511,26 @@ type CloudAxis = {
   label: string;
 };
 
-/** The cloud's three axes through its centre from −1 to +1 (halfWidth scene metres), each labelled at its positive end with the share of the selection's variance it explains. */
+/** The cloud's three axes through its centre from −1 to +1 (halfWidth scene metres), each labelled at its positive end. A principal axis names the share of the pixels' variance it explains. With a search, the first axis is the similarity, stretched to fill the cloud. */
 export function cloudAxesLayers(
   halfWidth: number,
   explainedVariance: number[],
+  hasSimilarityAxis: boolean,
   opacity: number,
 ): Layer[] {
-  // The first, second and third principal component run along x, y and z
+  // The three axes run along x, y and z, and the principal axes are numbered after the
+  // similarity axis
+  const firstPrincipal = hasSimilarityAxis ? 1 : 0;
   const axes: CloudAxis[] = explainedVariance.map((share, i) => {
     const end: [number, number, number] = [0, 0, 0];
     end[i] = halfWidth;
     return {
       from: [-end[0], -end[1], -end[2]],
       to: end,
-      label: `PC${i + 1} · ${Math.round(share * 100)} %`,
+      label:
+        i < firstPrincipal
+          ? "Similarity (stretched)"
+          : `PC${i + 1 - firstPrincipal} · ${Math.round(share * 100)} %`,
     };
   });
   return [
@@ -553,6 +561,46 @@ export function cloudAxesLayers(
       // The font's characters are taken from the labels, which hold a middle dot
       characterSet: "auto",
       parameters: { depthCompare: "always" },
+    }),
+  ];
+}
+
+/** The plane across the similarity axis at the slider's threshold, from −1 to +1 on the other two axes (halfWidth scene metres). The highlighted points lie on its positive side. */
+export function cloudPlaneLayers(
+  x: number,
+  halfWidth: number,
+  color: [number, number, number],
+  opacity: number,
+): Layer[] {
+  const corners: [number, number, number][] = [
+    [x, -halfWidth, -halfWidth],
+    [x, halfWidth, -halfWidth],
+    [x, halfWidth, halfWidth],
+    [x, -halfWidth, halfWidth],
+  ];
+  // The plane hides nothing behind it, so points on both sides stay visible through it
+  const parameters = { depthWriteEnabled: false };
+  return [
+    new SolidPolygonLayer<[number, number, number][]>({
+      id: "cloud-plane",
+      data: [corners],
+      opacity,
+      getPolygon: (polygon) => polygon,
+      getFillColor: [...color, CLOUD_PLANE_FILL_ALPHA],
+      // The plane stands upright, so it is split into triangles in its own plane instead
+      // of the map's
+      _full3d: true,
+      parameters,
+    }),
+    new PathLayer<[number, number, number][]>({
+      id: "cloud-plane-outline",
+      data: [[...corners, corners[0]]],
+      opacity,
+      getPath: (path) => path,
+      getColor: [...color, CLOUD_PLANE_LINE_ALPHA],
+      widthUnits: "pixels",
+      getWidth: 1,
+      parameters,
     }),
   ];
 }

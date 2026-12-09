@@ -1,5 +1,6 @@
 """Tests of the search API (api.app)."""
 
+import dataclasses
 import json
 from collections.abc import Iterator
 from pathlib import Path
@@ -11,31 +12,65 @@ from fastapi.testclient import TestClient
 from httpx import Response
 
 from earth_similarity_explorer.api import app as app_module
-from earth_similarity_explorer.api import slider_thresholds as slider_thresholds_module
+from earth_similarity_explorer.api.search import decode_scores
 from earth_similarity_explorer.pipeline.stages.release import (
     encode_code_tile,
     pack_code_ids,
 )
 from earth_similarity_explorer.settings import (
+    AREA_STATISTICS_BIN_FILE,
+    AREA_STATISTICS_DTYPE,
     BODY_HASH_HEADER,
+    CLASS_MEANS_BIN_FILE,
+    CLASS_MEANS_DTYPE,
+    CLASS_THRESHOLD_HEADER,
+    CLOUD_CENTRE_HEADER,
     CLOUD_EXPLAINED_VARIANCE_HEADER,
+    CLOUD_SIMILARITY_UNIT_HEADER,
+    CODE_PIXEL_COUNTS_DTYPE,
+    CODE_PIXEL_COUNTS_FILE,
     CODE_TILES_DIR,
     CODEBOOK_BIN_FILE,
     CODEBOOK_DTYPE,
     CODES_NODATA,
     EMBEDDING_BANDS,
+    IMMUTABLE_CACHE_CONTROL,
+    LABELLED_PIXEL_CLASSES_DTYPE,
+    LABELLED_PIXEL_CLASSES_FILE,
+    LABELLED_PIXELS_DTYPE,
+    LABELLED_PIXELS_FILE,
+    NO_CODE_ID,
     POSITION_DTYPE,
     QUERY_HEADER,
+    RELEASE_LABELS_FILE,
     RELEASE_METADATA_FILE,
     SCORE_DTYPE,
     SELECTION_LEVEL_HEADER,
     SELECTION_MAX_BODY_BYTES,
+    SELECTION_MAX_CELLS,
+    SELECTION_MAX_HIGHLIGHTS,
     SELECTION_MAX_POLYGONS,
     SITE_ORIGIN,
-    SLIDER_BREAKS_HEADER,
     SLIDER_DTYPE,
+    SLIDER_MARKS_HEADER,
 )
-from earth_similarity_explorer.shared import ReleaseMetadata
+from earth_similarity_explorer.shared import (
+    ReleaseClass,
+    ReleaseLabels,
+    ReleaseLabelSet,
+    ReleaseMetadata,
+)
+
+# The top row of the test area's tile, which selects the pixels (0, 0) and (1, 1)
+TOP_ROW: dict = {
+    "type": "MultiPolygon",
+    "coordinates": [[[[0, 10], [20, 10], [20, 20], [0, 20], [0, 10]]]],
+}
+# The query of the top row's search, which points north-east
+NORTH_EAST: list[float] = [2**-0.5, 2**-0.5] + [0.0] * 62
+
+# The inverse length that the fixture's inverse length byte 12 stands for
+INVERSE_LENGTH: float = 0.9 + 12 / 255 * 0.2
 
 
 # FIXTURES
@@ -52,8 +87,15 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
         y 10–20  (0, 0)   (1, 1)
         y 0–10     ·      (2, 0)
 
-    Every pixel has the inverse length byte 12. The API serves the area's release v1,
-    which lies in tmp_path/test/v1.
+    Every pixel has the inverse length byte 12, and the code pixel counts count the
+    tile's pixels at level 0. The area's three pixels are also its labelled pixels. In
+    the one label set, class 0 (key test-set:W) holds the pixel (2, 0) and class 1 (key
+    test-set:R) the other two. The mean of class W points west and the mean of class R
+    points north-east. The probability of W rises from 0 to 1 between the scores -1 and
+    1, and that of R stays at 0.5. The threshold of W is 0 and that of R is 0.5. The
+    area statistics have the mean 0 and the covariance
+    I, so a selection's signature points along the selection's mean. The API serves
+    the area's release v1, which lies in tmp_path/test/v1.
 
     Yields:
         Test client of the running API (TestClient).
@@ -78,6 +120,8 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
         inverse_length_max=1.1,
         stage1_score_bound=1.0,
         stage2_score_bound=0.1,
+        signature_alpha=0.003,
+        code_pixel_counts_level=0,
         size_bytes=1,
     )
     release_dir: Path = tmp_path / "test" / "v1"
@@ -87,6 +131,14 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
     )
     (release_dir / RELEASE_METADATA_FILE).write_text(
         data=metadata.model_dump_json(), encoding="utf-8"
+    )
+    # The area's mean (a row of zeros) above its covariance (I, 64 × 64)
+    (release_dir / AREA_STATISTICS_BIN_FILE).write_bytes(
+        data=np.vstack(
+            [np.zeros(shape=len(EMBEDDING_BANDS)), np.eye(N=len(EMBEDDING_BANDS))]
+        )
+        .astype(dtype=AREA_STATISTICS_DTYPE)
+        .tobytes()
     )
     # The codes (2 bands × 2 × 2) of the only tile, with the same inverse length byte
     # for every pixel
@@ -105,6 +157,68 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
         )
     )
 
+    # The pixels counted per packed ID and inverse length byte. The pairs (0, 0), (1, 1)
+    # and (2, 0) have the packed IDs 0, 3 and 4 with one stage-2 bit.
+    (release_dir / CODE_PIXEL_COUNTS_FILE).write_bytes(
+        data=np.array(
+            object=[(0, 12, 1), (3, 12, 1), (4, 12, 1)], dtype=CODE_PIXEL_COUNTS_DTYPE
+        ).tobytes()
+    )
+
+    # One label set with the classes W (class ID 0) and R (class ID 1)
+    labels: ReleaseLabels = ReleaseLabels(
+        label_sets=[
+            ReleaseLabelSet(
+                id="test-set",
+                name="Test",
+                source="Test map",
+                producer="Tests",
+                url="https://example.org",
+                license="CC BY 4.0",
+                attribution="Tests",
+                changes="None",
+            )
+        ],
+        classes=[
+            ReleaseClass(
+                key=f"test-set:{code}",
+                label_set="test-set",
+                name=code,
+                pixels=pixels,
+                best_f1=1.0,
+                threshold=threshold,
+                curve_scores=curve_scores,
+                curve_probabilities=curve_probabilities,
+            )
+            # The probability of W rises from 0 to 1 between the scores -1 and 1, and
+            # that of R stays at 0.5
+            for code, pixels, threshold, curve_scores, curve_probabilities in [
+                ("W", 1, 0.0, [-1.0, 1.0], [0.0, 1.0]),
+                ("R", 2, 0.5, [0.0], [0.5]),
+            ]
+        ],
+    )
+    (release_dir / RELEASE_LABELS_FILE).write_text(
+        data=labels.model_dump_json(), encoding="utf-8"
+    )
+    # The class means of W (pointing west) and R (pointing north-east) in class ID order
+    class_means: np.ndarray = np.zeros(shape=(2, len(EMBEDDING_BANDS)))
+    class_means[:, :2] = [[-1, 0], [1, 1]]
+    (release_dir / CLASS_MEANS_BIN_FILE).write_bytes(
+        data=class_means.astype(dtype=CLASS_MEANS_DTYPE).tobytes()
+    )
+    # The area's three pixels as labelled pixels, and their class IDs (pixels × 1)
+    (release_dir / LABELLED_PIXELS_FILE).write_bytes(
+        data=np.array(
+            object=[(0, 12), (3, 12), (4, 12)], dtype=LABELLED_PIXELS_DTYPE
+        ).tobytes()
+    )
+    (release_dir / LABELLED_PIXEL_CLASSES_FILE).write_bytes(
+        data=np.array(
+            object=[[1], [1], [0]], dtype=LABELLED_PIXEL_CLASSES_DTYPE
+        ).tobytes()
+    )
+
     # The lifespan loads the pinned release of the test area from tmp_path instead of
     # the pinned releases from data/release
     monkeypatch.setattr(target=app_module, name="PINNED_RELEASES", value={"test": "v1"})
@@ -117,15 +231,22 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
 
 
 # TESTS
-def test_health_lists_each_loaded_area_with_its_release_and_codebook_size(
+def test_health_lists_each_loaded_area_with_its_release_codebook_and_label_sets(
     client: TestClient,
 ) -> None:
-    """The health check reports ok and every area's pinned release and codebook size."""
+    """The health check reports every area's pinned release, codebook and label sets."""
     response: Response = client.get(url="/health")
 
     assert response.json() == {
         "status": "ok",
-        "areas": {"test": {"release": "v1", "stage1_codes": 3, "stage2_codes": 2}},
+        "areas": {
+            "test": {
+                "release": "v1",
+                "stage1_codes": 3,
+                "stage2_codes": 2,
+                "label_sets": ["test-set"],
+            }
+        },
     }
 
 
@@ -147,8 +268,10 @@ def test_the_site_may_send_searches_with_the_body_hash_and_read_their_headers(
         url="/areas/test/similar",
         headers={"Origin": SITE_ORIGIN},
         json={
-            "type": "MultiPolygon",
-            "coordinates": [[[[10, 0], [20, 0], [20, 10], [10, 10], [10, 0]]]],
+            "polygons": {
+                "type": "MultiPolygon",
+                "coordinates": [[[[10, 0], [20, 0], [20, 10], [10, 10], [10, 0]]]],
+            }
         },
     )
 
@@ -157,9 +280,12 @@ def test_the_site_may_send_searches_with_the_body_hash_and_read_their_headers(
     assert response.headers["access-control-allow-origin"] == SITE_ORIGIN
     assert set(response.headers["access-control-expose-headers"].split(", ")) == {
         SELECTION_LEVEL_HEADER,
-        SLIDER_BREAKS_HEADER,
+        SLIDER_MARKS_HEADER,
         QUERY_HEADER,
+        CLASS_THRESHOLD_HEADER,
         CLOUD_EXPLAINED_VARIANCE_HEADER,
+        CLOUD_CENTRE_HEADER,
+        CLOUD_SIMILARITY_UNIT_HEADER,
     }
 
 
@@ -172,8 +298,10 @@ def test_similar_returns_the_stage1_then_the_stage2_scores_as_16_bit_integers(
     response: Response = client.post(
         url="/areas/test/similar",
         json={
-            "type": "MultiPolygon",
-            "coordinates": [[[[10, 0], [20, 0], [20, 10], [10, 10], [10, 0]]]],
+            "polygons": {
+                "type": "MultiPolygon",
+                "coordinates": [[[[10, 0], [20, 0], [20, 10], [10, 10], [10, 0]]]],
+            }
         },
     )
 
@@ -194,8 +322,10 @@ def test_similar_ends_with_the_slider_thresholds_and_their_shares_of_the_area(
     response: Response = client.post(
         url="/areas/test/similar",
         json={
-            "type": "MultiPolygon",
-            "coordinates": [[[[10, 0], [20, 0], [20, 10], [10, 10], [10, 0]]]],
+            "polygons": {
+                "type": "MultiPolygon",
+                "coordinates": [[[[10, 0], [20, 0], [20, 10], [10, 10], [10, 0]]]],
+            }
         },
     )
 
@@ -215,28 +345,27 @@ def test_similar_ends_with_the_slider_thresholds_and_their_shares_of_the_area(
     )
 
 
-def test_similar_names_the_slider_positions_of_its_natural_breaks_in_a_header(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
+def test_similar_names_the_classes_it_finds_better_than_chance_in_a_header(
+    client: TestClient,
 ) -> None:
-    """The slider positions of a search's natural breaks come in a header."""
-    # The same pixel as above. The area's three pixels lie at three similarities with
-    # shallow valleys between them, which count as breaks at a lower depth. The valley
-    # below the top third is at position 48 (log10 of 3 times SLIDER_STEPS_PER_DECADE).
-    # The one below the top two thirds is left out because two thirds exceed
-    # SLIDER_BREAK_MAX_SHARE.
-    monkeypatch.setattr(
-        target=slider_thresholds_module, name="SLIDER_VALLEY_MIN_DEPTH", value=0.01
-    )
-
+    """A search's class marks give each class's key, slider position and F1."""
+    # The same pixel as above, the most similar pixel and the only one of class W.
+    # Position 48 is the first to light only the top third (log10 of 3 times
+    # SLIDER_STEPS_PER_DECADE), where class W has the F1 1. Class R is found best by
+    # lighting the whole area, which is no better than chance.
     response: Response = client.post(
         url="/areas/test/similar",
         json={
-            "type": "MultiPolygon",
-            "coordinates": [[[[10, 0], [20, 0], [20, 10], [10, 10], [10, 0]]]],
+            "polygons": {
+                "type": "MultiPolygon",
+                "coordinates": [[[[10, 0], [20, 0], [20, 10], [10, 10], [10, 0]]]],
+            }
         },
     )
 
-    assert response.headers[SLIDER_BREAKS_HEADER] == "48"
+    assert json.loads(s=response.headers[SLIDER_MARKS_HEADER]) == [
+        {"key": "test-set:W", "position": 48, "f1": 1.0}
+    ]
 
 
 def test_similar_to_selection_scores_the_codes_against_the_mean_of_its_pixels(
@@ -245,109 +374,178 @@ def test_similar_to_selection_scores_the_codes_against_the_mean_of_its_pixels(
     """A selection is scored by its pixels' mean and names the level it was read at."""
     # The top row selects an east pixel (1.1, 0) and a north pixel (0, 1.1), whose mean
     # points north-east. The stage-1 means then score 0.707, 0.707 and −0.707 (bound 1),
-    # the stage-2 codes 0.0707 and 0.0707 (bound 0.1), so the levels are
-    # (1 ± 0.707) / 2 · SCORE_LEVEL_MAX
+    # the stage-2 codes 0.0707 and 0.0707 (bound 0.1). The score scale √2 stretches
+    # both stages to their bounds, so the levels are the highest and the lowest
     response: Response = client.post(
-        url="/areas/test/similar",
-        json={
-            "type": "MultiPolygon",
-            "coordinates": [[[[0, 10], [20, 10], [20, 20], [0, 20], [0, 10]]]],
-        },
+        url="/areas/test/similar", json={"polygons": TOP_ROW}
     )
 
     assert response.headers[SELECTION_LEVEL_HEADER] == "0"
     levels: np.ndarray = np.frombuffer(
         buffer=response.content, dtype=SCORE_DTYPE, count=5
     )
-    assert levels.tolist() == [55938, 55938, 9597, 55938, 55938]
+    assert levels.tolist() == [65535, 65535, 0, 65535, 65535]
 
 
-def test_similar_to_highlight_scores_the_codes_against_the_mean_of_the_highlighted_pixels(
+def test_similar_part_scores_the_codes_against_the_mean_of_the_highlighted_pixels(
     client: TestClient,
 ) -> None:
-    """The highlight of a search is scored by the mean of its highlighted pixels."""
-    # The top row's search has the query north-east, which scores the top row's pixels
-    # (1.1, 0) and (0, 1.1) at about 0.78 and the bottom pixel (−0.9, 0) at about −0.64.
-    # The threshold 0 therefore highlights the top row, whose mean is scored as above.
-    search: Response = client.post(
-        url="/areas/test/similar",
-        json={
-            "type": "MultiPolygon",
-            "coordinates": [[[[0, 10], [20, 10], [20, 20], [0, 20], [0, 10]]]],
-        },
-    )
-    query: list[float] = [
-        float(value) for value in search.headers[QUERY_HEADER].split(",")
-    ]
-
+    """A similar part is scored by the mean of the pixels its search highlights."""
+    # The top row's search has the query north-east and the score scale √2, which
+    # scores the top row's pixels (1.1, 0) and (0, 1.1) at about 1.1 and the bottom
+    # pixel (−0.9, 0) at about −0.9. The threshold 0 therefore highlights the top row,
+    # whose mean is scored as above.
     response: Response = client.post(
-        url="/areas/test/similar/highlight", json={"query": query, "threshold": 0.0}
+        url="/areas/test/similar",
+        json={"similar": [{"query": NORTH_EAST, "threshold": 0.0}]},
     )
 
     levels: np.ndarray = np.frombuffer(
         buffer=response.content, dtype=SCORE_DTYPE, count=5
     )
-    assert levels.tolist() == [55938, 55938, 9597, 55938, 55938]
+    assert levels.tolist() == [65535, 65535, 0, 65535, 65535]
+    # Without ground pixels the level is that of the code pixel counts
+    assert response.headers[SELECTION_LEVEL_HEADER] == "0"
 
 
-@pytest.mark.parametrize(
-    argnames=("url", "threshold", "status_code"),
-    argvalues=[
-        ("/areas/unknown/similar/highlight", 0.0, 404),
-        # Above the largest similarity of any pixel, about 1.1 times 1.1, for a search
-        # and for a cloud
-        ("/areas/test/similar/highlight", 2.0, 422),
-        ("/areas/test/cloud/highlight", 2.0, 422),
-    ],
-)
-def test_highlights_reject_unknown_areas_and_empty_highlights(
-    client: TestClient, url: str, threshold: float, status_code: int
-) -> None:
-    """A highlight in an unknown area or without any pixel returns an error."""
-    query: list[float] = [1.0, 1.0] + [0.0] * (len(EMBEDDING_BANDS) - 2)
-
+def test_similar_counts_a_pixel_in_several_parts_once(client: TestClient) -> None:
+    """A pixel in a cell, a polygon and a similar part counts once in the mean."""
+    # The cell (0, 0) is the east pixel. The polygon and the similar part both hold the
+    # east and the north pixel. Counted once each, their mean points north-east as in
+    # the top row's search. Counted per part, the east pixel would weigh 3 and the
+    # north pixel 2.
     response: Response = client.post(
-        url=url, json={"query": query, "threshold": threshold}
+        url="/areas/test/similar",
+        json={
+            "cells": [[0, 0, 0]],
+            "polygons": TOP_ROW,
+            "similar": [{"query": NORTH_EAST, "threshold": 0.0}],
+        },
     )
 
-    assert response.status_code == status_code
+    levels: np.ndarray = np.frombuffer(
+        buffer=response.content, dtype=SCORE_DTYPE, count=5
+    )
+    assert levels.tolist() == [65535, 65535, 0, 65535, 65535]
+
+
+def test_class_part_adds_the_pixels_its_own_search_highlights(
+    client: TestClient,
+) -> None:
+    """A class selects the pixels that its signature highlights at its threshold."""
+    # R's signature points north-east and its threshold 0.5 becomes 0.707 at the score
+    # scale √2. The top row's pixels lie at about 1.0 and the bottom pixel at about
+    # −0.82, so R selects the top row.
+    response: Response = client.post(
+        url="/areas/test/similar", json={"classes": ["test-set:R"]}
+    )
+
+    levels: np.ndarray = np.frombuffer(
+        buffer=response.content, dtype=SCORE_DTYPE, count=5
+    )
+    assert levels.tolist() == [65535, 65535, 0, 65535, 65535]
+
+
+def test_selected_pixels_count_the_full_resolution_pixels_they_stand_for(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Pixels of a coarser level weigh as many full-resolution pixels as they cover."""
+    # Code pixel counts at level 1 make each of R's two top-row pixels stand for 4
+    # pixels. The clicked west pixel at level 0 stands for 1. The mean then points
+    # along 4 · (1.1, 0) + 4 · (0, 1.1) + (−0.9, 0), which is (3.5, 4.4).
+    loaded: app_module.LoadedArea = app_module.app.state.areas["test"]
+    monkeypatch.setitem(
+        app_module.app.state.areas,
+        "test",
+        dataclasses.replace(
+            loaded,
+            metadata=loaded.metadata.model_copy(update={"code_pixel_counts_level": 1}),
+        ),
+    )
+
+    response: Response = client.post(
+        url="/areas/test/similar",
+        json={"cells": [[0, 1, 1]], "classes": ["test-set:R"]},
+    )
+
+    query: np.ndarray = np.array(
+        object=response.headers[QUERY_HEADER].split(","), dtype=float
+    )
+    np.testing.assert_allclose(
+        actual=query[:2], desired=np.array(object=[3.5, 4.4]) / np.hypot(3.5, 4.4)
+    )
+    # The level is that of the ground, which holds the clicked pixel
+    assert response.headers[SELECTION_LEVEL_HEADER] == "0"
 
 
 @pytest.mark.parametrize(
-    argnames=("url", "coordinates", "status_code"),
+    argnames=("url", "body", "status_code"),
     argvalues=[
         # An area without a release
-        (
-            "/areas/nowhere/similar",
-            [[[[0, 10], [20, 10], [20, 20], [0, 20], [0, 10]]]],
-            404,
-        ),
+        ("/areas/nowhere/similar", {"polygons": TOP_ROW}, 404),
+        # Nothing selected
+        ("/areas/test/similar", {}, 422),
         # A polygon beyond the raster, which reaches into no tile
         (
             "/areas/test/similar",
-            [[[[100, 100], [200, 100], [200, 200], [100, 200], [100, 100]]]],
+            {
+                "polygons": {
+                    "type": "MultiPolygon",
+                    "coordinates": [
+                        [[[100, 100], [200, 100], [200, 200], [100, 200], [100, 100]]]
+                    ],
+                }
+            },
             422,
         ),
-        # A polygon around the tile's only pixel outside the area
+        # A cell on the tile's only pixel outside the area
+        ("/areas/test/similar", {"cells": [[0, 0, 1]]}, 422),
+        # Cells at a level that the pyramid lacks and beyond the raster's edge
+        ("/areas/test/similar", {"cells": [[1, 0, 0]]}, 422),
+        ("/areas/test/similar", {"cells": [[0, 2, 0]]}, 422),
+        # A similar part above the largest similarity of any pixel, about 1.1 times 1.1
         (
             "/areas/test/similar",
-            [[[[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]]],
+            {"similar": [{"query": NORTH_EAST, "threshold": 2.0}]},
             422,
+        ),
+        # A class that the release lacks
+        ("/areas/test/similar", {"classes": ["test-set:X"]}, 422),
+    ],
+)
+def test_similar_rejects_selections_without_pixels_or_with_unknown_parts(
+    client: TestClient, url: str, body: dict, status_code: int
+) -> None:
+    """A selection without pixels of a loaded area or with unknown parts is refused."""
+    response: Response = client.post(url=url, json=body)
+
+    assert response.status_code == status_code
+
+
+@pytest.mark.parametrize(
+    argnames=("url", "body"),
+    argvalues=[
+        ("/areas/test/similar", {"polygons": TOP_ROW}),
+        # A threshold below every pixel's similarity highlights the whole area
+        (
+            "/areas/test/similar",
+            {"similar": [{"query": NORTH_EAST, "threshold": -2.0}]},
         ),
     ],
 )
-def test_similar_to_selection_rejects_selections_without_pixels_of_a_loaded_area(
+def test_searches_refuse_selections_that_hardly_differ_from_the_whole_area(
     client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
     url: str,
-    coordinates: list[list[list[list[float]]]],
-    status_code: int,
+    body: dict,
 ) -> None:
-    """A selection in an unknown area or without pixels of the area returns an error."""
-    response: Response = client.post(
-        url=url, json={"type": "MultiPolygon", "coordinates": coordinates}
-    )
+    """A selection or highlight whose mean lies near the area's mean is refused."""
+    # Every selection of the test area lies within this distance of the area's mean
+    monkeypatch.setattr(target=app_module, name="SIGNATURE_MIN_DIFFERENCE", value=10.0)
 
-    assert response.status_code == status_code
+    response: Response = client.post(url=url, json=body)
+
+    assert response.status_code == 422
 
 
 @pytest.mark.parametrize(
@@ -355,23 +553,30 @@ def test_similar_to_selection_rejects_selections_without_pixels_of_a_loaded_area
     argvalues=[
         # The largest selection the model accepts holds SELECTION_MAX_POLYGONS circles
         # of 197 vertices around the top row's pixel centres, with coordinates in full
-        # precision
+        # precision, SELECTION_MAX_CELLS cells with two-digit levels and seven-digit
+        # columns and rows, and SELECTION_MAX_HIGHLIGHTS similar parts. The API reads
+        # the body and then refuses the cells, which lie beyond the test area.
         (
             "/areas/test/similar",
             json.dumps(
                 obj={
-                    "type": "MultiPolygon",
-                    "coordinates": [
-                        [
-                            shapely.Point(10, 15)
-                            .buffer(distance=7, quad_segs=49)
-                            .exterior.coords[:]
+                    "cells": [[10, 1_000_000, 1_000_000]] * SELECTION_MAX_CELLS,
+                    "polygons": {
+                        "type": "MultiPolygon",
+                        "coordinates": [
+                            [
+                                shapely.Point(10, 15)
+                                .buffer(distance=7, quad_segs=49)
+                                .exterior.coords[:]
+                            ]
                         ]
-                    ]
-                    * SELECTION_MAX_POLYGONS,
+                        * SELECTION_MAX_POLYGONS,
+                    },
+                    "similar": [{"query": NORTH_EAST, "threshold": 0.123456789}]
+                    * SELECTION_MAX_HIGHLIGHTS,
                 }
             ),
-            200,
+            422,
         ),
         # One byte more than the limit, for a search and for a cloud
         ("/areas/test/similar", "x" * (SELECTION_MAX_BODY_BYTES + 1), 413),
@@ -381,7 +586,7 @@ def test_similar_to_selection_rejects_selections_without_pixels_of_a_loaded_area
 def test_selections_refuse_bodies_larger_than_any_valid_selection(
     client: TestClient, url: str, body: str, status_code: int
 ) -> None:
-    """A body above the size limit is refused but the largest valid selection is not."""
+    """A body above the size limit is refused but the largest valid one is read."""
     response: Response = client.post(
         url=url,
         content=body,
@@ -391,10 +596,10 @@ def test_selections_refuse_bodies_larger_than_any_valid_selection(
     assert response.status_code == status_code
 
 
-def test_cloud_places_every_code_with_the_selected_pixels_filling_the_radius(
+def test_cloud_without_a_query_places_the_selected_pixels_filling_the_radius(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A cloud places the selected pixels at ±1 and names its explained variance."""
+    """A cloud without a query places its pixels at ±1 on its first principal axis."""
     # The top row selects two pairs, below the minimum of real selections
     monkeypatch.setattr(target=app_module, name="CLOUD_MIN_PAIRS", value=2)
 
@@ -403,49 +608,80 @@ def test_cloud_places_every_code_with_the_selected_pixels_filling_the_radius(
     # radius from the centre along it
     response: Response = client.post(
         url="/areas/test/cloud",
-        json={
-            "type": "MultiPolygon",
-            "coordinates": [[[[0, 10], [20, 10], [20, 20], [0, 20], [0, 10]]]],
-        },
+        json={"view": TOP_ROW},
     )
 
     assert response.headers[SELECTION_LEVEL_HEADER] == "0"
     assert response.headers[CLOUD_EXPLAINED_VARIANCE_HEADER] == "1.0000,0.0000,0.0000"
-    # 3 stage-1 positions and then 2 stage-2 positions
+    assert CLOUD_SIMILARITY_UNIT_HEADER not in response.headers
+    # 3 stage-1 positions and then 2 stage-2 positions. Each pixel lies at its inverse
+    # length times the sum of its codes' positions, minus the centre.
     positions: np.ndarray = np.frombuffer(
         buffer=response.content, dtype=POSITION_DTYPE
     ).reshape(5, 3)
-    pixel_positions: np.ndarray = positions[[0, 1]] + positions[[3, 4]]
-    np.testing.assert_allclose(
-        actual=np.sort(pixel_positions[:, 0]), desired=[-1, 1], atol=1e-3
+    centre: np.ndarray = np.array(
+        object=response.headers[CLOUD_CENTRE_HEADER].split(","), dtype=float
     )
-    np.testing.assert_allclose(actual=pixel_positions[:, 1:], desired=0, atol=1e-3)
+    pixel_places: np.ndarray = (
+        INVERSE_LENGTH * (positions[[0, 1]] + positions[[3, 4]]) - centre
+    )
+    np.testing.assert_allclose(
+        actual=np.sort(pixel_places[:, 0]), desired=[-1, 1], atol=1e-6
+    )
+    np.testing.assert_allclose(actual=pixel_places[:, 1:], desired=0, atol=1e-6)
 
 
-def test_cloud_of_a_highlight_is_the_cloud_of_its_highlighted_pixels(
+def test_cloud_with_a_query_places_each_pixel_by_its_similarity_on_the_first_axis(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A highlight's cloud equals the cloud of a selection of the highlighted pixels."""
-    # The top row selects two pairs, below the minimum of real selections
+    """With a query, a pixel's place on the first axis is its similarity on the page."""
+    # The tile holds three pairs, below the minimum of real selections
     monkeypatch.setattr(target=app_module, name="CLOUD_MIN_PAIRS", value=2)
-    top_row: dict = {
+    whole_tile: dict = {
         "type": "MultiPolygon",
-        "coordinates": [[[[0, 10], [20, 10], [20, 20], [0, 20], [0, 10]]]],
+        "coordinates": [[[[0, 0], [20, 0], [20, 20], [0, 20], [0, 0]]]],
     }
-    # The top row's search highlights the top row at the threshold 0, as in the test
-    # of the highlight's search
-    search: Response = client.post(url="/areas/test/similar", json=top_row)
+    # The top row's search, and the similarity of the tile's pairs (0, 0), (1, 1) and
+    # (2, 0) as the page finds it from the scores
+    search: Response = client.post(
+        url="/areas/test/similar", json={"polygons": TOP_ROW}
+    )
+    levels: np.ndarray = np.frombuffer(
+        buffer=search.content, dtype=SCORE_DTYPE, count=5
+    )
+    stage1_scores: np.ndarray = decode_scores(
+        encoded_scores=levels[:3].tobytes(), score_bound=1.0
+    )
+    stage2_scores: np.ndarray = decode_scores(
+        encoded_scores=levels[3:].tobytes(), score_bound=0.1
+    )
+    similarities: np.ndarray = INVERSE_LENGTH * (
+        stage1_scores[[0, 1, 2]] + stage2_scores[[0, 1, 0]]
+    )
     query: list[float] = [
         float(value) for value in search.headers[QUERY_HEADER].split(",")
     ]
 
     response: Response = client.post(
-        url="/areas/test/cloud/highlight", json={"query": query, "threshold": 0.0}
+        url="/areas/test/cloud", json={"view": whole_tile, "query": query}
     )
 
-    assert (
-        response.content == client.post(url="/areas/test/cloud", json=top_row).content
+    positions: np.ndarray = np.frombuffer(
+        buffer=response.content, dtype=POSITION_DTYPE
+    ).reshape(5, 3)
+    centre: np.ndarray = np.array(
+        object=response.headers[CLOUD_CENTRE_HEADER].split(","), dtype=float
     )
+    unit: float = float(response.headers[CLOUD_SIMILARITY_UNIT_HEADER])
+    first_axis_places: np.ndarray = (
+        INVERSE_LENGTH * (positions[[0, 1, 2], 0] + positions[[3, 4, 3], 0]) - centre[0]
+    )
+    # Equal up to the 16-bit scores, a few millionths of the similarity range
+    np.testing.assert_allclose(
+        actual=first_axis_places, desired=similarities / unit - centre[0], atol=1e-3
+    )
+    # The centre is the pixels' mean, so their places along the query average to 0
+    assert first_axis_places.mean() == pytest.approx(expected=0, abs=1e-6)
 
 
 def test_cloud_refuses_selections_with_fewer_code_pairs_than_the_minimum(
@@ -456,9 +692,110 @@ def test_cloud_refuses_selections_with_fewer_code_pairs_than_the_minimum(
     response: Response = client.post(
         url="/areas/test/cloud",
         json={
-            "type": "MultiPolygon",
-            "coordinates": [[[[0, 0], [20, 0], [20, 20], [0, 20], [0, 0]]]],
+            "view": {
+                "type": "MultiPolygon",
+                "coordinates": [[[[0, 0], [20, 0], [20, 20], [0, 20], [0, 0]]]],
+            }
         },
     )
 
     assert response.status_code == 422
+
+
+@pytest.mark.parametrize(
+    argnames=("packed_id", "expected_keys", "w_score"),
+    argvalues=[
+        # The pixel (2, 0) points west, so W comes first
+        (4, ["test-set:W", "test-set:R"], 0.9 * INVERSE_LENGTH),
+        # The pixel (0, 0) points east, so R comes first
+        (0, ["test-set:R", "test-set:W"], -1.1 * INVERSE_LENGTH),
+    ],
+)
+def test_pixel_info_lists_the_classes_by_their_probability_for_the_pixel(
+    client: TestClient, packed_id: int, expected_keys: list[str], w_score: float
+) -> None:
+    """Pixel info ranks the classes by the curves at the pixel's scores, for good."""
+    response: Response = client.get(
+        url="/areas/test/pixel-info",
+        params={"release": "v1", "packed_id": packed_id, "inverse_length_byte": 12},
+    )
+
+    # W's signature points west, so W's score is the pixel's length towards the west
+    expected_probabilities: dict[str, float] = {
+        "test-set:W": round(max(0.0, (w_score + 1) / 2), ndigits=3),
+        "test-set:R": 0.5,
+    }
+    assert response.json()["classes"] == [
+        {"key": key, "probability": expected_probabilities[key]}
+        for key in expected_keys
+    ]
+    assert response.headers["Cache-Control"] == IMMUTABLE_CACHE_CONTROL
+
+
+@pytest.mark.parametrize(
+    argnames=("url", "params", "expected_status"),
+    argvalues=[
+        ("/areas/other/pixel-info", {"release": "v1"}, 404),
+        ("/areas/test/pixel-info", {"release": "v0"}, 404),
+        # The stage-1 code 3 lies beyond the area's 3 stage-1 codes
+        ("/areas/test/pixel-info", {"release": "v1", "packed_id": 6}, 422),
+        ("/areas/test/pixel-info", {"release": "v1", "packed_id": NO_CODE_ID}, 422),
+        ("/areas/test/pixel-info", {"release": "v1", "inverse_length_byte": 256}, 422),
+    ],
+)
+def test_pixel_info_refuses_other_releases_and_pixels_without_codes_of_the_area(
+    client: TestClient,
+    url: str,
+    params: dict[str, str | int],
+    expected_status: int,
+) -> None:
+    """Pixel info answers only for the pinned release and the area's code pairs."""
+    response: Response = client.get(
+        url=url, params={"packed_id": 0, "inverse_length_byte": 12, **params}
+    )
+
+    assert response.status_code == expected_status
+
+
+def test_class_scores_rank_the_codes_by_the_class_signature_with_its_scaled_threshold(
+    client: TestClient,
+) -> None:
+    """A class's scores and threshold are stretched by the same scale, for good."""
+    response: Response = client.get(
+        url="/areas/test/classes/test-set:R", params={"release": "v1"}
+    )
+
+    # R's signature points north-east, so its scores reach only 1/√2 of the bounds and
+    # the search stretches them and the threshold 0.5 by √2
+    scores: np.ndarray = np.frombuffer(buffer=response.content, dtype=SCORE_DTYPE)
+    np.testing.assert_allclose(
+        actual=decode_scores(encoded_scores=scores[:3].tobytes(), score_bound=1.0),
+        desired=[1.0, 1.0, -1.0],
+        atol=1e-4,
+    )
+    np.testing.assert_allclose(
+        actual=decode_scores(encoded_scores=scores[3:].tobytes(), score_bound=0.1),
+        desired=[0.1, 0.1],
+        atol=1e-5,
+    )
+    assert float(response.headers[CLASS_THRESHOLD_HEADER]) == pytest.approx(
+        expected=0.5 * np.sqrt(2)
+    )
+    assert response.headers["Cache-Control"] == IMMUTABLE_CACHE_CONTROL
+
+
+@pytest.mark.parametrize(
+    argnames=("url", "release"),
+    argvalues=[
+        ("/areas/other/classes/test-set:R", "v1"),
+        ("/areas/test/classes/test-set:R", "v0"),
+        ("/areas/test/classes/test-set:X", "v1"),
+    ],
+)
+def test_class_scores_refuse_unknown_areas_releases_and_classes(
+    client: TestClient, url: str, release: str
+) -> None:
+    """Class scores exist only for the pinned release's classes."""
+    response: Response = client.get(url=url, params={"release": release})
+
+    assert response.status_code == 404

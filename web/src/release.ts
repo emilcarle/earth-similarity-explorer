@@ -27,7 +27,11 @@ export type ReleaseMetadata = {
   // A search's stage-1 and stage-2 scores lie between minus and plus these bounds
   stage1_score_bound: number;
   stage2_score_bound: number;
-  // Total size in bytes of the codebook file and the code tiles
+  // Alpha of the area's signature matrix, which only the API uses
+  signature_alpha: number;
+  // Pyramid level whose code tiles the API's code pixel counts come from
+  code_pixel_counts_level: number;
+  // Total size in bytes of the release's binary files and code tiles
   size_bytes: number;
 };
 
@@ -44,14 +48,62 @@ export function getReleaseUrl(area: string): string {
   );
 }
 
-/** Load an area's release metadata. */
-export async function fetchReleaseMetadata(
-  area: string,
-): Promise<ReleaseMetadata> {
-  const response = await fetch(`${getReleaseUrl(area)}/metadata.json`);
+/** A label set of a release, with the fields of labels.json that the page shows. */
+export type LabelSet = {
+  id: string;
+  // Short name, e.g. CORINE
+  name: string;
+  // Full name of the source, its producer and its address
+  source: string;
+  producer: string;
+  url: string;
+  license: string;
+  // The attribution the license asks for, and how the release changed the source
+  attribution: string;
+  changes: string;
+};
+
+/** A class of a release's label sets, with the fields of labels.json that the page shows. */
+export type LabelClass = {
+  // Key of the class, <label set>:<code>
+  key: string;
+  label_set: string;
+  name: string;
+};
+
+/** What labels.json says about an area's label sets and their classes. */
+export type ReleaseLabels = {
+  label_sets: LabelSet[];
+  classes: LabelClass[];
+};
+
+/** Load a JSON file of an area's release. */
+async function fetchReleaseJson<T>(area: string, file: string): Promise<T> {
+  const response = await fetch(`${getReleaseUrl(area)}/${file}`);
   // fetch only fails when the server can't be reached, so error statuses are checked here
   if (!response.ok) {
     throw new Error(`The release of ${area} answered ${response.status}`);
   }
   return response.json();
+}
+
+/** Load an area's release metadata. */
+export function fetchReleaseMetadata(area: string): Promise<ReleaseMetadata> {
+  return fetchReleaseJson(area, "metadata.json");
+}
+
+/** Load an area's label sets and their classes. */
+export function fetchReleaseLabels(area: string): Promise<ReleaseLabels> {
+  return fetchReleaseJson(area, "labels.json");
+}
+
+/** Return the name of each class by its key, followed by its label set's short name. */
+export function getClassNames(labels: ReleaseLabels): Map<string, string> {
+  const setNames = new Map(labels.label_sets.map((set) => [set.id, set.name]));
+  return new Map(
+    labels.classes.map((labelClass) => [
+      labelClass.key,
+      `${labelClass.name} (${setNames.get(labelClass.label_set)})`,
+    ]),
+  );
 }

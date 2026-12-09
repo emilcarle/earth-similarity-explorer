@@ -1,4 +1,4 @@
 /codes.tif
 /stage1_codes.parquet
 /stage2_codes.parquet
-/query_overlaps.parquet
+/area_statistics.npz

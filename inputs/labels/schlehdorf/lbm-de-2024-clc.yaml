@@ -1,80 +1,56 @@
+name: CORINE
 source: Digitales Landbedeckungsmodell fuer Deutschland, Stand 2024 (LBM-DE2024)
 producer: Bundesamt fuer Kartographie und Geodaesie (BKG)
 reference_year: 2024
 url: https://gdz.bkg.bund.de/index.php/default/digitale-geodaten/digitale-landschaftsmodelle/digitales-landbedeckungsmodell-deutschland-stand-2024-lbm-de.html
-download: https://daten.gdz.bkg.bund.de/produkte/dlm/lbm-de_2024/aktuell/lbm-de2024.utm32s.gpkg.zip
 license: CC BY 4.0
 attribution: '© BKG (2026) CC BY 4.0, Datenquellen: https://sgx.geodatenzentrum.de/web_public/gdz/datenquellen/datenquellen_lbm-de2024.pdf'
-changes: Clipped to the study area, reprojected to its UTM zone, attributes reduced to one class code
-minimum_mapping_unit_ha: 1
+changes: Clipped to the study area, reprojected to WGS 84 (EPSG:4326), attributes reduced to one class code
 source_crs: EPSG:25832 (ETRS89 / UTM zone 32N)
 file: lbm-de-2024-clc.gpkg
-crs: EPSG:32632
 class_column: code
 classes:
 - code: '111'
   name: Continuous urban fabric
-  area_ha: 3.0
 - code: '112'
   name: Discontinuous urban fabric
-  area_ha: 51.3
 - code: '121'
   name: Industrial or commercial units
-  area_ha: 10.1
 - code: '122'
   name: Road and rail networks and associated land
-  area_ha: 2.7
 - code: '133'
   name: Construction sites
-  area_ha: 0.8
 - code: '142'
   name: Sport and leisure facilities
-  area_ha: 14.8
 - code: '211'
   name: Non-irrigated arable land
-  area_ha: 11.0
 - code: '222'
   name: Fruit trees and berry plantations
-  area_ha: 2.0
 - code: '231'
   name: Pastures
-  area_ha: 787.1
 - code: '311'
   name: Broad-leaved forest
-  area_ha: 200.0
 - code: '312'
   name: Coniferous forest
-  area_ha: 318.3
 - code: '313'
   name: Mixed forest
-  area_ha: 753.8
 - code: '321'
   name: Natural grasslands
-  area_ha: 45.7
 - code: '322'
   name: Moors and heathland
-  area_ha: 79.4
 - code: '324'
   name: Transitional woodland-shrub
-  area_ha: 21.5
 - code: '331'
   name: Beaches, dunes, sands
-  area_ha: 2.7
 - code: '332'
   name: Bare rocks
-  area_ha: 1.1
 - code: '333'
   name: Sparsely vegetated areas
-  area_ha: 3.2
 - code: '411'
   name: Inland marshes
-  area_ha: 36.6
 - code: '412'
   name: Peat bogs
-  area_ha: 12.5
 - code: '511'
   name: Water courses
-  area_ha: 7.9
 - code: '512'
   name: Water bodies
-  area_ha: 175.7

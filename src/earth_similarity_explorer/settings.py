@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from numpy.typing import DTypeLike
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Fixed values are plain constants instead of Settings fields, so they are readable
@@ -29,34 +30,41 @@ EMBEDDINGS_DIR: Path = DATA_DIR / "embeddings"
 SAMPLES_DIR: Path = DATA_DIR / "samples"
 EVALUATION_PIXELS_FILE: str = "evaluation.parquet"
 POOL_FILE_PREFIX: str = "alpha_"
-# The benchmark stage writes the class queries with the raw search's answers, and the
-# class labels of the evaluation pixels
-BENCHMARK_DIR: Path = DATA_DIR / "benchmark"
-CLASS_QUERIES_FILE: str = "class_queries.parquet"
-CLASS_LABELS_FILE: str = "class_labels.parquet"
 # The training stage writes the table of all runs (a DVC plots file), every run's
-# k-means error at every iteration of both stages, every run's codebook named after the
-# run, and every run's answer to every class query
+# k-means error at every iteration of both stages, and every run's codebook named after
+# the run
 TRAINING_DIR: Path = DATA_DIR / "training"
 RUNS_FILE: str = "runs.csv"
 KMEANS_ERRORS_FILE: str = "kmeans_errors.csv"
 RUN_CODEBOOKS_DIR: str = "codebooks"
-CLASS_SCORES_FILE: str = "class_scores.parquet"
-# The assignment stage writes the winner's settings and scores (a DVC metrics file),
-# both searches' best-F1 thresholds per class query with the overlap of their retrieved
-# pixels, every pixel's two codes as a raster, and the winning codebook as one table per
-# stage whose row number is the code's ID
+# The assignment stage writes every pixel's two codes as a raster, the winning codebook
+# as one table per stage whose row number is the code's ID, and the area statistics
 CODEBOOK_DIR: Path = DATA_DIR / "codebook"
-METRICS_FILE: str = "metrics.json"
-QUERY_OVERLAPS_FILE: str = "query_overlaps.parquet"
 CODES_FILE: str = "codes.tif"
 STAGE1_CODES_FILE: str = "stage1_codes.parquet"
 STAGE2_CODES_FILE: str = "stage2_codes.parquet"
+AREA_STATISTICS_FILE: str = "area_statistics.npz"
+# The labels stage writes one row per class with its mean approximation, quality and
+# probability curve, and the class of each evaluation pixel in each label set
+LABELS_DIR: Path = DATA_DIR / "labels"
+CLASSES_FILE: str = "classes.parquet"
+EVALUATION_CLASSES_FILE: str = "evaluation_classes.parquet"
+# The evaluation stage writes the winner's settings and scores (a DVC metrics file), and
+# the scores of both searches for every class and similarity
+EVALUATION_DIR: Path = DATA_DIR / "evaluation"
+METRICS_FILE: str = "metrics.json"
+CLASS_SCORES_FILE: str = "class_scores.parquet"
 # The release stage writes the files that the API and the web page serve, in the layout
 # a published release keeps, with the code tiles in a subfolder
 RELEASE_DIR: Path = DATA_DIR / "release"
 RELEASE_METADATA_FILE: str = "metadata.json"
 CODEBOOK_BIN_FILE: str = "codebook.bin"
+AREA_STATISTICS_BIN_FILE: str = "area_statistics.bin"
+CODE_PIXEL_COUNTS_FILE: str = "code_pixel_counts.bin"
+RELEASE_LABELS_FILE: str = "labels.json"
+CLASS_MEANS_BIN_FILE: str = "class_means.bin"
+LABELLED_PIXELS_FILE: str = "labelled_pixels.bin"
+LABELLED_PIXEL_CLASSES_FILE: str = "labelled_pixel_classes.bin"
 CODE_TILES_DIR: str = "codes"
 
 
@@ -109,6 +117,38 @@ CODES_GEOTIFF_OPTIONS: dict[str, str | int | bool] = {
 # 64 float32 values in little-endian byte order (the order a browser's Float32Array
 # reads)
 CODEBOOK_DTYPE: str = "<f4"
+# The release's area statistics file holds the area's mean and then its covariance row
+# by row as little-endian float64, since the API inverts the covariance and only the API
+# reads the file
+AREA_STATISTICS_DTYPE: str = "<f8"
+# The release's class means file holds each class's mean approximation as 64 float32
+# values in little-endian byte order, one class after the other in class ID order
+CLASS_MEANS_DTYPE: str = "<f4"
+# The release's code pixel counts file holds one record of 9 bytes per combination of
+# packed ID and inverse length byte, with the number of the area's pixels that have it
+# (as a numpy dtype of named fields in lists, which DVC reads back unchanged)
+CODE_PIXEL_COUNTS_DTYPE: DTypeLike = {
+    "names": ["packed_id", "inverse_length_byte", "pixel_count"],
+    "formats": ["<u4", "u1", "<u4"],
+}
+# The release's labelled pixels file holds one record of 5 bytes per labelled pixel,
+# with its packed ID and inverse length byte as a code tile holds them (as a numpy dtype
+# of named fields in lists, which DVC reads back unchanged)
+LABELLED_PIXELS_DTYPE: DTypeLike = {
+    "names": ["packed_id", "inverse_length_byte"],
+    "formats": ["<u4", "u1"],
+}
+# The release's labelled pixel classes file holds each labelled pixel's class ID in
+# every label set as little-endian int16, one row per pixel in the order of the
+# labelled pixels file and one column per label set in the order of the labels file
+LABELLED_PIXEL_CLASSES_DTYPE: str = "<i2"
+# The release keeps this many evaluation pixels as labelled pixels, which place each
+# class on the slider as well as all evaluation pixels do
+LABELLED_PIXELS_COUNT: int = 50_000
+# The release counts the area's pixels at the finest pyramid level whose tiles hold at
+# most this many pixels, which keeps the counts' accuracy and the API's memory and
+# startup time the same for areas of every size
+CODE_PIXEL_COUNTS_MAX_TILE_PIXELS: int = 20_000_000
 # Code tiles are square RGBA PNGs of this many pixels, named <col>_<row>.png after their
 # place in the code raster
 CODE_TILE_SIZE_PX: int = 500
@@ -121,12 +161,13 @@ INVERSE_LENGTH_BYTE_MAX: int = 255
 # Longest area name an area config may give, since the web page shows it
 AREA_NAME_MAX_LENGTH: int = 100
 # Seeds of the stages that draw at random, so a rerun gives the same outputs. Sampling
-# draws the evaluation pixels, the pilot, the scan codes and the sample pools, the
-# benchmark draws the queries, and training trains k-means and draws the bootstrap
-# resamples.
+# draws the evaluation pixels, the pilot, the scan codes and the sample pools. Training
+# trains k-means, evaluation draws the bootstrap resamples of the classes, and release
+# draws the labelled pixels.
 SAMPLING_SEED: int = 0
-BENCHMARK_SEED: int = 0
 TRAINING_SEED: int = 0
+EVALUATION_SEED: int = 0
+RELEASE_SEED: int = 0
 # Smallest rarity in the sample weight rarity^alpha, so a pixel identical to its scan
 # code (rarity 0) can still be drawn
 MIN_RARITY: float = 1e-4
@@ -140,14 +181,24 @@ HNSW_SEARCH_CANDIDATES: int = 64
 # A pixel tries this many of its most similar stage-1 codes, each with its best stage-2
 # code, and keeps the pair whose approximation is most similar to it
 STAGE1_CANDIDATES: int = 8
+# The area statistics add up the approximations of this many code pairs at a time, which
+# takes about 0.5 GB as float64
+AREA_STATISTICS_CHUNK_PAIRS: int = 1_000_000
+# A pixel that no class of a label set covers gets this class, which is also how pandas
+# marks a code that a class list lacks
+NO_CLASS: int = -1
+# The labels stage keeps a class only if at least this many evaluation pixels belong to
+# it, since fewer can't measure its quality or its probability curve
+MIN_CLASS_EVALUATION_PIXELS: int = 100
 
 
 # SEARCH API
 # The API sends binary responses in little-endian byte order (the order a browser's
-# typed arrays read), scores as 16-bit integers, cloud positions as 16-bit floats, and
-# the slider's thresholds and shares as 32-bit floats
+# typed arrays read), scores as 16-bit integers, and cloud positions and the slider's
+# thresholds and shares as 32-bit floats. Cloud positions need 32 bits, since they carry
+# no centre and a query's axis stretches them far beyond ±1.
 SCORE_DTYPE: str = "<u2"
-POSITION_DTYPE: str = "<f2"
+POSITION_DTYPE: str = "<f4"
 SLIDER_DTYPE: str = "<f4"
 # The API refuses a request body above this many bytes before reading it on
 SELECTION_MAX_BODY_BYTES: int = 1_000_000
@@ -159,6 +210,10 @@ SITE_ORIGIN: str = "https://emilcarle.github.io"
 # read more coarsely instead of refused
 SELECTION_MAX_PIXELS: int = 1_000_000
 SELECTION_MAX_TILES: int = 30
+# A selection whose mean lies closer than this to the area's mean has no direction, and
+# the API refuses it. By chance alone the mean of SELECTION_MAX_PIXELS random pixels
+# lies about 0.0007 from the area's mean
+SIGNATURE_MIN_DIFFERENCE: float = 0.003
 # The API reads at most this many code tiles side by side, since a tile in a bucket
 # waits tens of milliseconds for its first byte
 TILE_READ_WORKERS: int = 16
@@ -172,30 +227,19 @@ CLOUD_MIN_PAIRS: int = 20
 # A cloud is scaled so that this percentile of the selected pixels' coordinates lies
 # within ±1, so a few outliers don't squeeze the rest of the cloud together
 CLOUD_RADIUS_PERCENTILE: float = 99.9
-# The slider counts the area's pixels at the finest pyramid level whose tiles hold at
-# most this many pixels, which keeps its accuracy, memory and startup time the same for
-# areas of every size
-SLIDER_MAX_TILE_PIXELS: int = 20_000_000
+# A class gets a mark on the slider when the search's best F1 for the class beats the F1
+# of lighting as many labelled pixels at random by at least this much. Lighting at
+# random already gives a large class a high F1.
+CLASS_MARK_MIN_GAIN: float = 0.25
 # The slider's thresholds come from a histogram of the area's similarities with this
 # many bins
 SLIDER_HISTOGRAM_BINS: int = 65_536
-# Natural breaks are found in the histogram merged into this many bins, which must
-# divide SLIDER_HISTOGRAM_BINS
-SLIDER_BREAK_BINS: int = 256
-# A valley is a break when it lies at least this many factors of ten below the lower of
-# the two peaks beside it, in counts smoothed with a Gaussian of this many bins
-SLIDER_VALLEY_MIN_DEPTH: float = 0.15
-SLIDER_VALLEY_SMOOTHING_BINS: float = 2.0
-# A bend is a break when the curvature of the counts reaches this many factors of ten
-# per bin squared, in counts smoothed wider than for valleys since the few most similar
-# pixels make them wobble
-SLIDER_BEND_MIN_CURVATURE: float = 0.002
-SLIDER_BEND_SMOOTHING_BINS: float = 5.0
-# Breaks with more than this share of the area above them are left out, since they only
-# separate the pixels least like the query from the rest
-SLIDER_BREAK_MAX_SHARE: float = 0.5
-# Breaks lie at least this many slider positions apart, so their marks stay apart
-SLIDER_BREAK_MIN_GAP: int = 10
+# The information on a pixel lists this many of its most probable classes
+PIXEL_INFO_CLASS_COUNT: int = 10
+# An answer to a GET whose URL names the release never changes, since a published
+# release never changes. Browsers and CloudFront may keep it for a year without asking
+# again.
+IMMUTABLE_CACHE_CONTROL: str = "public, max-age=31536000, immutable"
 
 
 # VALUES SHARED WITH THE WEB PAGE
@@ -218,21 +262,30 @@ SCORE_LEVEL_MAX: int = SHARED_SETTINGS["SCORE_LEVEL_MAX"]
 # drawing.
 SELECTION_MAX_POLYGONS: int = SHARED_SETTINGS["SELECTION_MAX_POLYGONS"]
 SELECTION_MAX_VERTICES: int = SHARED_SETTINGS["SELECTION_MAX_VERTICES"]
+# A selection holds at most this many clicked cells, so merging them stays within a few
+# tenths of a second. It holds at most this many similar parts and class parts
+# together, since each of them is a search over the area's code pixel counts.
+SELECTION_MAX_CELLS: int = SHARED_SETTINGS["SELECTION_MAX_CELLS"]
+SELECTION_MAX_HIGHLIGHTS: int = SHARED_SETTINGS["SELECTION_MAX_HIGHLIGHTS"]
 # The slider's positions stand for shares of the area on a log scale, from the whole
 # area down to SLIDER_MIN_SHARE in SLIDER_STEPS_PER_DECADE steps per factor of ten. The
 # API sends one threshold per position and the page picks them by position.
 SLIDER_MIN_SHARE: float = SHARED_SETTINGS["SLIDER_MIN_SHARE"]
 SLIDER_STEPS_PER_DECADE: int = SHARED_SETTINGS["SLIDER_STEPS_PER_DECADE"]
-# Response headers that name the pyramid level a selection was read at, the slider
-# positions of a search's natural breaks, the query of a search, and the share of a
-# selection's variance along each of its cloud's three axes (the last three separated
+# Response headers that name the pyramid level a selection was read at, the class marks
+# of a search, the query of a search, the threshold of a class's own search, the share
+# of a selection's variance along each of its cloud's three axes, the cloud's centre
+# along them, and the page's similarity per unit along a query's axis (lists separated
 # by commas)
 SELECTION_LEVEL_HEADER: str = SHARED_SETTINGS["SELECTION_LEVEL_HEADER"]
-SLIDER_BREAKS_HEADER: str = SHARED_SETTINGS["SLIDER_BREAKS_HEADER"]
+SLIDER_MARKS_HEADER: str = SHARED_SETTINGS["SLIDER_MARKS_HEADER"]
 QUERY_HEADER: str = SHARED_SETTINGS["QUERY_HEADER"]
+CLASS_THRESHOLD_HEADER: str = SHARED_SETTINGS["CLASS_THRESHOLD_HEADER"]
 CLOUD_EXPLAINED_VARIANCE_HEADER: str = SHARED_SETTINGS[
     "CLOUD_EXPLAINED_VARIANCE_HEADER"
 ]
+CLOUD_CENTRE_HEADER: str = SHARED_SETTINGS["CLOUD_CENTRE_HEADER"]
+CLOUD_SIMILARITY_UNIT_HEADER: str = SHARED_SETTINGS["CLOUD_SIMILARITY_UNIT_HEADER"]
 # Request header in which the page sends the SHA-256 of a request body. CloudFront signs
 # its requests to the function, and the signature covers the body only through this
 # header.

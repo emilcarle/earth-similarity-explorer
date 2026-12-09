@@ -14,9 +14,7 @@ VALID_CONFIG: dict[str, object] = {
     "name": "Test area",
     "year": 2024,
     "boundary": "inputs/boundaries/test-area/boundary.geojson",
-    "evaluation_classes": {
-        "solar parks": "inputs/evaluation_classes/test-area/solar-parks.geojson"
-    },
+    "labels": ["inputs/labels/test-area/land-cover.yaml"],
 }
 
 
@@ -46,6 +44,7 @@ def test_valid_config_loads(tmp_path: Path) -> None:
     assert config.id == "test-area"
     assert config.year == 2024
     assert config.boundary == Path("inputs/boundaries/test-area/boundary.geojson")
+    assert config.labels == [Path("inputs/labels/test-area/land-cover.yaml")]
 
 
 @pytest.mark.parametrize(
@@ -55,8 +54,6 @@ def test_valid_config_loads(tmp_path: Path) -> None:
         ("year", LAST_EMBEDDING_YEAR + 1),
         ("year", "2024"),
         ("yaer", 2024),
-        ("evaluation_classes", {}),
-        ("evaluation_classes", {"Solar_Parks": "solar-parks.geojson"}),
         # Every area shares one export tile grid
         ("overrides", {"export": {"tile_size_m": 10000}}),
     ],
@@ -65,8 +62,6 @@ def test_valid_config_loads(tmp_path: Path) -> None:
         "year-out-of-range",
         "year-as-string",
         "unknown-key",
-        "no-classes",
-        "class-name-format",
         "override-of-shared-section",
     ],
 )

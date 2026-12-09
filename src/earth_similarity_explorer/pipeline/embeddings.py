@@ -2,7 +2,8 @@
 
 read_tile reads the stored values of a tile. decode_tile turns the tile's pixels inside
 the area into unit vectors. extract_pixels reads single pixels from all tiles by their
-pixel IDs.
+pixel IDs. find_polygon_ids finds the polygon over each pixel. get_tile_window finds
+where a tile lies in a raster of the whole area.
 
 Terms:
     export tile: A square of the area's embeddings that Earth Engine exports as one
@@ -24,10 +25,14 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+from rasterio.features import rasterize
 from rasterio.merge import merge
+from rasterio.windows import Window
+from shapely.geometry.base import BaseGeometry
 
 from earth_similarity_explorer.settings import (
     EMBEDDING_BANDS,
+    EMBEDDING_PIXEL_SIZE_M,
     EMBEDDINGS_DIR,
     EXPORT_INT8_NODATA,
     EXPORT_INT8_SCALE,
@@ -157,6 +162,62 @@ def get_pixel_offsets(tile_dirs: list[Path]) -> np.ndarray:
     # Add up the counts from 0, so each tile starts where the one before ends
     # (counts [3, 2, 4] give [0, 3, 5, 9])
     return np.concatenate([[0], np.cumsum(a=counts)])
+
+
+def get_tile_window(
+    area_transform: Any, tile_transform: Any, tile_shape: tuple[int, int]
+) -> Window:
+    """Find the window of a raster of the whole area that an export tile covers.
+
+    Args:
+        area_transform: Transform of the raster of the whole area (rasterio Affine).
+        tile_transform: Transform of the tile (rasterio Affine).
+        tile_shape: Rows and columns of the tile.
+
+    Returns:
+        The tile's window in the raster of the whole area (rasterio Window).
+    """
+    # Offset of the tile's north-west corner from the raster's (in pixels)
+    row: int = round((area_transform.f - tile_transform.f) / EMBEDDING_PIXEL_SIZE_M)
+    col: int = round((tile_transform.c - area_transform.c) / EMBEDDING_PIXEL_SIZE_M)
+    return Window.from_slices(
+        rows=(row, row + tile_shape[0]), cols=(col, col + tile_shape[1])
+    )
+
+
+def find_polygon_ids(polygons: list[BaseGeometry], tile_dirs: list[Path]) -> np.ndarray:
+    """Find the polygon that covers the centre of each pixel inside the area.
+
+    A pixel outside every polygon gets -1. Where polygons overlap, the later polygon
+    wins.
+
+    Args:
+        polygons: Polygons in the area's UTM zone (list of shapely geometries).
+        tile_dirs: Folders of the area's export tiles from list_tile_dirs (list of
+            Paths).
+
+    Returns:
+        Polygon ID of every pixel inside the area (int32 array, pixels).
+    """
+    # Pair each polygon with its ID
+    shapes: list[tuple[BaseGeometry, int]] = [
+        (polygon, polygon_id) for polygon_id, polygon in enumerate(polygons)
+    ]
+    tile_polygon_ids: list[np.ndarray] = []
+    for tile_dir in tile_dirs:
+        # Read the first band alone, which is enough to find the pixels inside the area
+        stored, transform = read_tile(tile_dir=tile_dir, indexes=[1])
+        # Burn each polygon's ID into the pixels whose centre it covers, -1 elsewhere
+        burned: np.ndarray = rasterize(
+            shapes=shapes,
+            out_shape=stored.shape[1:],
+            transform=transform,
+            fill=-1,
+            dtype="int32",
+        )
+        # Keep the pixels inside the area, read row by row as the pixel IDs count
+        tile_polygon_ids.append(burned[get_inside_mask(stored=stored)])
+    return np.concatenate(tile_polygon_ids)
 
 
 def extract_pixels(

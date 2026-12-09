@@ -32,9 +32,11 @@ sweep:
 
 # Evaluation
 evaluation:
-  max_queries_per_class: 300                       # Most queries per class
-  max_queries_per_polygon: 3                       # Most queries from one polygon
   band_percentiles: [0, 50, 90, 99, 99.9, 100]     # Edges of the rarity bands as percentiles of the evaluation pixels' rarity
-  score_bins: 16384                                # Bins of the scores from -1 to 1, so tied codebook scores share a bin
-  bootstrap_resamples: 1000                        # Resamples of the queries for the confidence intervals
-  confidence: 0.95                                 # Level of the confidence intervals
+  signature_alphas: [0, 0.001, 0.003, 0.01, 0.03]  # Alphas of the signature that the class searches are compared at
+  bootstrap_resamples: 1000                        # Resamples of the classes for the confidence interval of C
+  confidence: 0.95                                 # Level of the confidence interval of C
+
+# Search
+signature:
+  alpha: 0.003  # Share of the mean band variance that is added to every band's variance before the covariance is inverted

@@ -2,9 +2,10 @@ import { expect, test } from "vitest";
 import { readCloudResult, readSearchResult } from "../src/api";
 import type { ReleaseMetadata } from "../src/release";
 import {
+  CLOUD_CENTRE_HEADER,
   CLOUD_EXPLAINED_VARIANCE_HEADER,
-  SELECTION_LEVEL_HEADER,
-  SLIDER_BREAKS_HEADER,
+  CLOUD_SIMILARITY_UNIT_HEADER,
+  SLIDER_MARKS_HEADER,
   SLIDER_SHARE_POSITIONS,
 } from "../src/settings";
 
@@ -44,38 +45,50 @@ test("a search response splits into each stage's scores and the slider's thresho
 });
 
 test.each([
-  ["63,169", [63, 169]],
-  ["", []],
+  [
+    '[{"key":"water","position":63,"f1":0.912}]',
+    [{ key: "water", position: 63, f1: 0.912 }],
+  ],
+  ["[]", []],
 ])(
-  "the natural breaks %j are read from the response's header as %j",
-  async (header, breaks) => {
+  "the class marks %s are read from the response's header as %j",
+  async (header, marks) => {
     const response = new Response(buildBody(), {
-      headers: { [SLIDER_BREAKS_HEADER]: header },
+      headers: { [SLIDER_MARKS_HEADER]: header },
     });
 
     const result = await readSearchResult(response, release);
 
-    expect(result.slider.breaks).toEqual(breaks);
+    expect(result.slider.marks).toEqual(marks);
   },
 );
 
-test("a cloud response gives three positions per code, its explained variance and the level read", async () => {
-  // Three half floats for each of the 3 stage-1 and 2 stage-2 codes, as raw bits
-  const positions = Uint16Array.from({ length: 15 }, (_, i) => i);
-  const response = new Response(positions, {
-    headers: {
+test.each([
+  ["with a query", "0.5", 0.5],
+  ["without a query", null, null],
+])(
+  "a cloud response %s gives three positions per code, its centre, explained variance and similarity unit",
+  async (_, unitHeader, similarityUnit) => {
+    // Three float32 positions for each of the 3 stage-1 and 2 stage-2 codes
+    const positions = Float32Array.from({ length: 15 }, (_, i) => i / 4);
+    const headers: Record<string, string> = {
+      [CLOUD_CENTRE_HEADER]: "0.25,-0.5,0",
       [CLOUD_EXPLAINED_VARIANCE_HEADER]: "0.2998,0.1355,0.0989",
-      [SELECTION_LEVEL_HEADER]: "2",
-    },
-  });
+    };
+    if (unitHeader !== null) {
+      headers[CLOUD_SIMILARITY_UNIT_HEADER] = unitHeader;
+    }
+    const response = new Response(positions, { headers });
 
-  const result = await readCloudResult(response, release);
+    const result = await readCloudResult(response, release);
 
-  expect([...result.positions]).toEqual([...positions]);
-  expect(result.explainedVariance).toEqual([0.2998, 0.1355, 0.0989]);
-  expect(result.level).toBe(2);
-  // An answer for another number of codes is refused
-  await expect(
-    readCloudResult(new Response(positions.subarray(3)), release),
-  ).rejects.toThrow();
-});
+    expect([...result.positions]).toEqual([...positions]);
+    expect(result.centre).toEqual([0.25, -0.5, 0]);
+    expect(result.explainedVariance).toEqual([0.2998, 0.1355, 0.0989]);
+    expect(result.similarityUnit).toBe(similarityUnit);
+    // An answer for another number of codes is refused
+    await expect(
+      readCloudResult(new Response(positions.subarray(3)), release),
+    ).rejects.toThrow();
+  },
+);

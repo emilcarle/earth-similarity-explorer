@@ -2,7 +2,7 @@
 
 import argparse
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Any
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
@@ -43,7 +43,7 @@ class ParamOverrides(BaseModel):
 class AreaConfig(BaseModel):
     """The definition of a study area read from its YAML config.
 
-    The paths of the boundary and the class files are relative to the project root. This
+    The paths of the boundary and the label sets are relative to the project root. This
     class does not check whether the files exist.
 
     Attributes:
@@ -51,8 +51,7 @@ class AreaConfig(BaseModel):
         name: The area's name of 1 to AREA_NAME_MAX_LENGTH characters.
         year: Year of the embeddings from FIRST_EMBEDDING_YEAR to LAST_EMBEDDING_YEAR.
         boundary: GeoJSON file of the area's boundary.
-        evaluation_classes: GeoJSON file of the OSM polygons of each evaluation class
-            (dict from class name in lowercase words to Path, at least one class).
+        labels: YAML files of the area's label sets (list of Paths).
         overrides: Values of params.yaml that differ for this area (ParamOverrides).
     """
 
@@ -62,9 +61,7 @@ class AreaConfig(BaseModel):
     name: str = Field(min_length=1, max_length=AREA_NAME_MAX_LENGTH)
     year: int = Field(strict=True, ge=FIRST_EMBEDDING_YEAR, le=LAST_EMBEDDING_YEAR)
     boundary: Path
-    evaluation_classes: dict[
-        Annotated[str, Field(pattern=r"^[a-z]+( [a-z]+)*$")], Path
-    ] = Field(min_length=1)
+    labels: list[Path] = []
     overrides: ParamOverrides = ParamOverrides()
 
 

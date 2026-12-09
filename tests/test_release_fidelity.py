@@ -5,21 +5,23 @@ the release through the search API (api.app). They are skipped where the release
 hasn't been built.
 """
 
-import json
 from collections.abc import Iterator
 from dataclasses import dataclass
 
 import numpy as np
+import pandas as pd
 import pytest
+import rasterio
 import shapely
 from fastapi.testclient import TestClient
 from httpx import Response
 from obstore.store import LocalStore
+from scipy.stats import spearmanr
 
 from earth_similarity_explorer.api import app as app_module
 from earth_similarity_explorer.api.app import LoadedArea, app, load_area
 from earth_similarity_explorer.api.search import decode_scores
-from earth_similarity_explorer.api.slider_thresholds import (
+from earth_similarity_explorer.api.thresholds import (
     PixelCounts,
     get_combination_similarities,
 )
@@ -28,27 +30,42 @@ from earth_similarity_explorer.api.tiles import (
     read_code_tiles,
     split_code_ids,
 )
-from earth_similarity_explorer.pipeline.codebook import Codebook
+from earth_similarity_explorer.pipeline.codebook import Codebook, get_pixel_errors
 from earth_similarity_explorer.pipeline.embeddings import (
     decode_tile,
+    find_polygon_ids,
     get_inside_mask,
     list_tile_dirs,
     read_tile,
 )
-from earth_similarity_explorer.pipeline.stages.assignment import get_pixel_errors
-from earth_similarity_explorer.pipeline.stages.benchmark import find_polygon_ids
 from earth_similarity_explorer.pipeline.stages.release import get_inverse_lengths
 from earth_similarity_explorer.settings import (
+    CLASS_MEANS_BIN_FILE,
+    CLASS_MEANS_DTYPE,
+    CLASSES_FILE,
+    CLOUD_CENTRE_HEADER,
+    CLOUD_SIMILARITY_UNIT_HEADER,
     CODEBOOK_DIR,
+    CODES_FILE,
     EMBEDDING_BANDS,
     INVERSE_LENGTH_BYTE_MAX,
-    METRICS_FILE,
+    LABELS_DIR,
     NO_CODE_ID,
+    POSITION_DTYPE,
+    QUERY_HEADER,
     RELEASE_DIR,
+    RELEASE_LABELS_FILE,
     RELEASE_METADATA_FILE,
     SCORE_DTYPE,
+    SELECTION_LEVEL_HEADER,
+    STAGE1_CODES_FILE,
+    STAGE2_CODES_FILE,
 )
-from earth_similarity_explorer.shared import ReleaseMetadata
+from earth_similarity_explorer.shared import (
+    ReleaseLabels,
+    ReleaseMetadata,
+    get_signature,
+)
 
 AREA_ID: str = "schlehdorf"
 
@@ -112,18 +129,38 @@ def get_pixel_scores(
     )
 
 
-def get_raw_scores(pixels: AreaPixels, query_vector: np.ndarray) -> np.ndarray:
-    """Return each pixel's cosine similarity to a query without the codebook.
+def get_unit_approximations(loaded: LoadedArea, pixels: AreaPixels) -> np.ndarray:
+    """Return each pixel's unit approximation as the release's code tiles give it.
+
+    The approximation's length comes from the pixel's inverse length byte, as the API
+    and the web page read it.
 
     Args:
+        loaded: The fixture's release (LoadedArea).
         pixels: Every pixel of the area (AreaPixels).
-        query_vector: Vector of any length that the pixels are compared with (float
-            array, 64).
 
     Returns:
-        Cosine similarity of each pixel to the query (float array, pixels).
+        Unit approximation of each pixel (float64 array, pixels × 64).
     """
-    return pixels.vectors @ (query_vector / np.linalg.norm(x=query_vector))
+    approximations: np.ndarray = (
+        loaded.stage1_means[pixels.codes.stage1_codes]
+        + loaded.stage2_codes[pixels.codes.stage2_codes]
+    ).astype(np.float64)
+    return approximations * pixels.codes.inverse_lengths[:, None]
+
+
+def read_query(response: Response) -> np.ndarray:
+    """Read the query of a search from its response's header QUERY_HEADER.
+
+    Args:
+        response: Search response of the API (Response).
+
+    Returns:
+        The search's query (float64 array, 64).
+    """
+    return np.array(
+        object=[float(value) for value in response.headers[QUERY_HEADER].split(",")]
+    )
 
 
 # FIXTURES
@@ -261,14 +298,52 @@ def test_release_approximates_the_pixels(approximation_errors: np.ndarray) -> No
     assert approximation_errors.mean() <= 0.02
 
 
-def test_release_holds_the_measured_codebook(approximation_errors: np.ndarray) -> None:
-    """The release's approximation error is the one the assignment stage measured."""
-    metrics: dict[str, float] = json.loads(
-        s=(CODEBOOK_DIR / AREA_ID / METRICS_FILE).read_text(encoding="utf-8")
+def test_release_holds_the_assigned_codebook(
+    pixels: AreaPixels, approximation_errors: np.ndarray
+) -> None:
+    """The release approximates each pixel as the assignment stage's codes do."""
+    # Read each pixel's codes from the code raster and the codebook from the code
+    # tables, as the assignment stage wrote them
+    with rasterio.open(fp=CODEBOOK_DIR / AREA_ID / CODES_FILE) as source:
+        codes: np.ndarray = source.read()
+    assigned_errors: np.ndarray = get_pixel_errors(
+        vectors=pixels.vectors,
+        stage1_ids=codes[0][pixels.rows, pixels.cols],
+        stage2_ids=codes[1][pixels.rows, pixels.cols],
+        codebook=Codebook(
+            stage1_codes=np.empty(shape=(0, len(EMBEDDING_BANDS))),
+            stage1_means=pd.read_parquet(
+                path=CODEBOOK_DIR / AREA_ID / STAGE1_CODES_FILE, columns=EMBEDDING_BANDS
+            ).to_numpy(),
+            stage2_codes=pd.read_parquet(
+                path=CODEBOOK_DIR / AREA_ID / STAGE2_CODES_FILE, columns=EMBEDDING_BANDS
+            ).to_numpy(),
+        ),
     )
 
-    assert approximation_errors.mean() == pytest.approx(
-        expected=metrics["approximation_error_all_pixels"], abs=1e-4
+    np.testing.assert_allclose(actual=approximation_errors, desired=assigned_errors)
+
+
+def test_class_means_follow_the_classes_of_the_labels_file() -> None:
+    """Each row of the class means file is the labels stage's mean of the same class."""
+    labels: ReleaseLabels = ReleaseLabels.model_validate_json(
+        json_data=(RELEASE_DIR / AREA_ID / RELEASE_LABELS_FILE).read_text(
+            encoding="utf-8"
+        )
+    )
+    class_means: np.ndarray = np.fromfile(
+        file=RELEASE_DIR / AREA_ID / CLASS_MEANS_BIN_FILE, dtype=CLASS_MEANS_DTYPE
+    ).reshape(-1, len(EMBEDDING_BANDS))
+    classes: pd.DataFrame = pd.read_parquet(path=LABELS_DIR / AREA_ID / CLASSES_FILE)
+
+    # The labels file names the class table's classes in the same order
+    assert [label_class.key for label_class in labels.classes] == [
+        f"{label_set}:{code}"
+        for label_set, code in zip(classes["label_set"], classes["code"], strict=True)
+    ]
+    # The file stores the means as float32
+    np.testing.assert_allclose(
+        actual=class_means, desired=classes[EMBEDDING_BANDS].to_numpy(), atol=1e-7
     )
 
 
@@ -288,48 +363,77 @@ def test_inverse_length_byte_matches_the_approximation(
     assert differences.max() <= byte_step / 2 + 1e-6
 
 
-def test_click_scores_follow_the_raw_similarity(
+def test_code_pixel_counts_count_the_pixels_of_their_level(loaded: LoadedArea) -> None:
+    """The API's code pixel counts are those of the code tiles at their level."""
+    metadata: ReleaseMetadata = loaded.metadata
+    level: int = metadata.code_pixel_counts_level
+    # Keep the packed ID and the inverse length byte of each pixel inside the area
+    tile_ids: list[np.ndarray] = []
+    tile_bytes: list[np.ndarray] = []
+    for packed_ids, inverse_length_bytes in read_code_tiles(
+        release=loaded.release, level=level, tiles=metadata.tiles[level]
+    ):
+        is_in_area: np.ndarray = packed_ids != NO_CODE_ID
+        tile_ids.append(packed_ids[is_in_area])
+        tile_bytes.append(inverse_length_bytes[is_in_area])
+    # Count the pixels of each different packed ID and byte, sorted by ID and then byte
+    combinations, pixel_counts = np.unique(
+        ar=np.stack(arrays=[np.concatenate(tile_ids), np.concatenate(tile_bytes)]),
+        axis=1,
+        return_counts=True,
+    )
+    stage1_codes, stage2_codes = split_code_ids(
+        packed_ids=combinations[0], stage2_bits=metadata.stage2_bits
+    )
+
+    np.testing.assert_array_equal(
+        actual=loaded.combinations.stage1_codes, desired=stage1_codes
+    )
+    np.testing.assert_array_equal(
+        actual=loaded.combinations.stage2_codes, desired=stage2_codes
+    )
+    np.testing.assert_array_equal(
+        actual=loaded.combinations.inverse_lengths,
+        desired=decode_inverse_lengths(
+            inverse_length_bytes=combinations[1], metadata=metadata
+        ),
+    )
+    np.testing.assert_array_equal(
+        actual=loaded.combinations.pixel_counts, desired=pixel_counts
+    )
+
+
+def test_click_scores_follow_the_codebook(
     client: TestClient, loaded: LoadedArea, pixels: AreaPixels
 ) -> None:
-    """Over ten clicks, scores lie on average within 0.06 of the raw similarity."""
+    """Over ten clicks, scores rank the pixels as their unit approximations do."""
     clicked: np.ndarray = np.random.default_rng(seed=0).choice(
         a=len(pixels.vectors), size=10, replace=False
     )
-    # Each clicked pixel's square in UTM metres, as the web page sends a click
-    metadata: ReleaseMetadata = loaded.metadata
-    squares: np.ndarray = shapely.box(
-        xmin=metadata.west + pixels.cols[clicked] * metadata.pixel_size_m,
-        ymin=metadata.north - (pixels.rows[clicked] + 1) * metadata.pixel_size_m,
-        xmax=metadata.west + (pixels.cols[clicked] + 1) * metadata.pixel_size_m,
-        ymax=metadata.north - pixels.rows[clicked] * metadata.pixel_size_m,
-    )
+    approximations: np.ndarray = get_unit_approximations(loaded=loaded, pixels=pixels)
 
-    mean_differences: list[float] = []
-    for square, pixel in zip(squares, clicked, strict=True):
+    rank_correlations: list[float] = []
+    # Send each clicked pixel as a cell at level 0, as the web page sends a click
+    for col, row in zip(pixels.cols[clicked], pixels.rows[clicked], strict=True):
         response: Response = client.post(
             url=f"/areas/{AREA_ID}/similar",
-            json={
-                "type": "MultiPolygon",
-                "coordinates": [[list(square.exterior.coords)]],
-            },
+            json={"cells": [[0, int(col), int(row)]]},
         )
         api_scores: np.ndarray = get_pixel_scores(
             response=response, metadata=loaded.metadata, pixels=pixels
         )
-        raw_scores: np.ndarray = get_raw_scores(
-            pixels=pixels, query_vector=pixels.vectors[pixel]
-        )
-        mean_differences.append(float(np.mean(np.abs(api_scores - raw_scores))))
+        exact_scores: np.ndarray = approximations @ read_query(response=response)
+        rank_correlations.append(float(spearmanr(a=api_scores, b=exact_scores)[0]))
 
-    # Averaged over the clicks, since a click on a poorly approximated pixel shifts all
-    # of its scores
-    assert np.mean(mean_differences) <= 0.06, mean_differences
+    # The score levels and the inverse length byte only swap pixels of nearly equal
+    # scores
+    assert min(rank_correlations) >= 0.999, rank_correlations
 
 
-def test_selection_scores_follow_the_raw_similarity(
+def test_selection_query_is_the_signature_of_its_pixels(
     client: TestClient, loaded: LoadedArea, pixels: AreaPixels
 ) -> None:
-    """Selection scores of a km² lie on average within 0.06 of the raw similarity."""
+    """A km² selection is scored by the signature of its pixels' mean."""
     # A square on the shore of Kochelsee in UTM metres, whose edges fall between pixel
     # centres
     square: shapely.Polygon = shapely.box(
@@ -344,15 +448,93 @@ def test_selection_scores_follow_the_raw_similarity(
     response: Response = client.post(
         url=f"/areas/{AREA_ID}/similar",
         json={
-            "type": "MultiPolygon",
-            "coordinates": [[list(square.exterior.coords)]],
+            "polygons": {
+                "type": "MultiPolygon",
+                "coordinates": [[list(square.exterior.coords)]],
+            }
         },
     )
+    approximations: np.ndarray = get_unit_approximations(loaded=loaded, pixels=pixels)
     api_scores: np.ndarray = get_pixel_scores(
         response=response, metadata=loaded.metadata, pixels=pixels
     )
-    raw_scores: np.ndarray = get_raw_scores(
-        pixels=pixels, query_vector=pixels.vectors[is_selected].mean(axis=0)
+
+    # The query is the signature of the selected pixels' mean. The test adds the float32
+    # codes in another order than the API, and the signature matrix enlarges that
+    # rounding to about 1e-7
+    np.testing.assert_allclose(
+        actual=read_query(response=response),
+        desired=get_signature(
+            selection_mean=approximations[is_selected].mean(axis=0),
+            area_mean=loaded.area_mean,
+            signature_matrix=loaded.signature_matrix,
+        ),
+        atol=1e-5,
+    )
+    # The scores rank the pixels as their unit approximations do under that query
+    rank_correlation: float = float(
+        spearmanr(a=api_scores, b=approximations @ read_query(response=response))[0]
+    )
+    assert rank_correlation >= 0.999
+
+
+def test_cloud_places_a_selections_pixels_by_their_similarity_on_the_first_axis(
+    client: TestClient, loaded: LoadedArea, pixels: AreaPixels
+) -> None:
+    """With its search's query, a km² cloud places each pixel by its page similarity."""
+    # The square of the selection test, read at full resolution
+    square: shapely.Polygon = shapely.box(
+        xmin=674000, ymin=5280000, xmax=675000, ymax=5281000
+    )
+    is_selected: np.ndarray = (
+        find_polygon_ids(polygons=[square], tile_dirs=list_tile_dirs(area_id=AREA_ID))
+        == 0
+    )
+    polygons: dict = {
+        "type": "MultiPolygon",
+        "coordinates": [[list(square.exterior.coords)]],
+    }
+    search: Response = client.post(
+        url=f"/areas/{AREA_ID}/similar", json={"polygons": polygons}
     )
 
-    assert np.mean(np.abs(api_scores - raw_scores)) <= 0.06
+    response: Response = client.post(
+        url=f"/areas/{AREA_ID}/cloud",
+        json={
+            "view": polygons,
+            "query": read_query(response=search).tolist(),
+        },
+    )
+
+    # Place each selected pixel as the page will, at its inverse length times the sum
+    # of its two codes' positions, minus the centre
+    positions: np.ndarray = np.frombuffer(
+        buffer=response.content, dtype=POSITION_DTYPE
+    ).reshape(-1, 3)
+    centre: np.ndarray = np.array(
+        object=response.headers[CLOUD_CENTRE_HEADER].split(","), dtype=float
+    )
+    codes: PixelCounts = pixels.codes
+    places: np.ndarray = (
+        codes.inverse_lengths[is_selected, np.newaxis]
+        * (
+            positions[codes.stage1_codes[is_selected]]
+            + positions[loaded.metadata.stage1_codes + codes.stage2_codes[is_selected]]
+        )
+        - centre
+    )
+    similarities: np.ndarray = get_pixel_scores(
+        response=search, metadata=loaded.metadata, pixels=pixels
+    )[is_selected]
+    unit: float = float(response.headers[CLOUD_SIMILARITY_UNIT_HEADER])
+    assert response.headers[SELECTION_LEVEL_HEADER] == "0"
+    # Along the first axis each pixel lies at its similarity, so the slider's threshold
+    # is a plane across it. The 16-bit scores leave a difference of about 2e-5.
+    np.testing.assert_allclose(
+        actual=places[:, 0], desired=similarities / unit - centre[0], atol=1e-4
+    )
+    # The centre is the pixels' mean. The first axis's radius holds nearly all pixels
+    # within ±1, and so does the radius that the other two axes share.
+    np.testing.assert_allclose(actual=places.mean(axis=0), desired=0, atol=1e-6)
+    assert np.mean(np.abs(places[:, 0]) <= 1) >= 0.998
+    assert np.mean(np.abs(places[:, 1:]) <= 1) >= 0.998

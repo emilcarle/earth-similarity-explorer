@@ -1,8 +1,13 @@
-"""Metadata of a release that the pipeline writes and the API reads.
+"""Release metadata and the signature, which both the pipeline and the API use.
 
 A release holds the files that the search API and the web page serve for one area. These
-are the metadata as a JSON file, the codebook as a binary file and the code tiles as PNG
-files.
+are the metadata and the labels as JSON files, the codebook, the area statistics, the
+code pixel counts, the class means and the labelled pixels as binary files and the code
+tiles as PNG files.
+
+Every search ranks the area's pixels by a signature. get_signature_matrix turns the
+area's covariance into the signature matrix once per area. get_signature then finds the
+signature of each selection.
 
 Terms:
     code raster: Raster of the area's pixels in its UTM zone. Every pixel of the raster
@@ -24,13 +29,32 @@ Terms:
         L one tile pixel stands for a block of 2^L × 2^L pixels of the code raster.
     score bound: Length of a stage's longest code, where a stage-1 code counts by its
         mean. No search can score a code of that stage beyond plus or minus the bound.
+    area statistics: Mean and covariance of the approximations of all the area's
+        pixels.
+    signature: Unit vector that ranks the area's pixels for a selection. A pixel's
+        score is the dot product of its approximation and the signature. The signature
+        points where the selection's mean differs from the area's mean. Each direction
+        counts more the less the area varies along it.
+    signature matrix: Inverse of the area's covariance after alpha times the mean
+        variance of the bands is added to the variance of every band.
+    code pixel counts: Number of the area's pixels that have each combination of packed
+        ID and inverse length byte. The pixels are those of the code tiles at one
+        pyramid level.
+    labelled pixels: Evaluation pixels drawn at random that the release keeps with
+        their class in every label set. Each labelled pixel holds its packed ID and its
+        inverse length byte as a code tile holds them.
+    class key: A class's label set id and its code joined by a colon. The API and the
+        web page name a class by its key.
 
-Terms of the codebook are defined in pipeline.codebook.
+Terms of the codebook are defined in pipeline.codebook, those of the label sets in
+pipeline.label_sets and those of the classes in pipeline.stages.labels.
 """
 
+import numpy as np
 from pydantic import (
     BaseModel,
     ConfigDict,
+    NonNegativeFloat,
     NonNegativeInt,
     PositiveFloat,
     PositiveInt,
@@ -60,7 +84,10 @@ class ReleaseMetadata(BaseModel):
             for.
         stage1_score_bound: Score bound of the stage-1 codes.
         stage2_score_bound: Score bound of the stage-2 codes.
-        size_bytes: Total size in bytes of the codebook file and the code tiles.
+        signature_alpha: Alpha of the area's signature matrix.
+        code_pixel_counts_level: Pyramid level whose code tiles the code pixel counts
+            come from.
+        size_bytes: Total size in bytes of the release's files except the metadata file.
     """
 
     # Rejecting unknown fields, so a typo in a field name fails instead of being dropped
@@ -81,4 +108,127 @@ class ReleaseMetadata(BaseModel):
     inverse_length_max: PositiveFloat
     stage1_score_bound: PositiveFloat
     stage2_score_bound: PositiveFloat
+    signature_alpha: NonNegativeFloat
+    code_pixel_counts_level: NonNegativeInt
     size_bytes: PositiveInt
+
+
+class ReleaseLabelSet(BaseModel):
+    """A label set as the release's labels file describes it.
+
+    Attributes:
+        id: The label set's id.
+        name: Short name that the web page shows beside the label set's classes.
+        source: Title of the map.
+        producer: Who made the map.
+        url: Web page of the map.
+        license: License of the map.
+        attribution: Text that the license asks every user of the map to show.
+        changes: What was changed in the map when the label set was prepared.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    id: str
+    name: str
+    source: str
+    producer: str
+    url: str
+    license: str
+    attribution: str
+    changes: str
+
+
+class ReleaseClass(BaseModel):
+    """A class as the release's labels file describes it.
+
+    Attributes:
+        key: The class's key.
+        label_set: Id of the class's label set.
+        name: The class's English name.
+        pixels: Number of the area's pixels that the label set's map labels as the
+            class.
+        best_f1: Best F1 of the search by the class's signature over the evaluation
+            pixels.
+        threshold: Score at which the search reaches its best F1.
+        curve_scores: Scores where the class's probability curve changes its slope,
+            lowest first (list of float).
+        curve_probabilities: Probability that a pixel belongs to the class at each of
+            these scores (list of float).
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    key: str
+    label_set: str
+    name: str
+    pixels: PositiveInt
+    best_f1: NonNegativeFloat
+    threshold: float
+    curve_scores: list[float]
+    curve_probabilities: list[float]
+
+
+class ReleaseLabels(BaseModel):
+    """The label sets and classes of an area's release as its labels file holds them.
+
+    The classes are in class ID order, which is also the order of the class means file.
+
+    Attributes:
+        label_sets: The area's label sets in the order of the area config (list of
+            ReleaseLabelSet).
+        classes: The area's classes (list of ReleaseClass).
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    label_sets: list[ReleaseLabelSet]
+    classes: list[ReleaseClass]
+
+
+# SIGNATURE
+def get_signature_matrix(covariance: np.ndarray, alpha: float) -> np.ndarray:
+    """Get the area's signature matrix from its covariance.
+
+    Args:
+        covariance: Covariance of the area's approximations (float64 array, 64 × 64).
+        alpha: Share of the mean variance of the bands that is added to every band's
+            variance (at least 0).
+
+    Returns:
+        The signature matrix (float64 array, 64 × 64).
+    """
+    # Calculate the mean variance of the bands (64), which sets the scale of alpha
+    mean_variance: float = float(np.trace(a=covariance)) / len(covariance)
+    # Add alpha times the mean variance to every band's variance
+    # The added variance keeps directions in which the area barely varies from
+    # getting a huge weight
+    regularized_covariance: np.ndarray = covariance + alpha * mean_variance * np.eye(
+        N=len(covariance)
+    )
+    # Invert the regularized covariance (64 × 64)
+    return np.linalg.inv(regularized_covariance)
+
+
+def get_signature(
+    selection_mean: np.ndarray, area_mean: np.ndarray, signature_matrix: np.ndarray
+) -> np.ndarray:
+    """Get the signature of a selection, or the signatures of several selections.
+
+    Args:
+        selection_mean: Mean of the selection's approximations (float64 array, 64), or
+            one mean per selection (float64 array, selections × 64).
+        area_mean: Mean of the area's approximations (float64 array, 64).
+        signature_matrix: The area's signature matrix (float64 array, 64 × 64).
+
+    Returns:
+        The selection's signature (float64 array, 64), or one signature per selection
+        (float64 array, selections × 64).
+    """
+    # Weigh the difference between the selection's mean and the area's mean by the
+    # signature matrix
+    # The matrix is symmetric, so multiplying from the right serves one selection and
+    # many selections alike
+    signature: np.ndarray = (selection_mean - area_mean) @ signature_matrix
+    # Scale each signature to unit length
+    return signature / np.linalg.norm(x=signature, axis=-1, keepdims=True)

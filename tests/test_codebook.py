@@ -7,6 +7,7 @@ from earth_similarity_explorer.pipeline.codebook import (
     approximate_pixels,
     find_pixel_codes,
     get_code_means,
+    get_pixel_errors,
     train_codebook,
 )
 
@@ -118,3 +119,24 @@ def test_approximation_is_mean_plus_stage2_code_at_unit_length() -> None:
     np.testing.assert_allclose(
         actual=approximations, desired=[[0.6, 0.8], [1, 0]], rtol=1e-6
     )
+
+
+def test_pixel_error_is_one_minus_the_cosine_of_pixel_and_approximation() -> None:
+    """Any approximation length gives an error of 1 minus the cosine to the pixel."""
+    # One stage-1 mean of length 2 and two stage-2 codes, in two dimensions
+    codebook: Codebook = Codebook(
+        stage1_codes=np.array(object=[[1.0, 0.0]]),
+        stage1_means=np.array(object=[[2.0, 0.0]]),
+        stage2_codes=np.array(object=[[0.0, 0.0], [0.0, 2.0]]),
+    )
+
+    # The approximations are (2, 0), (2, 2) and (2, 0)
+    errors: np.ndarray = get_pixel_errors(
+        vectors=np.array(object=[[1.0, 0.0], [1.0, 0.0], [0.0, 1.0]]),
+        stage1_ids=np.array(object=[0, 0, 0]),
+        stage2_ids=np.array(object=[0, 1, 0]),
+        codebook=codebook,
+    )
+
+    # Same direction, 45 degrees apart and at a right angle
+    np.testing.assert_allclose(actual=errors, desired=[0, 1 - np.sqrt(0.5), 1])
