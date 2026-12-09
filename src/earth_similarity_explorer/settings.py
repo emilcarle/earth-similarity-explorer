@@ -233,9 +233,6 @@ CLOUD_RADIUS_PERCENTILE: float = 99.9
 # of lighting as many labelled pixels at random by at least this much. Lighting at
 # random already gives a large class a high F1.
 CLASS_MARK_MIN_GAIN: float = 0.25
-# The slider's thresholds come from a histogram of the area's similarities with this
-# many bins
-SLIDER_HISTOGRAM_BINS: int = 65_536
 # The information on a pixel lists this many of its most probable classes
 PIXEL_INFO_CLASS_COUNT: int = 10
 # An answer to a GET whose URL names the release never changes, since a published
@@ -265,15 +262,16 @@ SCORE_LEVEL_MAX: int = SHARED_SETTINGS["SCORE_LEVEL_MAX"]
 SELECTION_MAX_POLYGONS: int = SHARED_SETTINGS["SELECTION_MAX_POLYGONS"]
 SELECTION_MAX_VERTICES: int = SHARED_SETTINGS["SELECTION_MAX_VERTICES"]
 # A selection holds at most this many clicked cells, so merging them stays within a few
-# tenths of a second. It holds at most this many similar parts and class parts
-# together, since each of them is a search over the area's code pixel counts.
+# tenths of a second. It holds at most this many similar parts and class parts, which
+# keeps the selection panel short. Each of these parts is also a search over the area's
+# code pixel counts.
 SELECTION_MAX_CELLS: int = SHARED_SETTINGS["SELECTION_MAX_CELLS"]
-SELECTION_MAX_HIGHLIGHTS: int = SHARED_SETTINGS["SELECTION_MAX_HIGHLIGHTS"]
-# The slider's positions stand for shares of the area on a log scale, from the whole
-# area down to SLIDER_MIN_SHARE in SLIDER_STEPS_PER_DECADE steps per factor of ten. The
-# API sends one threshold per position and the page picks them by position.
-SLIDER_MIN_SHARE: float = SHARED_SETTINGS["SLIDER_MIN_SHARE"]
-SLIDER_STEPS_PER_DECADE: int = SHARED_SETTINGS["SLIDER_STEPS_PER_DECADE"]
+SELECTION_MAX_SIMILAR: int = SHARED_SETTINGS["SELECTION_MAX_SIMILAR"]
+SELECTION_MAX_CLASSES: int = SHARED_SETTINGS["SELECTION_MAX_CLASSES"]
+# The slider's positions run in this many equal steps of similarity from the area's
+# least similar pixel to its most similar pixel. The API sends one threshold per
+# position and the page picks them by position.
+SLIDER_STEPS: int = SHARED_SETTINGS["SLIDER_STEPS"]
 # Response headers that name the pyramid level a selection was read at, the class marks
 # of a search, the query of a search, the threshold of a class's own search, the share
 # of a selection's variance along each of its cloud's three axes, the cloud's centre

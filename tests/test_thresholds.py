@@ -11,7 +11,6 @@ from earth_similarity_explorer.api.thresholds import (
     find_class_marks,
     get_combination_code_weights,
     get_combination_similarities,
-    get_similarity_histogram,
     get_slider_thresholds,
     read_code_pixel_counts,
 )
@@ -19,6 +18,7 @@ from earth_similarity_explorer.settings import (
     CODE_PIXEL_COUNTS_DTYPE,
     CODE_PIXEL_COUNTS_FILE,
     NO_CLASS,
+    SLIDER_STEPS,
 )
 from earth_similarity_explorer.shared import ReleaseMetadata
 
@@ -87,28 +87,24 @@ def test_code_pixel_counts_read_as_codes_inverse_lengths_and_pixels(
     np.testing.assert_array_equal(actual=combinations.pixel_counts, desired=[3, 1, 2])
 
 
-def test_slider_thresholds_highlight_the_smallest_share_at_least_each_positions() -> (
-    None
-):
-    """Each threshold highlights the smallest share at or above the position's share."""
+def test_slider_thresholds_step_evenly_and_report_the_share_each_highlights() -> None:
+    """Thresholds step evenly in similarity and give the share that each highlights."""
     # Four similarities on 5, 195, 1,800 and 8,000 of 10,000 pixels, so 0.05 %, 2 %,
     # 20 % and 100 % of the area lie at or above them
     similarities: np.ndarray = np.array(object=[0.9, 0.5, 0.1, -0.3])
     pixel_counts: np.ndarray = np.array(object=[5, 195, 1_800, 8_000])
 
-    bin_pixels, bin_edges = get_similarity_histogram(
+    thresholds, highlighted_shares = get_slider_thresholds(
         similarities=similarities, pixel_counts=pixel_counts
     )
-    thresholds, highlighted_shares = get_slider_thresholds(
-        bin_pixels=bin_pixels, bin_edges=bin_edges
-    )
 
-    # Positions 0, 100, 200 and 400 stand for 100 %, 10 %, 1 % and 0.01 %. The 5 most
-    # similar pixels share one similarity, so 0.01 % highlights all of them (0.05 %).
-    assert len(thresholds) == 401
+    # Positions 0, half of SLIDER_STEPS and SLIDER_STEPS stand for the similarities
+    # −0.3, 0.3 and 0.9, which highlight 100 %, 2 % and 0.05 % of the area
+    positions: list[int] = [0, SLIDER_STEPS // 2, SLIDER_STEPS]
+    assert len(thresholds) == SLIDER_STEPS + 1
+    np.testing.assert_allclose(actual=thresholds[positions], desired=[-0.3, 0.3, 0.9])
     np.testing.assert_allclose(
-        actual=highlighted_shares[[0, 100, 200, 400]],
-        desired=[1.0, 0.2, 0.02, 0.0005],
+        actual=highlighted_shares[positions], desired=[1.0, 0.02, 0.0005]
     )
     # Every threshold highlights exactly the share reported for it
     np.testing.assert_allclose(

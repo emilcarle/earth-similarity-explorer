@@ -49,11 +49,13 @@ from earth_similarity_explorer.settings import (
     SELECTION_LEVEL_HEADER,
     SELECTION_MAX_BODY_BYTES,
     SELECTION_MAX_CELLS,
-    SELECTION_MAX_HIGHLIGHTS,
+    SELECTION_MAX_CLASSES,
     SELECTION_MAX_POLYGONS,
+    SELECTION_MAX_SIMILAR,
     SITE_ORIGIN,
     SLIDER_DTYPE,
     SLIDER_MARKS_HEADER,
+    SLIDER_STEPS,
 )
 from earth_similarity_explorer.shared import (
     ReleaseClass,
@@ -335,15 +337,15 @@ def test_similar_ends_with_the_slider_thresholds_and_their_shares_of_the_area(
     table: np.ndarray = np.frombuffer(
         buffer=response.content, dtype=SLIDER_DTYPE, offset=10
     )
-    assert len(table) == 2 * 401
-    thresholds, highlighted_shares = table[:401], table[401:]
+    assert len(table) == 2 * (SLIDER_STEPS + 1)
+    thresholds, highlighted_shares = np.split(ary=table, indices_or_sections=2)
     # The first position highlights the whole area from the lowest similarity, the last
     # the most similar third
     np.testing.assert_allclose(
-        actual=thresholds[[0, 400]], desired=[-1.1 * 0.9094, 0.9 * 0.9094], atol=1e-4
+        actual=thresholds[[0, -1]], desired=[-1.1 * 0.9094, 0.9 * 0.9094], atol=1e-4
     )
     np.testing.assert_allclose(
-        actual=highlighted_shares[[0, 400]], desired=[1, 1 / 3], rtol=1e-6
+        actual=highlighted_shares[[0, -1]], desired=[1, 1 / 3], rtol=1e-6
     )
 
 
@@ -351,10 +353,11 @@ def test_similar_names_the_classes_it_finds_better_than_chance_in_a_header(
     client: TestClient,
 ) -> None:
     """A search's class marks give each class's key, slider position and F1."""
-    # The same pixel as above, the most similar pixel and the only one of class W.
-    # Position 48 is the first to light only the top third (log10 of 3 times
-    # SLIDER_STEPS_PER_DECADE), where class W has the F1 1. Class R is found best by
-    # lighting the whole area, which is no better than chance.
+    # The same pixel as above, the most similar pixel and the only one of class W. The
+    # middle pixel's similarity 0 lies 1.1 / 2.0 of the way from the lowest to the
+    # highest similarity, at position 550 of 1,000. Position 551 is the first to light
+    # only the top third, where class W has the F1 1. Class R is found best by lighting
+    # the whole area, which is no better than chance.
     response: Response = client.post(
         url="/areas/test/similar",
         json={
@@ -366,7 +369,7 @@ def test_similar_names_the_classes_it_finds_better_than_chance_in_a_header(
     )
 
     assert json.loads(s=response.headers[SLIDER_MARKS_HEADER]) == [
-        {"key": "test-set:W", "position": 48, "f1": 1.0}
+        {"key": "test-set:W", "position": 551, "f1": 1.0}
     ]
 
 
@@ -580,8 +583,9 @@ def test_searches_refuse_selections_that_hardly_differ_from_the_whole_area(
         # The largest selection the model accepts holds SELECTION_MAX_POLYGONS circles
         # of 197 vertices around the top row's pixel centres, with coordinates in full
         # precision, SELECTION_MAX_CELLS cells with two-digit levels and seven-digit
-        # columns and rows, and SELECTION_MAX_HIGHLIGHTS similar parts. The API reads
-        # the body and then refuses the cells, which lie beyond the test area.
+        # columns and rows, SELECTION_MAX_SIMILAR similar parts and
+        # SELECTION_MAX_CLASSES class keys. The API reads the body and then refuses the
+        # cells, which lie beyond the test area.
         (
             "/areas/test/similar",
             json.dumps(
@@ -599,7 +603,8 @@ def test_searches_refuse_selections_that_hardly_differ_from_the_whole_area(
                         * SELECTION_MAX_POLYGONS,
                     },
                     "similar": [{"query": NORTH_EAST, "threshold": 0.123456789}]
-                    * SELECTION_MAX_HIGHLIGHTS,
+                    * SELECTION_MAX_SIMILAR,
+                    "classes": ["lbm-de-2024-land-cover:B110"] * SELECTION_MAX_CLASSES,
                 }
             ),
             422,

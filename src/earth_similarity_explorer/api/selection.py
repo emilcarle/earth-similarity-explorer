@@ -44,9 +44,10 @@ from earth_similarity_explorer.settings import (
     EMBEDDING_BANDS,
     NO_CODE_ID,
     SELECTION_MAX_CELLS,
-    SELECTION_MAX_HIGHLIGHTS,
+    SELECTION_MAX_CLASSES,
     SELECTION_MAX_PIXELS,
     SELECTION_MAX_POLYGONS,
+    SELECTION_MAX_SIMILAR,
     SELECTION_MAX_TILES,
     SELECTION_MAX_VERTICES,
 )
@@ -137,9 +138,10 @@ class Selection(BaseModel):
         cells: The clicked cells, at most SELECTION_MAX_CELLS (list of (level, column,
             row) tuples).
         polygons: The drawn polygons (SelectionPolygons), or None.
-        similar: The similar parts (list of HighlightQuery).
-        classes: Keys of the classes whose class parts the selection holds (list of
-            str).
+        similar: The similar parts, at most SELECTION_MAX_SIMILAR (list of
+            HighlightQuery).
+        classes: Keys of the classes whose class parts the selection holds, at most
+            SELECTION_MAX_CLASSES (list of str).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -148,25 +150,8 @@ class Selection(BaseModel):
         default=[], max_length=SELECTION_MAX_CELLS
     )
     polygons: SelectionPolygons | None = None
-    similar: list[HighlightQuery] = []
-    classes: list[str] = []
-
-    @model_validator(mode="after")
-    def check_highlight_count(self) -> Self:
-        """Reject more similar parts and class parts together than the cap allows.
-
-        Returns:
-            The selection itself (Selection).
-
-        Raises:
-            ValueError: The selection holds more than SELECTION_MAX_HIGHLIGHTS similar
-                parts and class parts together.
-        """
-        if len(self.similar) + len(self.classes) > SELECTION_MAX_HIGHLIGHTS:
-            raise ValueError(
-                f"At most {SELECTION_MAX_HIGHLIGHTS} similar parts and classes"
-            )
-        return self
+    similar: list[HighlightQuery] = Field(default=[], max_length=SELECTION_MAX_SIMILAR)
+    classes: list[str] = Field(default=[], max_length=SELECTION_MAX_CLASSES)
 
 
 # LEVEL CHOICE

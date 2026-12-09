@@ -64,7 +64,6 @@ from earth_similarity_explorer.api.thresholds import (
     find_class_marks,
     get_combination_code_weights,
     get_combination_similarities,
-    get_similarity_histogram,
     get_slider_thresholds,
     read_code_pixel_counts,
     read_labelled_pixels,
@@ -789,9 +788,9 @@ def build_score_response(loaded: LoadedArea, query_vector: np.ndarray) -> Respon
     encoded_stage1_scores, encoded_stage2_scores = encode_code_scores(
         loaded=loaded, query_vector=query_vector
     )
-    # Count the area's pixels by similarity, so each threshold highlights on the page
-    # the share it was found for
-    bin_pixels, bin_edges = get_similarity_histogram(
+    # Step the slider through the similarities that the page decodes, so each threshold
+    # highlights on the page the share it was found for
+    thresholds, highlighted_shares = get_slider_thresholds(
         similarities=get_page_similarities(
             loaded=loaded,
             combinations=loaded.combinations,
@@ -799,9 +798,6 @@ def build_score_response(loaded: LoadedArea, query_vector: np.ndarray) -> Respon
             encoded_stage2_scores=encoded_stage2_scores,
         ),
         pixel_counts=loaded.combinations.pixel_counts,
-    )
-    thresholds, highlighted_shares = get_slider_thresholds(
-        bin_pixels=bin_pixels, bin_edges=bin_edges
     )
     # Light the labelled pixels with the slider's thresholds to find the class marks
     marked_class_ids, mark_positions, mark_f1s = find_class_marks(
