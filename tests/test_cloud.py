@@ -123,7 +123,7 @@ def test_a_pair_holding_most_pixels_keeps_its_weight_in_a_sample(
     """Sampling a large selection by pixel keeps each pair's share of the weight."""
     # 1,000 pairs, more than the sample of 100. Pair 0 lies at 1 along A00 and holds
     # 9,000 pixels, the other 999 lie at 1 along A01 with one pixel each.
-    monkeypatch.setattr(target=cloud_module, name="CLOUD_FIT_SAMPLE_SIZE", value=100)
+    monkeypatch.setattr(target=cloud_module, name="CLOUD_SAMPLE_SIZE", value=100)
     stage1_means: np.ndarray = np.zeros(shape=(1000, len(EMBEDDING_BANDS)))
     stage1_means[0, 0] = 1
     stage1_means[1:, 1] = 1

@@ -43,6 +43,7 @@ from earth_similarity_explorer.api.cloud import (
     CodePairs,
     choose_cloud_classes,
     count_code_pairs,
+    draw_pixel_sample,
     fit_pca,
     get_class_positions,
     get_cloud_axes,
@@ -897,18 +898,22 @@ def get_cloud_classes(
     # Without classes to choose from, the cloud has no cloud classes
     if not class_ids:
         return []
-    # Find each pair's most probable class among the classes to choose from
+    # Find the most probable class of a sample of the pixels, since scoring every pair
+    # under every class takes about half a second for a large view
+    sample: CodePairs = draw_pixel_sample(pairs=pairs)
     most_probable: np.ndarray = find_most_probable_classes(
         class_signatures=loaded.class_signatures[class_ids],
         classes=[loaded.labels.classes[class_id] for class_id in class_ids],
         stage1_means=loaded.stage1_means,
         stage2_codes=loaded.stage2_codes,
-        pairs=pairs,
+        pairs=sample,
     )
-    # Calculate the share of the pixels whose most probable class is each class
+    # Calculate the share of the sampled pixels whose most probable class is each class
     class_shares: np.ndarray = (
-        np.bincount(most_probable, weights=pairs.pixel_counts, minlength=len(class_ids))
-        / pairs.pixel_counts.sum()
+        np.bincount(
+            most_probable, weights=sample.pixel_counts, minlength=len(class_ids)
+        )
+        / sample.pixel_counts.sum()
     )
     class_positions: np.ndarray = get_class_positions(
         class_means=loaded.class_means[class_ids],

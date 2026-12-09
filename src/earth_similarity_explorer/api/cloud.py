@@ -33,9 +33,9 @@ import numpy as np
 from earth_similarity_explorer.settings import (
     CLOUD_CLASS_COUNT,
     CLOUD_CLASS_MIN_SHARE,
-    CLOUD_FIT_SAMPLE_SIZE,
-    CLOUD_FIT_SEED,
     CLOUD_RADIUS_PERCENTILE,
+    CLOUD_SAMPLE_SEED,
+    CLOUD_SAMPLE_SIZE,
     POSITION_DTYPE,
 )
 
@@ -138,6 +138,40 @@ def count_code_pairs(
     )
 
 
+def draw_pixel_sample(pairs: CodePairs) -> CodePairs:
+    """Draw a sample of a selection's pixels, or keep them all if there are few.
+
+    A selection of more than CLOUD_SAMPLE_SIZE pixels gives a sample of that many pixels
+    drawn with a fixed seed. Each drawn pair then counts by its number of draws.
+
+    Args:
+        pairs: The selection's code pairs and their pixel counts (CodePairs).
+
+    Returns:
+        The sampled code pairs and their pixel counts (CodePairs).
+    """
+    # Keep every pair when the selection has at most CLOUD_SAMPLE_SIZE pixels
+    if pairs.pixel_counts.sum() <= CLOUD_SAMPLE_SIZE:
+        return pairs
+    # Otherwise draw CLOUD_SAMPLE_SIZE pixels (fixed seed, so the same selection always
+    # gets the same sample) and count each drawn pair by its draws
+    # Drawing pairs by their pixels keeps the weight of the few pairs that hold most
+    # pixels of a uniform cover like water, which a draw of pairs would miss by chance
+    rng: np.random.Generator = np.random.default_rng(seed=CLOUD_SAMPLE_SEED)
+    drawn_pairs: np.ndarray = rng.choice(
+        a=len(pairs.pixel_counts),
+        size=CLOUD_SAMPLE_SIZE,
+        p=pairs.pixel_counts / pairs.pixel_counts.sum(),
+    )
+    sample, draws = np.unique(ar=drawn_pairs, return_counts=True)
+    return CodePairs(
+        stage1_codes=pairs.stage1_codes[sample],
+        stage2_codes=pairs.stage2_codes[sample],
+        inverse_lengths=pairs.inverse_lengths[sample],
+        pixel_counts=draws,
+    )
+
+
 # PCA
 def get_cloud_axes(
     covariance: np.ndarray,
@@ -211,10 +245,8 @@ def fit_pca(
 ) -> PCA:
     """Fit the cloud axes and the cloud's centre to a selection's code pairs.
 
-    Each code pair counts by its number of pixels. For a selection of more than
-    CLOUD_FIT_SAMPLE_SIZE pixels, the fit uses a random sample of that many pixels drawn
-    with a fixed seed. Each drawn pair then counts by its number of draws. The axes are
-    signed as get_cloud_axes describes.
+    The fit uses the pixel sample of draw_pixel_sample, in which each code pair counts
+    by its number of pixels. The axes are signed as get_cloud_axes describes.
 
     Args:
         stage1_means: Stage-1 means (float32 array, K1 × 64).
@@ -228,36 +260,19 @@ def fit_pca(
     Returns:
         The cloud axes, the cloud's centre and the explained variance (PCA).
     """
-    # Fit on every pair, weighted by its pixels, when the selection has at most
-    # CLOUD_FIT_SAMPLE_SIZE pixels
-    if pairs.pixel_counts.sum() <= CLOUD_FIT_SAMPLE_SIZE:
-        sample: np.ndarray = np.arange(len(pairs.pixel_counts))
-        weights: np.ndarray = pairs.pixel_counts
-    # Otherwise draw CLOUD_FIT_SAMPLE_SIZE pixels (fixed seed, so the same selection
-    # always gets the same axes) and weight each drawn pair by its draws
-    # Drawing pairs by their pixels keeps the weight of the few pairs that hold most
-    # pixels of a uniform cover like water, which a draw of pairs would miss by chance
-    else:
-        rng: np.random.Generator = np.random.default_rng(seed=CLOUD_FIT_SEED)
-        drawn_pairs: np.ndarray = rng.choice(
-            a=len(pairs.pixel_counts),
-            size=CLOUD_FIT_SAMPLE_SIZE,
-            p=pairs.pixel_counts / pairs.pixel_counts.sum(),
-        )
-        sample, weights = np.unique(ar=drawn_pairs, return_counts=True)
+    sample: CodePairs = draw_pixel_sample(pairs=pairs)
     # Build the unit approximations of the sampled pairs (inverse length times stage-1
     # mean plus stage-2 code, N × 64) only for the sample, since all pairs of the whole
     # area take 160 MB
-    vectors: np.ndarray = pairs.inverse_lengths[sample, np.newaxis] * (
-        stage1_means[pairs.stage1_codes[sample]]
-        + stage2_codes[pairs.stage2_codes[sample]]
+    vectors: np.ndarray = sample.inverse_lengths[:, np.newaxis] * (
+        stage1_means[sample.stage1_codes] + stage2_codes[sample.stage2_codes]
     )
     # Calculate the weighted mean (by pixel count) for each band (64)
     # The mean vector is the centre of the cloud
-    mean: np.ndarray = np.average(a=vectors, axis=0, weights=weights)
+    mean: np.ndarray = np.average(a=vectors, axis=0, weights=sample.pixel_counts)
     # Calculate the weighted covariance (by pixel count) between the bands (64 × 64)
     covariance: np.ndarray = np.cov(
-        m=vectors, rowvar=False, aweights=weights, bias=True
+        m=vectors, rowvar=False, aweights=sample.pixel_counts, bias=True
     )
     # Find the cloud axes, the query first if there is one
     axes, explained_variance = get_cloud_axes(

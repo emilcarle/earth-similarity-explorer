@@ -219,10 +219,10 @@ SIGNATURE_MIN_DIFFERENCE: float = 0.003
 # The API reads at most this many code tiles side by side, since a tile in a bucket
 # waits tens of milliseconds for its first byte
 TILE_READ_WORKERS: int = 16
-# The PCA of a cloud is fitted to at most this many pixels of the selection, drawn with
-# a fixed seed so the same selection always gives the same cloud
-CLOUD_FIT_SAMPLE_SIZE: int = 50_000
-CLOUD_FIT_SEED: int = 0
+# A cloud's PCA and its cloud classes use at most this many of its pixels, drawn with a
+# fixed seed so the same selection always gives the same cloud
+CLOUD_SAMPLE_SIZE: int = 50_000
+CLOUD_SAMPLE_SEED: int = 0
 # Fewest code pairs a selection needs for a cloud, since a PCA of few vectors is
 # degenerate or unstable
 CLOUD_MIN_PAIRS: int = 20
