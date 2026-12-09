@@ -1,17 +1,21 @@
 """Scores of how faithfully a codebook stands in for the raw embeddings and of classes.
 
 get_approximation_errors and get_relative_error measure how far the approximations of
-the evaluation pixels lie from the pixels in each rarity band. get_best_model chooses
-the winner among the runs of a sweep. get_class_quality and fit_probability_curve
-measure how well a search ranks the evaluation pixels of a class above the others.
-get_overlap_shares and get_class_retrieval_interval compare the raw search with the
-codebook search.
+the evaluation pixels lie from the pixels in each rarity band. get_explained_variance
+gives the share of the pixels' variance that the approximations explain. get_best_model
+chooses the winner among the runs of a sweep. get_class_quality and
+fit_probability_curve measure how well a search ranks the evaluation pixels of a class
+above the others. get_overlap_shares and get_class_retrieval_interval compare the raw
+search with the codebook search.
 
 Terms:
     rarity band: The pixels whose rarity lies between two percentiles of the rarity. The
         band's name joins the two percentiles with a hyphen.
     approximation error: 1 minus the cosine similarity of a pixel and its approximation.
         It runs from 0 for the same direction to 2 for opposite directions.
+    explained variance: 1 minus the summed squared distances of the pixels from their
+        approximations divided by the summed squared distances of the pixels from their
+        mean.
     relative error: The mean over the rarity bands of a codebook's approximation error
         divided by the scan codebook's approximation error in the same band. A relative
         error below 1 means that the codebook approximates better than the scan
@@ -93,6 +97,27 @@ def get_approximation_errors(
     pixel_errors: np.ndarray = 1 - np.sum(a=vectors * approximations, axis=1)
     # Average the errors of each band's pixels
     return pd.Series(data=pixel_errors).groupby(by=bands).mean()
+
+
+def get_explained_variance(vectors: np.ndarray, approximations: np.ndarray) -> float:
+    """Return the share of the pixels' variance that their approximations explain.
+
+    Args:
+        vectors: Unit vectors of the pixels (float32 array, pixels × 64).
+        approximations: Approximation of each pixel (float32 array, pixels × 64).
+
+    Returns:
+        The explained variance (1 for exact approximations).
+    """
+    # Sum the squared distances of the pixels from their approximations (in float64)
+    residual: float = float(
+        np.sum(a=np.square(vectors - approximations), dtype=np.float64)
+    )
+    # Sum the squared distances of the pixels from their mean
+    total: float = float(
+        np.sum(a=np.square(vectors - vectors.mean(axis=0)), dtype=np.float64)
+    )
+    return 1 - residual / total
 
 
 def get_relative_error(

@@ -2,8 +2,9 @@
 
 The stage chooses the winner again from the runs table. It takes the winner's settings
 and its errors in the rarity bands as the sweep measured them. It adds the scan
-codebook's error in each band and the HNSW agreement. The release stage reads the
-winner's split from these metrics.
+codebook's error in each band, the explained variance of the code raster's
+approximations and the HNSW agreement. The release stage reads the winner's split from
+these metrics.
 
 The stage then scores the label classes. Each class's mean approximation gives two
 queries, its signature and its cosine query. Both rank the evaluation pixels in a raw
@@ -58,6 +59,7 @@ from earth_similarity_explorer.pipeline.scoring import (
     get_best_model,
     get_class_quality,
     get_class_retrieval_interval,
+    get_explained_variance,
     get_overlap_shares,
     get_rarity_bands,
 )
@@ -305,6 +307,11 @@ def main() -> None:
         + codebook.stage2_codes[served_stage2_ids]
     )
     approximations /= np.linalg.norm(x=approximations, axis=1, keepdims=True)
+    # Calculate the share of the evaluation pixels' variance that the approximations
+    # explain
+    explained_variance: float = get_explained_variance(
+        vectors=vectors, approximations=approximations
+    )
     # Average the approximation error of each class's evaluation pixels
     pixel_errors: np.ndarray = get_pixel_errors(
         vectors=vectors,
@@ -431,6 +438,7 @@ def main() -> None:
                 winner.drop(labels=["training_seconds", "scoring_seconds"]),
                 pd.Series(
                     data={
+                        "explained_variance": explained_variance,
                         "hnsw_agreement": hnsw_agreement,
                         **{
                             f"scan_error_{band}": float(error)
@@ -449,7 +457,8 @@ def main() -> None:
     class_scores.to_parquet(path=out_dir / CLASS_SCORES_FILE, index=False)
     print(
         f"Winner {winner['run']} with relative approximation error "
-        f"{winner['relative_approximation_error']:.3f}, HNSW agreement "
+        f"{winner['relative_approximation_error']:.3f}, explained variance "
+        f"{explained_variance:.2%}, HNSW agreement "
         f"{hnsw_agreement:.2%}. Scored {len(classes)} classes in "
         f"{time.perf_counter() - start:.0f} s",
         flush=True,

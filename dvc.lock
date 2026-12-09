@@ -55,8 +55,8 @@ stages:
     deps:
     - path: inputs/areas/upper-bavaria.yaml
       hash: md5
-      md5: 20265ea9008c1bf3251b52b78c70a9e7
-      size: 1148
+      md5: a5e7f81b6fbf356f221cbbefafbbb2cb
+      size: 359
     - path: inputs/boundaries/upper-bavaria/boundary.geojson
       hash: md5
       md5: c7ff9bc6f2b653e0868b85fa0087ee27
@@ -67,12 +67,12 @@ stages:
       size: 5698
     - path: src/earth_similarity_explorer/pipeline/config.py
       hash: md5
-      md5: 9c1be4b41147aabdab2061ad38b10c5c
-      size: 4268
+      md5: f5622b4b640359c38c3b59afa5499db2
+      size: 4059
     - path: src/earth_similarity_explorer/pipeline/params.py
       hash: md5
-      md5: d0f3ac445ef4a2175cc3597d8ec8e2a4
-      size: 10250
+      md5: c7ee74ec757bd862cf4b705646b744c8
+      size: 9500
     - path: src/earth_similarity_explorer/pipeline/stages/export.py
       hash: md5
       md5: 0d914ffc6d617fe2fd4c6643db81300d
@@ -197,8 +197,8 @@ stages:
       size: 9500
     - path: src/earth_similarity_explorer/pipeline/scoring.py
       hash: md5
-      md5: 8297192aa065ee6db21ef2b06efa6fc8
-      size: 10832
+      md5: c7457191ef4f68e8fa870783fe965410
+      size: 11935
     - path: src/earth_similarity_explorer/pipeline/stages/training.py
       hash: md5
       md5: ec12e974f0060b36cdebda16b2796750
@@ -298,8 +298,8 @@ stages:
       size: 9500
     - path: src/earth_similarity_explorer/pipeline/scoring.py
       hash: md5
-      md5: 8297192aa065ee6db21ef2b06efa6fc8
-      size: 10832
+      md5: c7457191ef4f68e8fa870783fe965410
+      size: 11935
     - path: src/earth_similarity_explorer/pipeline/stages/assignment.py
       hash: md5
       md5: 14da0c55d8abcae5d9115c196b030655
@@ -353,24 +353,24 @@ stages:
       nfiles: 66
     - path: inputs/areas/upper-bavaria.yaml
       hash: md5
-      md5: 20265ea9008c1bf3251b52b78c70a9e7
-      size: 1148
+      md5: a5e7f81b6fbf356f221cbbefafbbb2cb
+      size: 359
     - path: src/earth_similarity_explorer/pipeline/config.py
       hash: md5
-      md5: 9c1be4b41147aabdab2061ad38b10c5c
-      size: 4268
+      md5: f5622b4b640359c38c3b59afa5499db2
+      size: 4059
     - path: src/earth_similarity_explorer/pipeline/embeddings.py
       hash: md5
-      md5: d052dc9593ebc5ca8f299a50a6b7063b
-      size: 8642
+      md5: 6de4122a2fb43ded3a0f6f77cf515159
+      size: 11207
     - path: src/earth_similarity_explorer/pipeline/kmeans.py
       hash: md5
       md5: 4fed7eb1700f04ba75a1ec3903877aa2
       size: 4415
     - path: src/earth_similarity_explorer/pipeline/params.py
       hash: md5
-      md5: d0f3ac445ef4a2175cc3597d8ec8e2a4
-      size: 10250
+      md5: c7ee74ec757bd862cf4b705646b744c8
+      size: 9500
     - path: src/earth_similarity_explorer/pipeline/stages/sampling.py
       hash: md5
       md5: 8d38a19103e2a9949f8bb85ce10a9968
@@ -410,11 +410,6 @@ stages:
     cmd: uv run python -m earth_similarity_explorer.pipeline.stages.training 
       upper-bavaria
     deps:
-    - path: data/benchmark/upper-bavaria
-      hash: md5
-      md5: 81276e8c76da1f8c02cd959924597b0f.dir
-      size: 549826
-      nfiles: 2
     - path: data/samples/upper-bavaria
       hash: md5
       md5: d10e525a66749d9dda3352dfc303bb91.dir
@@ -422,36 +417,36 @@ stages:
       nfiles: 4
     - path: inputs/areas/upper-bavaria.yaml
       hash: md5
-      md5: 20265ea9008c1bf3251b52b78c70a9e7
-      size: 1148
+      md5: a5e7f81b6fbf356f221cbbefafbbb2cb
+      size: 359
     - path: src/earth_similarity_explorer/pipeline/codebook.py
       hash: md5
-      md5: 8ee68701dab4ed22aa41b5662b3e8c0e
-      size: 10325
+      md5: 1505c0bef326865b8b86a841c5c6e1dd
+      size: 12054
     - path: src/earth_similarity_explorer/pipeline/config.py
       hash: md5
-      md5: 9c1be4b41147aabdab2061ad38b10c5c
-      size: 4268
+      md5: f5622b4b640359c38c3b59afa5499db2
+      size: 4059
     - path: src/earth_similarity_explorer/pipeline/embeddings.py
       hash: md5
-      md5: d052dc9593ebc5ca8f299a50a6b7063b
-      size: 8642
-    - path: src/earth_similarity_explorer/pipeline/evaluation.py
-      hash: md5
-      md5: 2a30f07a80e8eb97cf9144c5efa5af88
-      size: 14045
+      md5: 6de4122a2fb43ded3a0f6f77cf515159
+      size: 11207
     - path: src/earth_similarity_explorer/pipeline/kmeans.py
       hash: md5
       md5: 4fed7eb1700f04ba75a1ec3903877aa2
       size: 4415
     - path: src/earth_similarity_explorer/pipeline/params.py
       hash: md5
-      md5: d0f3ac445ef4a2175cc3597d8ec8e2a4
-      size: 10250
+      md5: c7ee74ec757bd862cf4b705646b744c8
+      size: 9500
+    - path: src/earth_similarity_explorer/pipeline/scoring.py
+      hash: md5
+      md5: c7457191ef4f68e8fa870783fe965410
+      size: 11935
     - path: src/earth_similarity_explorer/pipeline/stages/training.py
       hash: md5
-      md5: fadd1d69d151be478e9b4ddd1ef6727b
-      size: 14178
+      md5: ec12e974f0060b36cdebda16b2796750
+      size: 9470
     params:
       params.yaml:
         evaluation.band_percentiles:
@@ -461,9 +456,6 @@ stages:
         - 99
         - 99.9
         - 100
-        evaluation.bootstrap_resamples: 1000
-        evaluation.confidence: 0.95
-        evaluation.score_bins: 16384
         sample.alphas:
         - 0
         - 0.5
@@ -485,10 +477,6 @@ stages:
         STAGE1_CANDIDATES: 8
         TRAINING_SEED: 0
     outs:
-    - path: data/training/upper-bavaria/class_scores.parquet
-      hash: md5
-      md5: 213111bf3d68cf980c891aaff970410c
-      size: 1693656
     - path: data/training/upper-bavaria/codebooks
       hash: md5
       md5: b1c3c99a5fa0812c9707e39d84653f5e.dir
@@ -500,26 +488,17 @@ stages:
       size: 15564
     - path: data/training/upper-bavaria/runs.csv
       hash: md5
-      md5: f621603ff9df36e89111c60198f4c250
-      size: 6287
+      md5: da069eaafea2ee902a267255079f7596
+      size: 3665
   assignment@upper-bavaria:
     cmd: uv run python -m earth_similarity_explorer.pipeline.stages.assignment 
       upper-bavaria
     deps:
-    - path: data/benchmark/upper-bavaria
-      hash: md5
-      md5: 81276e8c76da1f8c02cd959924597b0f.dir
-      size: 549826
-      nfiles: 2
     - path: data/embeddings/upper-bavaria
       hash: md5
       md5: 907380fe6e98de55e244eda94df9ca11.dir
       size: 6231112908
       nfiles: 66
-    - path: data/samples/upper-bavaria/evaluation.parquet
-      hash: md5
-      md5: 8dbf4903259631f8f0c8f244301850f3
-      size: 73036360
     - path: data/training/upper-bavaria/codebooks
       hash: md5
       md5: b1c3c99a5fa0812c9707e39d84653f5e.dir
@@ -527,12 +506,12 @@ stages:
       nfiles: 15
     - path: data/training/upper-bavaria/runs.csv
       hash: md5
-      md5: f621603ff9df36e89111c60198f4c250
-      size: 6287
+      md5: da069eaafea2ee902a267255079f7596
+      size: 3665
     - path: inputs/areas/upper-bavaria.yaml
       hash: md5
-      md5: 20265ea9008c1bf3251b52b78c70a9e7
-      size: 1148
+      md5: a5e7f81b6fbf356f221cbbefafbbb2cb
+      size: 359
     - path: inputs/boundaries/upper-bavaria/boundary.geojson
       hash: md5
       md5: c7ff9bc6f2b653e0868b85fa0087ee27
@@ -543,42 +522,34 @@ stages:
       size: 5698
     - path: src/earth_similarity_explorer/pipeline/codebook.py
       hash: md5
-      md5: 8ee68701dab4ed22aa41b5662b3e8c0e
-      size: 10325
+      md5: 1505c0bef326865b8b86a841c5c6e1dd
+      size: 12054
     - path: src/earth_similarity_explorer/pipeline/config.py
       hash: md5
-      md5: 9c1be4b41147aabdab2061ad38b10c5c
-      size: 4268
+      md5: f5622b4b640359c38c3b59afa5499db2
+      size: 4059
     - path: src/earth_similarity_explorer/pipeline/embeddings.py
       hash: md5
-      md5: d052dc9593ebc5ca8f299a50a6b7063b
-      size: 8642
-    - path: src/earth_similarity_explorer/pipeline/evaluation.py
-      hash: md5
-      md5: 2a30f07a80e8eb97cf9144c5efa5af88
-      size: 14045
+      md5: 6de4122a2fb43ded3a0f6f77cf515159
+      size: 11207
     - path: src/earth_similarity_explorer/pipeline/kmeans.py
       hash: md5
       md5: 4fed7eb1700f04ba75a1ec3903877aa2
       size: 4415
     - path: src/earth_similarity_explorer/pipeline/params.py
       hash: md5
-      md5: 260f84c67bd73ff62ef6f54f31265c3a
-      size: 9761
+      md5: c7ee74ec757bd862cf4b705646b744c8
+      size: 9500
+    - path: src/earth_similarity_explorer/pipeline/scoring.py
+      hash: md5
+      md5: c7457191ef4f68e8fa870783fe965410
+      size: 11935
     - path: src/earth_similarity_explorer/pipeline/stages/assignment.py
       hash: md5
-      md5: d1f5b69d39cdfc22f02a103a397016ac
-      size: 25595
+      md5: 14da0c55d8abcae5d9115c196b030655
+      size: 13973
     params:
       params.yaml:
-        evaluation.band_percentiles:
-        - 0
-        - 50
-        - 90
-        - 99
-        - 99.9
-        - 100
-        evaluation.score_bins: 16384
         export.tile_size_m: 20000
       src/earth_similarity_explorer/settings.py:
         CODES_BANDS:
@@ -599,18 +570,14 @@ stages:
         HNSW_SEARCH_CANDIDATES: 64
         STAGE1_CANDIDATES: 8
     outs:
+    - path: data/codebook/upper-bavaria/area_statistics.npz
+      hash: md5
+      md5: 0445997bb33c111a563ac8627fe5531c
+      size: 33804
     - path: data/codebook/upper-bavaria/codes.tif
       hash: md5
       md5: 852ecb6209eff716d06ebb21c352df3e
       size: 299541254
-    - path: data/codebook/upper-bavaria/metrics.json
-      hash: md5
-      md5: 0846a7004ef54b0b937a77e33d6144c7
-      size: 3403
-    - path: data/codebook/upper-bavaria/query_overlaps.parquet
-      hash: md5
-      md5: eb0fee095dbf366d19d853a11bffb7e6
-      size: 132610
     - path: data/codebook/upper-bavaria/stage1_codes.parquet
       hash: md5
       md5: 14a474370c8cf5419f7056e6f28ece50
@@ -641,8 +608,8 @@ stages:
       size: 42092
     - path: data/evaluation/schlehdorf/metrics.json
       hash: md5
-      md5: a530a4ad94353665ae471d1a28aed33a
-      size: 7147
+      md5: 7295459863ef357be2872078511eb46c
+      size: 7185
     - path: data/labels/schlehdorf/classes.parquet
       hash: md5
       md5: d338fbaec4d23fde2a1ee6a65375bce1
@@ -708,14 +675,14 @@ stages:
     cmd: uv run python -m earth_similarity_explorer.pipeline.stages.release 
       upper-bavaria
     deps:
+    - path: data/codebook/upper-bavaria/area_statistics.npz
+      hash: md5
+      md5: 0445997bb33c111a563ac8627fe5531c
+      size: 33804
     - path: data/codebook/upper-bavaria/codes.tif
       hash: md5
       md5: 852ecb6209eff716d06ebb21c352df3e
       size: 299541254
-    - path: data/codebook/upper-bavaria/metrics.json
-      hash: md5
-      md5: 0846a7004ef54b0b937a77e33d6144c7
-      size: 3403
     - path: data/codebook/upper-bavaria/stage1_codes.parquet
       hash: md5
       md5: 14a474370c8cf5419f7056e6f28ece50
@@ -724,22 +691,61 @@ stages:
       hash: md5
       md5: ed55597a09f3302ff1e2389849c894bc
       size: 116698
+    - path: data/evaluation/upper-bavaria/metrics.json
+      hash: md5
+      md5: b4e62e07c5b88fbf3925c594c86a43c7
+      size: 7224
+    - path: data/labels/upper-bavaria/classes.parquet
+      hash: md5
+      md5: 9a24784ac6f41d13040b012c45b134ed
+      size: 307596
+    - path: inputs/areas/upper-bavaria.yaml
+      hash: md5
+      md5: a5e7f81b6fbf356f221cbbefafbbb2cb
+      size: 359
+    - path: inputs/labels/upper-bavaria
+      hash: md5
+      md5: 58a21f648d07961f5574f478cd767b41.dir
+      size: 644086818
+      nfiles: 6
     - path: src/earth_similarity_explorer/pipeline/config.py
       hash: md5
-      md5: 9c1be4b41147aabdab2061ad38b10c5c
-      size: 4268
+      md5: f5622b4b640359c38c3b59afa5499db2
+      size: 4059
+    - path: src/earth_similarity_explorer/pipeline/label_sets.py
+      hash: md5
+      md5: 18437bf2efd2560b027e8248a12767af
+      size: 6856
+    - path: src/earth_similarity_explorer/pipeline/params.py
+      hash: md5
+      md5: c7ee74ec757bd862cf4b705646b744c8
+      size: 9500
     - path: src/earth_similarity_explorer/pipeline/stages/release.py
       hash: md5
-      md5: 6d4307782000a13f60c7a0b9d97e432a
-      size: 16687
+      md5: cdc467c6e736cb1979aa1063e143bcd4
+      size: 25963
     - path: src/earth_similarity_explorer/shared.py
       hash: md5
-      md5: c452deab258d53e1ed56a15b0baeeb2b
-      size: 3873
+      md5: 42b0a324bb7691f61ece5f4380c3728b
+      size: 9804
     params:
+      params.yaml:
+        signature.alpha: 0.003
       src/earth_similarity_explorer/settings.py:
+        AREA_STATISTICS_DTYPE: <f8
+        CLASS_MEANS_DTYPE: <f4
         CODEBOOK_DTYPE: <f4
         CODES_NODATA: 65535
+        CODE_PIXEL_COUNTS_DTYPE:
+          names:
+          - packed_id
+          - inverse_length_byte
+          - pixel_count
+          formats:
+          - <u4
+          - u1
+          - <u4
+        CODE_PIXEL_COUNTS_MAX_TILE_PIXELS: 20000000
         CODE_TILE_SIZE_PX: 500
         INVERSE_LENGTH_BYTE_MAX: 255
       src/earth_similarity_explorer/shared_settings.json:
@@ -747,9 +753,9 @@ stages:
     outs:
     - path: data/release/upper-bavaria
       hash: md5
-      md5: 67d41cb9043e90b91cea7e0bc9009ff6.dir
-      size: 642277695
-      nfiles: 1123
+      md5: e53f6e41479d2b6c16b8003c06ccf865.dir
+      size: 691589009
+      nfiles: 1127
   evaluation@schlehdorf:
     cmd: uv run python -m earth_similarity_explorer.pipeline.stages.evaluation 
       schlehdorf
@@ -811,12 +817,12 @@ stages:
       size: 9500
     - path: src/earth_similarity_explorer/pipeline/scoring.py
       hash: md5
-      md5: 8297192aa065ee6db21ef2b06efa6fc8
-      size: 10832
+      md5: c7457191ef4f68e8fa870783fe965410
+      size: 11935
     - path: src/earth_similarity_explorer/pipeline/stages/evaluation.py
       hash: md5
-      md5: 03ae1f5030e58bded56789876f180a0b
-      size: 19154
+      md5: 1dcf18f90c4b5f0a033fb8428bd4cfcc
+      size: 19581
     - path: src/earth_similarity_explorer/shared.py
       hash: md5
       md5: 42b0a324bb7691f61ece5f4380c3728b
@@ -853,8 +859,8 @@ stages:
       size: 10135
     - path: data/evaluation/schlehdorf/metrics.json
       hash: md5
-      md5: a530a4ad94353665ae471d1a28aed33a
-      size: 7147
+      md5: 7295459863ef357be2872078511eb46c
+      size: 7185
   labels@schlehdorf:
     cmd: uv run python -m earth_similarity_explorer.pipeline.stages.labels 
       schlehdorf
@@ -911,8 +917,8 @@ stages:
       size: 9500
     - path: src/earth_similarity_explorer/pipeline/scoring.py
       hash: md5
-      md5: 8297192aa065ee6db21ef2b06efa6fc8
-      size: 10832
+      md5: c7457191ef4f68e8fa870783fe965410
+      size: 11935
     - path: src/earth_similarity_explorer/pipeline/stages/labels.py
       hash: md5
       md5: ea5463b48669e41b7e3d1a9f2383303b
@@ -935,3 +941,188 @@ stages:
       md5: 307a399220ebd441d6c50441be9c3b10.dir
       size: 212124
       nfiles: 2
+  labels@upper-bavaria:
+    cmd: uv run python -m earth_similarity_explorer.pipeline.stages.labels 
+      upper-bavaria
+    deps:
+    - path: data/codebook/upper-bavaria/area_statistics.npz
+      hash: md5
+      md5: 0445997bb33c111a563ac8627fe5531c
+      size: 33804
+    - path: data/codebook/upper-bavaria/codes.tif
+      hash: md5
+      md5: 852ecb6209eff716d06ebb21c352df3e
+      size: 299541254
+    - path: data/codebook/upper-bavaria/stage1_codes.parquet
+      hash: md5
+      md5: 14a474370c8cf5419f7056e6f28ece50
+      size: 25569015
+    - path: data/codebook/upper-bavaria/stage2_codes.parquet
+      hash: md5
+      md5: ed55597a09f3302ff1e2389849c894bc
+      size: 116698
+    - path: data/embeddings/upper-bavaria
+      hash: md5
+      md5: 907380fe6e98de55e244eda94df9ca11.dir
+      size: 6231112908
+      nfiles: 66
+    - path: data/samples/upper-bavaria/evaluation.parquet
+      hash: md5
+      md5: 8dbf4903259631f8f0c8f244301850f3
+      size: 73036360
+    - path: inputs/areas/upper-bavaria.yaml
+      hash: md5
+      md5: a5e7f81b6fbf356f221cbbefafbbb2cb
+      size: 359
+    - path: inputs/labels/upper-bavaria
+      hash: md5
+      md5: 58a21f648d07961f5574f478cd767b41.dir
+      size: 644086818
+      nfiles: 6
+    - path: src/earth_similarity_explorer/pipeline/config.py
+      hash: md5
+      md5: f5622b4b640359c38c3b59afa5499db2
+      size: 4059
+    - path: src/earth_similarity_explorer/pipeline/embeddings.py
+      hash: md5
+      md5: 6de4122a2fb43ded3a0f6f77cf515159
+      size: 11207
+    - path: src/earth_similarity_explorer/pipeline/label_sets.py
+      hash: md5
+      md5: 18437bf2efd2560b027e8248a12767af
+      size: 6856
+    - path: src/earth_similarity_explorer/pipeline/params.py
+      hash: md5
+      md5: c7ee74ec757bd862cf4b705646b744c8
+      size: 9500
+    - path: src/earth_similarity_explorer/pipeline/scoring.py
+      hash: md5
+      md5: c7457191ef4f68e8fa870783fe965410
+      size: 11935
+    - path: src/earth_similarity_explorer/pipeline/stages/labels.py
+      hash: md5
+      md5: ea5463b48669e41b7e3d1a9f2383303b
+      size: 13904
+    - path: src/earth_similarity_explorer/shared.py
+      hash: md5
+      md5: 42b0a324bb7691f61ece5f4380c3728b
+      size: 9804
+    params:
+      params.yaml:
+        signature.alpha: 0.003
+      src/earth_similarity_explorer/settings.py:
+        EMBEDDING_PIXEL_SIZE_M: 10
+        EXPORT_INT8_NODATA: -128
+        MIN_CLASS_EVALUATION_PIXELS: 100
+        NO_CLASS: -1
+    outs:
+    - path: data/labels/upper-bavaria
+      hash: md5
+      md5: 5912681804c55a0c4969d5406d92920b.dir
+      size: 6874510
+      nfiles: 2
+  evaluation@upper-bavaria:
+    cmd: uv run python -m earth_similarity_explorer.pipeline.stages.evaluation 
+      upper-bavaria
+    deps:
+    - path: data/codebook/upper-bavaria/area_statistics.npz
+      hash: md5
+      md5: 0445997bb33c111a563ac8627fe5531c
+      size: 33804
+    - path: data/codebook/upper-bavaria/codes.tif
+      hash: md5
+      md5: 852ecb6209eff716d06ebb21c352df3e
+      size: 299541254
+    - path: data/embeddings/upper-bavaria
+      hash: md5
+      md5: 907380fe6e98de55e244eda94df9ca11.dir
+      size: 6231112908
+      nfiles: 66
+    - path: data/labels/upper-bavaria
+      hash: md5
+      md5: 5912681804c55a0c4969d5406d92920b.dir
+      size: 6874510
+      nfiles: 2
+    - path: data/samples/upper-bavaria/evaluation.parquet
+      hash: md5
+      md5: 8dbf4903259631f8f0c8f244301850f3
+      size: 73036360
+    - path: data/training/upper-bavaria/codebooks
+      hash: md5
+      md5: b1c3c99a5fa0812c9707e39d84653f5e.dir
+      size: 201134154
+      nfiles: 15
+    - path: data/training/upper-bavaria/runs.csv
+      hash: md5
+      md5: da069eaafea2ee902a267255079f7596
+      size: 3665
+    - path: inputs/areas/upper-bavaria.yaml
+      hash: md5
+      md5: a5e7f81b6fbf356f221cbbefafbbb2cb
+      size: 359
+    - path: src/earth_similarity_explorer/pipeline/codebook.py
+      hash: md5
+      md5: 1505c0bef326865b8b86a841c5c6e1dd
+      size: 12054
+    - path: src/earth_similarity_explorer/pipeline/config.py
+      hash: md5
+      md5: f5622b4b640359c38c3b59afa5499db2
+      size: 4059
+    - path: src/earth_similarity_explorer/pipeline/embeddings.py
+      hash: md5
+      md5: 6de4122a2fb43ded3a0f6f77cf515159
+      size: 11207
+    - path: src/earth_similarity_explorer/pipeline/kmeans.py
+      hash: md5
+      md5: 4fed7eb1700f04ba75a1ec3903877aa2
+      size: 4415
+    - path: src/earth_similarity_explorer/pipeline/params.py
+      hash: md5
+      md5: c7ee74ec757bd862cf4b705646b744c8
+      size: 9500
+    - path: src/earth_similarity_explorer/pipeline/scoring.py
+      hash: md5
+      md5: c7457191ef4f68e8fa870783fe965410
+      size: 11935
+    - path: src/earth_similarity_explorer/pipeline/stages/evaluation.py
+      hash: md5
+      md5: 1dcf18f90c4b5f0a033fb8428bd4cfcc
+      size: 19581
+    - path: src/earth_similarity_explorer/shared.py
+      hash: md5
+      md5: 42b0a324bb7691f61ece5f4380c3728b
+      size: 9804
+    params:
+      params.yaml:
+        evaluation:
+          band_percentiles:
+          - 0
+          - 50
+          - 90
+          - 99
+          - 99.9
+          - 100
+          signature_alphas:
+          - 0
+          - 0.001
+          - 0.003
+          - 0.01
+          - 0.03
+          bootstrap_resamples: 1000
+          confidence: 0.95
+        signature.alpha: 0.003
+      src/earth_similarity_explorer/settings.py:
+        EMBEDDING_PIXEL_SIZE_M: 10
+        EVALUATION_SEED: 0
+        EXPORT_INT8_NODATA: -128
+        EXPORT_INT8_SCALE: 127.5
+        STAGE1_CANDIDATES: 8
+    outs:
+    - path: data/evaluation/upper-bavaria/class_scores.parquet
+      hash: md5
+      md5: eed5798151c45fd81be9efca85053a79
+      size: 16688
+    - path: data/evaluation/upper-bavaria/metrics.json
+      hash: md5
+      md5: b4e62e07c5b88fbf3925c594c86a43c7
+      size: 7224

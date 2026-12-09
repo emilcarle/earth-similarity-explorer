@@ -10,6 +10,7 @@ from earth_similarity_explorer.pipeline.scoring import (
     get_best_model,
     get_class_quality,
     get_class_retrieval_interval,
+    get_explained_variance,
     get_overlap_shares,
     get_rarity_bands,
     get_relative_error,
@@ -47,6 +48,32 @@ def test_approximation_error_is_the_mean_of_one_minus_cosine_per_band() -> None:
     # (0 + 1) / 2 in the first band, 1 - 0.5 in the second
     np.testing.assert_allclose(actual=errors.to_numpy(), desired=[0.5, 0.5])
     assert errors.index.tolist() == ["0-50", "50-100"]
+
+
+@pytest.mark.parametrize(
+    argnames=("approximations", "explained_variance"),
+    argvalues=[
+        # Every pixel approximated by itself
+        ([[1, 0], [0, 1], [-1, 0], [0, -1]], 1),
+        # Every pixel approximated by the pixels' mean
+        ([[0, 0], [0, 0], [0, 0], [0, 0]], 0),
+        # Half of the pixels approximated by the mean
+        ([[1, 0], [0, 1], [0, 0], [0, 0]], 0.5),
+    ],
+)
+def test_explained_variance_compares_the_residual_with_the_spread_around_the_mean(
+    approximations: list[list[float]], explained_variance: float
+) -> None:
+    """Explained variance is 1 minus the residual over the spread around the mean."""
+    # Four unit vectors around the origin, whose mean is the origin
+    vectors: np.ndarray = np.array(object=[[1, 0], [0, 1], [-1, 0], [0, -1]])
+
+    np.testing.assert_allclose(
+        actual=get_explained_variance(
+            vectors=vectors, approximations=np.array(object=approximations)
+        ),
+        desired=explained_variance,
+    )
 
 
 def test_relative_error_weighs_each_band_by_the_scan_error() -> None:
