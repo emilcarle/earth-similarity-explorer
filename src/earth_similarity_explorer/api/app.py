@@ -46,6 +46,7 @@ from earth_similarity_explorer.api.search import (
     decode_scores,
     encode_scores,
     get_score_scale,
+    get_selection_alpha,
     get_selection_mean,
     score_codes,
 )
@@ -192,7 +193,7 @@ class LoadedArea:
         stage1_means: Stage-1 means (float32 array, K1 × 64).
         stage2_codes: Stage-2 codes (float32 array, K2 × 64).
         area_mean: Mean of the area's approximations (float64 array, 64).
-        signature_matrix: The area's signature matrix (float64 array, 64 × 64).
+        covariance: Covariance of the area's approximations (float64 array, 64 × 64).
         combinations: Pixel counts of the area per combination of codes and inverse
             length (PixelCounts).
         labels: Label sets and classes of the release (ReleaseLabels).
@@ -208,7 +209,7 @@ class LoadedArea:
     stage1_means: np.ndarray
     stage2_codes: np.ndarray
     area_mean: np.ndarray
-    signature_matrix: np.ndarray
+    covariance: np.ndarray
     combinations: PixelCounts
     labels: ReleaseLabels
     class_signatures: np.ndarray
@@ -220,9 +221,9 @@ def load_area(release: ObjectStore) -> LoadedArea:
     """Load an area's release into memory.
 
     The metadata, the labels, the codebook, the area statistics, the class means, the
-    code pixel counts and the labelled pixels come from their files. The signature
-    matrix and the area's principal axes are computed from the area's covariance. The
-    class signatures are computed from the class means.
+    code pixel counts and the labelled pixels come from their files. The area's
+    principal axes are computed from the area's covariance. The class signatures are
+    computed from the class means with the class alpha.
 
     Args:
         release: Storage of the area's release folder (obstore ObjectStore).
@@ -262,9 +263,9 @@ def load_area(release: ObjectStore) -> LoadedArea:
         ),
         shape=(1 + len(EMBEDDING_BANDS), len(EMBEDDING_BANDS)),
     )
-    # Calculate the signature matrix from the area's covariance (64 × 64)
-    signature_matrix: np.ndarray = get_signature_matrix(
-        covariance=area_statistics[1:], alpha=metadata.signature_alpha
+    # Calculate the signature matrix of the classes from the area's covariance (64 × 64)
+    class_signature_matrix: np.ndarray = get_signature_matrix(
+        covariance=area_statistics[1:], alpha=metadata.class_signature_alpha
     )
     # Read and check the labels, which give the number of classes in the class means
     # and the number of label sets of the labelled pixels' classes
@@ -289,14 +290,14 @@ def load_area(release: ObjectStore) -> LoadedArea:
         stage1_means=stage1_means,
         stage2_codes=stage2_codes,
         area_mean=area_statistics[0],
-        signature_matrix=signature_matrix,
+        covariance=area_statistics[1:],
         combinations=read_code_pixel_counts(release=release, metadata=metadata),
         labels=labels,
         # Find every class's signature at once, as the labels stage found it
         class_signatures=get_signature(
             selection_mean=class_means.astype(dtype=np.float64),
             area_mean=area_statistics[0],
-            signature_matrix=signature_matrix,
+            signature_matrix=class_signature_matrix,
         ),
         labelled_pixels=read_labelled_pixels(
             release=release,
@@ -459,7 +460,9 @@ def read_ground(loaded: LoadedArea, selection: Selection) -> tuple[int, PixelCou
     )
 
 
-def read_selection(loaded: LoadedArea, selection: Selection) -> tuple[int, PixelCounts]:
+def read_selection(
+    loaded: LoadedArea, selection: Selection
+) -> tuple[int, PixelCounts, float]:
     """Find the pixels of a selection, counting each pixel once.
 
     The ground's pixels come from the code tiles and the highlight parts' pixels from
@@ -476,6 +479,7 @@ def read_selection(loaded: LoadedArea, selection: Selection) -> tuple[int, Pixel
             ground pixels, the pyramid level of the code pixel counts.
         selected_pixels: The selection's pixels counted per combination, in
             full-resolution pixels (PixelCounts).
+        ground_share: The selection's ground share.
 
     Raises:
         HTTPException: 422 if a cell lies outside the grid of its pyramid level, a class
@@ -537,18 +541,27 @@ def read_selection(loaded: LoadedArea, selection: Selection) -> tuple[int, Pixel
             detail="The selection holds no pixel of the area",
         )
     level: int = ground_level if len(ground_pixels.pixel_counts) > 0 else counts_level
-    return level, selected_pixels
+    # Divide the full-resolution pixels of the ground that no highlight part holds by
+    # all of the selection's full-resolution pixels
+    ground_share: float = float(
+        ground_pixels.pixel_counts[~ground_highlighted].sum()
+        / selected_pixels.pixel_counts.sum()
+    )
+    return level, selected_pixels, ground_share
 
 
 def get_selection_signature(
-    loaded: LoadedArea, selection_mean: np.ndarray
+    loaded: LoadedArea, selection_mean: np.ndarray, ground_share: float
 ) -> np.ndarray:
     """Get the signature of a selection from the mean of its pixels' approximations.
+
+    The signature matrix takes the alpha that the selection's ground share gives.
 
     Args:
         loaded: The area that the selection lies in (LoadedArea).
         selection_mean: Mean of the selected pixels' approximations (float64 array,
             64).
+        ground_share: The selection's ground share.
 
     Returns:
         The selection's signature (float64 array, 64).
@@ -564,10 +577,19 @@ def get_selection_signature(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="The selection hardly differs from the whole area",
         )
+    # Find the alpha between the class alpha and the ground alpha that the ground share
+    # gives, and the signature matrix of that alpha (64 × 64)
+    alpha: float = get_selection_alpha(
+        ground_share=ground_share,
+        class_alpha=loaded.metadata.class_signature_alpha,
+        ground_alpha=loaded.metadata.ground_signature_alpha,
+    )
     return get_signature(
         selection_mean=selection_mean,
         area_mean=loaded.area_mean,
-        signature_matrix=loaded.signature_matrix,
+        signature_matrix=get_signature_matrix(
+            covariance=loaded.covariance, alpha=alpha
+        ),
     )
 
 
@@ -933,9 +955,10 @@ def health() -> Health:
 def similar_to_selection(area: str, selection: Selection) -> Response:
     """Score every code of an area against the selected pixels.
 
-    The query is the signature of the selected pixels. A pixel that lies in several
-    parts of the selection counts once. The API refuses a request body larger than
-    SELECTION_MAX_BODY_BYTES with 413.
+    The query is the signature of the selected pixels, whose alpha follows the
+    selection's ground share. A pixel that lies in several parts of the selection
+    counts once. The API refuses a request body larger than SELECTION_MAX_BODY_BYTES
+    with 413.
 
     \f
 
@@ -954,7 +977,9 @@ def similar_to_selection(area: str, selection: Selection) -> Response:
             pixel of the area or hardly differs from the whole area.
     """
     loaded: LoadedArea = get_area(area=area)
-    level, selected_pixels = read_selection(loaded=loaded, selection=selection)
+    level, selected_pixels, ground_share = read_selection(
+        loaded=loaded, selection=selection
+    )
     # Average the selected pixels' unit approximations, summed per code from the
     # inverse lengths of its pixels
     stage1_weights, stage2_weights = get_combination_code_weights(
@@ -973,7 +998,7 @@ def similar_to_selection(area: str, selection: Selection) -> Response:
     response: Response = build_score_response(
         loaded=loaded,
         query_vector=get_selection_signature(
-            loaded=loaded, selection_mean=selection_mean
+            loaded=loaded, selection_mean=selection_mean, ground_share=ground_share
         ),
     )
     response.headers[SELECTION_LEVEL_HEADER] = str(level)

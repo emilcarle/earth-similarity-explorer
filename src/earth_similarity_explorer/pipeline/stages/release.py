@@ -86,7 +86,8 @@ def build_metadata(
     inverse_length_max: float,
     stage1_score_bound: float,
     stage2_score_bound: float,
-    signature_alpha: float,
+    class_signature_alpha: float,
+    ground_signature_alpha: float,
     code_pixel_counts_level: int,
     size_bytes: int,
 ) -> ReleaseMetadata:
@@ -104,7 +105,10 @@ def build_metadata(
         inverse_length_max: Inverse length that the largest byte stands for.
         stage1_score_bound: Score bound of the stage-1 means.
         stage2_score_bound: Score bound of the stage-2 codes.
-        signature_alpha: Alpha of the area's signature matrix.
+        class_signature_alpha: Alpha of the signature matrix of a selection without
+            ground pixels, such as a class.
+        ground_signature_alpha: Alpha of the signature matrix of a selection of ground
+            pixels only.
         code_pixel_counts_level: Pyramid level whose code tiles the code pixel counts
             come from.
         size_bytes: Total size in bytes of the release's files except the metadata file.
@@ -129,7 +133,8 @@ def build_metadata(
             inverse_length_max=inverse_length_max,
             stage1_score_bound=stage1_score_bound,
             stage2_score_bound=stage2_score_bound,
-            signature_alpha=signature_alpha,
+            class_signature_alpha=class_signature_alpha,
+            ground_signature_alpha=ground_signature_alpha,
             code_pixel_counts_level=code_pixel_counts_level,
             size_bytes=size_bytes,
         )
@@ -584,7 +589,7 @@ def main() -> None:
     The stage reads the winner's code tables, code raster and area statistics from the
     area's codebook folder, the winner's split from the area's metrics, the class table
     and the evaluation classes from the area's labels folder, the label sets that the
-    area config names, and the signature's alpha from params.yaml. It writes the
+    area config names, and the signature's alphas from params.yaml. It writes the
     codebook, the area statistics, the labels, the class means, the code tiles of every
     pyramid level, the code pixel counts, the labelled pixels and the release metadata
     to the area's release folder.
@@ -713,7 +718,8 @@ def main() -> None:
         inverse_length_max=inverse_length_max,
         stage1_score_bound=get_score_bound(codes=stage1_means),
         stage2_score_bound=get_score_bound(codes=stage2_codes),
-        signature_alpha=params.signature.alpha,
+        class_signature_alpha=params.signature.class_alpha,
+        ground_signature_alpha=params.signature.ground_alpha,
         code_pixel_counts_level=code_pixel_counts_level,
         size_bytes=get_release_size(release_dir=out_dir),
     )

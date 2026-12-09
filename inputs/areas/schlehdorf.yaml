@@ -18,3 +18,7 @@ overrides:
   sweep:
     id_bits: 14
     stage1_bits: [8, 9]
+  # The pixel and patch queries rank half of the 20,000 evaluation pixels and are drawn
+  # from the other half
+  evaluation:
+    scored_pixels: 10000

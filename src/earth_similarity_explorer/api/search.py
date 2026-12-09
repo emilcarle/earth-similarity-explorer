@@ -6,6 +6,8 @@ similarity to the query is the sum of its two codes' scores times its inverse le
 Terms:
     query: Vector that the pixels are compared with. A search's query is the signature
         of its selection.
+    ground share: Share of a selection's pixels that come from its ground and not from
+        its highlight parts.
     score: Inner product of a stage-1 mean or a stage-2 code with the unit-length
         query, times the search's score scale.
     score scale: Factor that stretches all scores of a search until the stage closer to
@@ -14,8 +16,8 @@ Terms:
     score level: A score stored as a 16-bit integer. Minus the stage's score bound
         becomes 0 and plus the score bound becomes SCORE_LEVEL_MAX.
 
-Terms of the codebook are defined in pipeline.codebook and those of the release in
-shared.
+Terms of the codebook are defined in pipeline.codebook, those of the release and the
+signature in shared and those of the selection in api.selection.
 """
 
 import numpy as np
@@ -48,6 +50,27 @@ def get_selection_mean(
     # Calculate the weighted sum of the stage-1 means and of the stage-2 codes (by the
     # summed inverse lengths of each code, 64) and divide it by the number of pixels
     return (stage1_weights @ stage1_means + stage2_weights @ stage2_codes) / pixel_count
+
+
+def get_selection_alpha(
+    ground_share: float, class_alpha: float, ground_alpha: float
+) -> float:
+    """Get the alpha of a selection's signature matrix from its ground share.
+
+    The alpha moves on a log scale from the class alpha at a ground share of 0 to the
+    ground alpha at a ground share of 1.
+
+    Args:
+        ground_share: The selection's ground share (0 to 1).
+        class_alpha: Alpha of a selection without ground pixels (positive).
+        ground_alpha: Alpha of a selection of ground pixels only (positive).
+
+    Returns:
+        The selection's alpha.
+    """
+    # Weigh the two alphas by the ground share on a log scale (a weighted geometric
+    # mean)
+    return class_alpha ** (1 - ground_share) * ground_alpha**ground_share
 
 
 def score_codes(

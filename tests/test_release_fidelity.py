@@ -65,6 +65,7 @@ from earth_similarity_explorer.shared import (
     ReleaseLabels,
     ReleaseMetadata,
     get_signature,
+    get_signature_matrix,
 )
 
 AREA_ID: str = "schlehdorf"
@@ -459,7 +460,8 @@ def test_selection_query_is_the_signature_of_its_pixels(
         response=response, metadata=loaded.metadata, pixels=pixels
     )
 
-    # The query is the signature of the selected pixels' mean. The test adds the float32
+    # The query is the signature of the selected pixels' mean, with the ground alpha
+    # since the square holds ground pixels only. The test adds the float32
     # codes in another order than the API, and the signature matrix enlarges that
     # rounding to about 1e-7
     np.testing.assert_allclose(
@@ -467,7 +469,10 @@ def test_selection_query_is_the_signature_of_its_pixels(
         desired=get_signature(
             selection_mean=approximations[is_selected].mean(axis=0),
             area_mean=loaded.area_mean,
-            signature_matrix=loaded.signature_matrix,
+            signature_matrix=get_signature_matrix(
+                covariance=loaded.covariance,
+                alpha=loaded.metadata.ground_signature_alpha,
+            ),
         ),
         atol=1e-5,
     )
@@ -534,7 +539,9 @@ def test_cloud_places_a_selections_pixels_by_their_similarity_on_the_first_axis(
         actual=places[:, 0], desired=similarities / unit - centre[0], atol=1e-4
     )
     # The centre is the pixels' mean. The first axis's radius holds nearly all pixels
-    # within ±1, and so does the radius that the other two axes share.
+    # within ±1, and so does the radius that the other two axes share. Pixels that share
+    # a code pair can lie exactly at a radius, where float32 rounding puts them a hair
+    # beyond 1.
     np.testing.assert_allclose(actual=places.mean(axis=0), desired=0, atol=1e-6)
-    assert np.mean(np.abs(places[:, 0]) <= 1) >= 0.998
-    assert np.mean(np.abs(places[:, 1:]) <= 1) >= 0.998
+    assert np.mean(np.abs(places[:, 0]) <= 1 + 1e-6) >= 0.998
+    assert np.mean(np.abs(places[:, 1:]) <= 1 + 1e-6) >= 0.998

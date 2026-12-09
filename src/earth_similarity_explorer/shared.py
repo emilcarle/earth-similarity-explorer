@@ -84,7 +84,10 @@ class ReleaseMetadata(BaseModel):
             for.
         stage1_score_bound: Score bound of the stage-1 codes.
         stage2_score_bound: Score bound of the stage-2 codes.
-        signature_alpha: Alpha of the area's signature matrix.
+        class_signature_alpha: Alpha of the signature matrix of a selection without
+            ground pixels, such as a class.
+        ground_signature_alpha: Alpha of the signature matrix of a selection of ground
+            pixels only.
         code_pixel_counts_level: Pyramid level whose code tiles the code pixel counts
             come from.
         size_bytes: Total size in bytes of the release's files except the metadata file.
@@ -108,7 +111,8 @@ class ReleaseMetadata(BaseModel):
     inverse_length_max: PositiveFloat
     stage1_score_bound: PositiveFloat
     stage2_score_bound: PositiveFloat
-    signature_alpha: NonNegativeFloat
+    class_signature_alpha: PositiveFloat
+    ground_signature_alpha: PositiveFloat
     code_pixel_counts_level: NonNegativeInt
     size_bytes: PositiveInt
 
