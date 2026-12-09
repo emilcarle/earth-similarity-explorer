@@ -106,8 +106,9 @@ def main() -> None:
     evaluation_pixels (int64), best_f1, precision, recall and threshold (float64),
     curve_scores and curve_probabilities (lists of float64), and A00 to A63 (float64
     values of the class's mean approximation). The evaluation classes table has one row
-    per evaluation pixel with its pixel_id (int64) and one column per label set that
-    holds the pixel's class ID or NO_CLASS (int16).
+    per evaluation pixel with its pixel_id (int64), its stage1_code and stage2_code
+    (uint16) and one column per label set that holds the pixel's class ID or NO_CLASS
+    (int16).
     """
     # Read the area config from the command line, and the area's parameters
     config, _ = load_area_from_command_line(
@@ -155,8 +156,9 @@ def main() -> None:
         name: np.zeros(shape=len(label_set.classes), dtype=np.int64)
         for name, (_, label_set) in label_sets.items()
     }
-    # Collect the evaluation pixels' approximations and their class index in each label
+    # Collect the evaluation pixels' codes, approximations and class index in each label
     # set, in pixel ID order
+    evaluation_codes: list[np.ndarray] = []
     evaluation_approximations: list[np.ndarray] = []
     evaluation_indices: dict[str, list[np.ndarray]] = {name: [] for name in label_sets}
 
@@ -188,6 +190,7 @@ def main() -> None:
             )
             is_evaluation: np.ndarray = np.zeros(shape=len(approximations), dtype=bool)
             is_evaluation[evaluation_ids[first:stop] - offsets[tile]] = True
+            evaluation_codes.append(tile_codes[:, is_evaluation])
             evaluation_approximations.append(approximations[is_evaluation])
 
             for name, (path, label_set) in label_sets.items():
@@ -221,10 +224,18 @@ def main() -> None:
     )
 
     # Build the class table from every class with enough evaluation pixels, and the
-    # evaluation pixels' class IDs in each label set
+    # evaluation pixels' codes and class IDs in each label set
     class_rows: list[dict[str, object]] = []
     class_means: list[np.ndarray] = []
-    evaluation_classes: pd.DataFrame = pd.DataFrame(data={"pixel_id": evaluation_ids})
+    # Join the evaluation pixels' codes of all tiles (2 × evaluation pixels)
+    codes_of_evaluation: np.ndarray = np.concatenate(evaluation_codes, axis=1)
+    evaluation_classes: pd.DataFrame = pd.DataFrame(
+        data={
+            "pixel_id": evaluation_ids,
+            "stage1_code": codes_of_evaluation[0],
+            "stage2_code": codes_of_evaluation[1],
+        }
+    )
     for name, (_, label_set) in label_sets.items():
         indices: np.ndarray = np.concatenate(evaluation_indices[name])
         evaluation_pixels: np.ndarray = np.bincount(

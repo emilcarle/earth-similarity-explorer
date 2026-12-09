@@ -7,13 +7,14 @@ selection, with or without the query of a search, with the cloud position of eve
 code.
 
 Terms of the release are defined in shared, those of the search in api.search, those
-of the slider in api.slider_thresholds, those of the selection in api.selection and
-those of the cloud in api.cloud.
+of the slider and the class marks in api.thresholds, those of the selection in
+api.selection and those of the cloud in api.cloud.
 
 Run from the project root with
     uv run uvicorn earth_similarity_explorer.api.app:app
 """
 
+import json
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -47,15 +48,17 @@ from earth_similarity_explorer.api.selection import (
     find_selected_pixels,
     get_code_weights,
 )
-from earth_similarity_explorer.api.slider_thresholds import (
+from earth_similarity_explorer.api.thresholds import (
+    LabelledPixels,
     PixelCounts,
+    find_class_marks,
     find_highlighted_combinations,
     get_combination_code_weights,
     get_combination_similarities,
     get_similarity_histogram,
-    get_slider_breaks,
     get_slider_thresholds,
     read_code_pixel_counts,
+    read_labelled_pixels,
 )
 from earth_similarity_explorer.settings import (
     AREA_STATISTICS_BIN_FILE,
@@ -70,16 +73,18 @@ from earth_similarity_explorer.settings import (
     EMBEDDING_BANDS,
     PINNED_RELEASES,
     QUERY_HEADER,
+    RELEASE_LABELS_FILE,
     RELEASE_METADATA_FILE,
     SELECTION_LEVEL_HEADER,
     SELECTION_MAX_BODY_BYTES,
     SIGNATURE_MIN_DIFFERENCE,
     SITE_ORIGIN,
-    SLIDER_BREAKS_HEADER,
     SLIDER_DTYPE,
+    SLIDER_MARKS_HEADER,
     ApiSettings,
 )
 from earth_similarity_explorer.shared import (
+    ReleaseLabels,
     ReleaseMetadata,
     get_signature,
     get_signature_matrix,
@@ -168,6 +173,9 @@ class LoadedArea:
         signature_matrix: The area's signature matrix (float64 array, 64 × 64).
         combinations: Pixel counts of the area per combination of codes and inverse
             length (PixelCounts).
+        labels: Label sets and classes of the release (ReleaseLabels).
+        labelled_pixels: The release's labelled pixels with their classes
+            (LabelledPixels).
         global_axes: Principal axes of the area's approximations, which every
             selection's cloud axes point along (float64 array, 3 × 64).
     """
@@ -179,15 +187,17 @@ class LoadedArea:
     area_mean: np.ndarray
     signature_matrix: np.ndarray
     combinations: PixelCounts
+    labels: ReleaseLabels
+    labelled_pixels: LabelledPixels
     global_axes: np.ndarray
 
 
 def load_area(release: ObjectStore) -> LoadedArea:
     """Load an area's release into memory.
 
-    The metadata, the codebook, the area statistics and the code pixel counts come from
-    their files. The signature matrix and the area's principal axes are computed from
-    the area's covariance.
+    The metadata, the labels, the codebook, the area statistics, the code pixel counts
+    and the labelled pixels come from their files. The signature matrix and the area's
+    principal axes are computed from the area's covariance.
 
     Args:
         release: Storage of the area's release folder (obstore ObjectStore).
@@ -196,11 +206,11 @@ def load_area(release: ObjectStore) -> LoadedArea:
         Everything the API keeps in memory for the area (LoadedArea).
 
     Raises:
-        pydantic.ValidationError: The metadata file misses a field or holds an invalid
-            or unknown field.
+        pydantic.ValidationError: The metadata file or the labels file misses a field or
+            holds an invalid or unknown field.
         ValueError: The codebook file doesn't hold exactly K1 + K2 codes, the area
-            statistics file doesn't hold one mean and one covariance, or the code pixel
-            counts file doesn't hold whole records.
+            statistics file doesn't hold one mean and one covariance, or a file of the
+            code pixel counts or the labelled pixels doesn't hold whole records.
     """
     # Read and check the metadata, which gives the number of codes in each stage
     metadata: ReleaseMetadata = ReleaseMetadata.model_validate_json(
@@ -226,6 +236,11 @@ def load_area(release: ObjectStore) -> LoadedArea:
         ),
         shape=(1 + len(EMBEDDING_BANDS), len(EMBEDDING_BANDS)),
     )
+    # Read and check the labels, which give the number of label sets of the labelled
+    # pixels' classes
+    labels: ReleaseLabels = ReleaseLabels.model_validate_json(
+        json_data=bytes(obstore.get(store=release, path=RELEASE_LABELS_FILE).bytes())
+    )
     # Find the area's principal axes without reference axes, so each axis points along
     # its largest component
     global_axes, _ = get_cloud_axes(covariance=area_statistics[1:])
@@ -239,6 +254,12 @@ def load_area(release: ObjectStore) -> LoadedArea:
             covariance=area_statistics[1:], alpha=metadata.signature_alpha
         ),
         combinations=read_code_pixel_counts(release=release, metadata=metadata),
+        labels=labels,
+        labelled_pixels=read_labelled_pixels(
+            release=release,
+            metadata=metadata,
+            label_set_count=len(labels.label_sets),
+        ),
         global_axes=global_axes,
     )
 
@@ -276,7 +297,7 @@ app.add_middleware(
     allow_headers=[BODY_HASH_HEADER],
     expose_headers=[
         SELECTION_LEVEL_HEADER,
-        SLIDER_BREAKS_HEADER,
+        SLIDER_MARKS_HEADER,
         QUERY_HEADER,
         CLOUD_EXPLAINED_VARIANCE_HEADER,
         CLOUD_CENTRE_HEADER,
@@ -366,6 +387,7 @@ def read_highlight(loaded: LoadedArea, highlight: HighlightQuery) -> PixelCounts
         combinations=loaded.combinations,
         similarities=get_page_similarities(
             loaded=loaded,
+            combinations=loaded.combinations,
             encoded_stage1_scores=encoded_stage1_scores,
             encoded_stage2_scores=encoded_stage2_scores,
         ),
@@ -455,25 +477,29 @@ def encode_code_scores(
 
 
 def get_page_similarities(
-    loaded: LoadedArea, encoded_stage1_scores: bytes, encoded_stage2_scores: bytes
+    loaded: LoadedArea,
+    combinations: PixelCounts,
+    encoded_stage1_scores: bytes,
+    encoded_stage2_scores: bytes,
 ) -> np.ndarray:
-    """Return the similarity of the area's pixels as the page finds it from the scores.
+    """Return the similarity of pixels as the page finds it from the scores.
 
     Args:
         loaded: The searched area (LoadedArea).
+        combinations: Pixels of the area counted per combination of codes and inverse
+            length, such as the code pixel counts or the labelled pixels (PixelCounts).
         encoded_stage1_scores: Score level of each stage-1 code (bytes, one
             little-endian uint16 per code).
         encoded_stage2_scores: Score level of each stage-2 code (bytes, one
             little-endian uint16 per code).
 
     Returns:
-        Similarity of each combination's pixels in loaded.combinations (float64 array,
-        combinations).
+        Similarity of each combination's pixels (float64 array, combinations).
     """
     # Decode the score levels the way the page does, so a threshold highlights the same
     # pixels here and on the page
     return get_combination_similarities(
-        combinations=loaded.combinations,
+        combinations=combinations,
         stage1_scores=decode_scores(
             encoded_scores=encoded_stage1_scores,
             score_bound=loaded.metadata.stage1_score_bound,
@@ -501,9 +527,9 @@ def build_score_response(loaded: LoadedArea, query_vector: np.ndarray) -> Respon
               float32 each).
             - The share of the area that each threshold highlights (little-endian
               float32 each).
-        The header SLIDER_BREAKS_HEADER lists the slider positions of the search's
-        natural breaks, separated by commas. The header is empty for a search without
-        breaks. The header QUERY_HEADER lists the 64 values of the query, separated by
+        The header SLIDER_MARKS_HEADER holds the search's class marks as a JSON list.
+        Each mark gives the class's key, the mark's slider position and the class's F1
+        there. The header QUERY_HEADER lists the 64 values of the query, separated by
         commas, each written so that it reads back as exactly the same number.
     """
     encoded_stage1_scores, encoded_stage2_scores = encode_code_scores(
@@ -514,6 +540,7 @@ def build_score_response(loaded: LoadedArea, query_vector: np.ndarray) -> Respon
     bin_pixels, bin_edges = get_similarity_histogram(
         similarities=get_page_similarities(
             loaded=loaded,
+            combinations=loaded.combinations,
             encoded_stage1_scores=encoded_stage1_scores,
             encoded_stage2_scores=encoded_stage2_scores,
         ),
@@ -522,9 +549,32 @@ def build_score_response(loaded: LoadedArea, query_vector: np.ndarray) -> Respon
     thresholds, highlighted_shares = get_slider_thresholds(
         bin_pixels=bin_pixels, bin_edges=bin_edges
     )
-    # Send the scores, then the thresholds, then the shares, with the slider positions
-    # of the natural breaks and the query in headers. Python writes a float as the
-    # shortest text that reads back as the same number.
+    # Light the labelled pixels with the slider's thresholds to find the class marks
+    marked_class_ids, mark_positions, mark_f1s = find_class_marks(
+        similarities=get_page_similarities(
+            loaded=loaded,
+            combinations=loaded.labelled_pixels.pixels,
+            encoded_stage1_scores=encoded_stage1_scores,
+            encoded_stage2_scores=encoded_stage2_scores,
+        ),
+        class_ids=loaded.labelled_pixels.class_ids,
+        class_count=len(loaded.labels.classes),
+        thresholds=thresholds,
+    )
+    # Name each mark's class by its key, which stays the same across releases
+    class_marks: list[dict[str, str | int | float]] = [
+        {
+            "key": loaded.labels.classes[class_id].key,
+            "position": int(position),
+            "f1": round(float(f1), ndigits=3),
+        }
+        for class_id, position, f1 in zip(
+            marked_class_ids, mark_positions, mark_f1s, strict=True
+        )
+    ]
+    # Send the scores, then the thresholds, then the shares, with the class marks and
+    # the query in headers. Python writes a float as the shortest text that reads back
+    # as the same number.
     return Response(
         content=encoded_stage1_scores
         + encoded_stage2_scores
@@ -532,9 +582,7 @@ def build_score_response(loaded: LoadedArea, query_vector: np.ndarray) -> Respon
         + highlighted_shares.astype(dtype=SLIDER_DTYPE).tobytes(),
         media_type="application/octet-stream",
         headers={
-            SLIDER_BREAKS_HEADER: ",".join(
-                str(position) for position in get_slider_breaks(bin_pixels=bin_pixels)
-            ),
+            SLIDER_MARKS_HEADER: json.dumps(obj=class_marks, separators=(",", ":")),
             QUERY_HEADER: ",".join(str(float(value)) for value in query_vector),
         },
     )

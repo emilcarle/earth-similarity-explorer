@@ -1,10 +1,10 @@
 """The release stage that writes the files that the search API and web page serve.
 
 The stage turns the winning codebook, the code raster and the area statistics of the
-assignment stage and the classes of the labels stage into a release. It writes the
-codebook, the area statistics, the code pixel counts and the class means as one binary
-file each, the code tiles of every pyramid level as PNGs, and the labels and the release
-metadata as JSON.
+assignment stage and the classes and evaluation classes of the labels stage into a
+release. It writes the codebook, the area statistics, the code pixel counts, the class
+means and the labelled pixels as binary files, the code tiles of every pyramid level as
+PNGs, and the labels and the release metadata as JSON.
 
 Terms of the release are defined in shared, those of the codebook in pipeline.codebook,
 those of the code grid in pipeline.stages.assignment, those of the label sets in
@@ -49,14 +49,21 @@ from earth_similarity_explorer.settings import (
     CODES_FILE,
     CODES_NODATA,
     EMBEDDING_BANDS,
+    EVALUATION_CLASSES_FILE,
     EVALUATION_DIR,
     INVERSE_LENGTH_BYTE_MAX,
+    LABELLED_PIXEL_CLASSES_DTYPE,
+    LABELLED_PIXEL_CLASSES_FILE,
+    LABELLED_PIXELS_COUNT,
+    LABELLED_PIXELS_DTYPE,
+    LABELLED_PIXELS_FILE,
     LABELS_DIR,
     METRICS_FILE,
     NO_CODE_ID,
     RELEASE_DIR,
     RELEASE_LABELS_FILE,
     RELEASE_METADATA_FILE,
+    RELEASE_SEED,
     STAGE1_CODES_FILE,
     STAGE2_CODES_FILE,
 )
@@ -267,14 +274,15 @@ def get_inverse_lengths(
 
 
 def pack_code_ids(codes: np.ndarray, stage2_bits: int) -> np.ndarray:
-    """Pack the two codes of each pixel of a tile into one packed ID.
+    """Pack the two codes of each pixel into one packed ID.
 
     Args:
-        codes: The tile's code grid (uint16 array, 2 × rows × columns).
+        codes: Stage-1 and stage-2 code of each pixel, such as a tile's code grid
+            (uint16 array, 2 × pixels in any shape).
         stage2_bits: Number of lowest bits that hold the stage-2 code.
 
     Returns:
-        Packed ID of every pixel (uint32 array, rows × columns).
+        Packed ID of every pixel (uint32 array, pixels in the shape of one band).
     """
     # Shift the stage-1 code above the stage-2 bits and add the stage-2 code
     packed: np.ndarray = (codes[0].astype(dtype=np.uint32) << stage2_bits) + codes[1]
@@ -294,13 +302,15 @@ def get_inverse_length_bytes(
     Pixels outside the area get the byte 0.
 
     Args:
-        codes: The tile's code grid (uint16 array, 2 × rows × columns).
+        codes: Stage-1 and stage-2 code of each pixel, such as a tile's code grid
+            (uint16 array, 2 × pixels in any shape).
         inverse_lengths: Inverse length of every code pair (float64 array, K1 × K2).
         inverse_length_min: Inverse length that becomes the byte 0.
         inverse_length_max: Inverse length that becomes the largest byte.
 
     Returns:
-        Inverse length byte of every pixel (uint8 array, rows × columns).
+        Inverse length byte of every pixel (uint8 array, pixels in the shape of one
+        band).
     """
     inside: np.ndarray = codes[0] != CODES_NODATA
     # Look up the inverse length of each inside pixel's code pair
@@ -533,15 +543,51 @@ def count_code_pixels(
     return code_pixel_counts
 
 
+# LABELLED PIXELS
+def encode_labelled_pixels(
+    codes: np.ndarray,
+    stage2_bits: int,
+    inverse_lengths: np.ndarray,
+    inverse_length_min: float,
+    inverse_length_max: float,
+) -> np.ndarray:
+    """Encode the labelled pixels' codes as the code tiles hold them.
+
+    Args:
+        codes: Stage-1 and stage-2 code of each labelled pixel (uint16 array, 2 ×
+            pixels).
+        stage2_bits: Number of lowest bits of a packed ID that hold the stage-2 code.
+        inverse_lengths: Inverse length of every code pair (float64 array, K1 × K2).
+        inverse_length_min: Inverse length that becomes the byte 0.
+        inverse_length_max: Inverse length that becomes the largest byte.
+
+    Returns:
+        The labelled pixels (structured array of LABELLED_PIXELS_DTYPE, one record per
+        pixel).
+    """
+    labelled_pixels: np.ndarray = np.empty(
+        shape=codes.shape[1], dtype=LABELLED_PIXELS_DTYPE
+    )
+    labelled_pixels["packed_id"] = pack_code_ids(codes=codes, stage2_bits=stage2_bits)
+    labelled_pixels["inverse_length_byte"] = get_inverse_length_bytes(
+        codes=codes,
+        inverse_lengths=inverse_lengths,
+        inverse_length_min=inverse_length_min,
+        inverse_length_max=inverse_length_max,
+    )
+    return labelled_pixels
+
+
 def main() -> None:
     """Write the release of the area named on the command line.
 
     The stage reads the winner's code tables, code raster and area statistics from the
     area's codebook folder, the winner's split from the area's metrics, the class table
-    from the area's labels folder, the label sets that the area config names, and the
-    signature's alpha from params.yaml. It writes the codebook, the area statistics, the
-    labels, the class means, the code tiles of every pyramid level, the code pixel
-    counts and the release metadata to the area's release folder.
+    and the evaluation classes from the area's labels folder, the label sets that the
+    area config names, and the signature's alpha from params.yaml. It writes the
+    codebook, the area statistics, the labels, the class means, the code tiles of every
+    pyramid level, the code pixel counts, the labelled pixels and the release metadata
+    to the area's release folder.
     """
     # Read the area config from the command line
     config, _ = load_area_from_command_line(
@@ -631,6 +677,30 @@ def main() -> None:
         inverse_length_max=inverse_length_max,
     )
     (out_dir / CODE_PIXEL_COUNTS_FILE).write_bytes(data=code_pixel_counts.tobytes())
+
+    # Draw the labelled pixels from the evaluation pixels, which no class mean includes,
+    # or keep all of them in an area with fewer
+    evaluation_classes: pd.DataFrame = pd.read_parquet(
+        path=LABELS_DIR / config.id / EVALUATION_CLASSES_FILE
+    )
+    labelled: pd.DataFrame = evaluation_classes.sample(
+        n=min(LABELLED_PIXELS_COUNT, len(evaluation_classes)), random_state=RELEASE_SEED
+    )
+    # Write their codes as the code tiles hold them
+    labelled_pixels: np.ndarray = encode_labelled_pixels(
+        codes=labelled[["stage1_code", "stage2_code"]].to_numpy().T,
+        stage2_bits=stage2_bits,
+        inverse_lengths=inverse_lengths,
+        inverse_length_min=inverse_length_min,
+        inverse_length_max=inverse_length_max,
+    )
+    (out_dir / LABELLED_PIXELS_FILE).write_bytes(data=labelled_pixels.tobytes())
+    # Write their class IDs with one column per label set in the labels file's order
+    (out_dir / LABELLED_PIXEL_CLASSES_FILE).write_bytes(
+        data=labelled[[label_set.id for label_set in labels.label_sets]]
+        .to_numpy(dtype=LABELLED_PIXEL_CLASSES_DTYPE)
+        .tobytes()
+    )
 
     # Write the metadata as compact JSON, since it lists every tile of every level
     metadata: ReleaseMetadata = build_metadata(

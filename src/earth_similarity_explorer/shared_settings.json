@@ -6,7 +6,7 @@
   "SLIDER_MIN_SHARE": 0.0001,
   "SLIDER_STEPS_PER_DECADE": 100,
   "SELECTION_LEVEL_HEADER": "Selection-Level",
-  "SLIDER_BREAKS_HEADER": "Slider-Breaks",
+  "SLIDER_MARKS_HEADER": "Slider-Marks",
   "CLOUD_EXPLAINED_VARIANCE_HEADER": "Explained-Variance",
   "CLOUD_CENTRE_HEADER": "Cloud-Centre",
   "CLOUD_SIMILARITY_UNIT_HEADER": "Cloud-Similarity-Unit",
