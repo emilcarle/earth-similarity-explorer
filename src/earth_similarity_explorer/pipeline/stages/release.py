@@ -72,6 +72,8 @@ from earth_similarity_explorer.shared import (
     ReleaseLabels,
     ReleaseLabelSet,
     ReleaseMetadata,
+    get_signature,
+    get_signature_matrix,
 )
 
 
@@ -201,7 +203,7 @@ def build_release_labels(
         classes: The class table of the labels stage, one row per class in class ID
             order. The columns used are label_set, code and name (str), pixels (int64),
             best_f1 and threshold (float64), and curve_scores and curve_probabilities
-            (arrays of float64).
+            (arrays of float64), and score_min and score_max (float64).
         label_sets: The area's label sets in the order of the area config, keyed by
             their id (dict of str to LabelSet).
 
@@ -230,6 +232,8 @@ def build_release_labels(
                 pixels=row["pixels"],
                 best_f1=row["best_f1"],
                 threshold=row["threshold"],
+                score_min=row["score_min"],
+                score_max=row["score_max"],
                 curve_scores=row["curve_scores"].tolist(),
                 curve_probabilities=row["curve_probabilities"].tolist(),
             )
@@ -251,6 +255,61 @@ def get_score_bound(codes: np.ndarray) -> float:
     # A query scaled to length 1 scores a code at most the code's own length (when both
     # point the same way), so the longest code bounds every score
     return float(np.linalg.norm(x=codes, axis=1).max())
+
+
+def get_class_score_ranges(
+    class_signatures: np.ndarray,
+    stage1_means: np.ndarray,
+    stage2_codes: np.ndarray,
+    inverse_lengths: np.ndarray,
+    code_pixel_counts: np.ndarray,
+    stage2_bits: int,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Find each class's lowest and highest score over the pixels of the pixel counts.
+
+    Args:
+        class_signatures: Signature of each class (float64 array, classes × 64).
+        stage1_means: Stage-1 means (float32 array, K1 × 64).
+        stage2_codes: Stage-2 codes (float32 array, K2 × 64).
+        inverse_lengths: Inverse length of every code pair (float64 array, K1 × K2).
+        code_pixel_counts: The area's pixels counted per packed ID and inverse length
+            byte (structured array of CODE_PIXEL_COUNTS_DTYPE, one record per
+            combination).
+        stage2_bits: Number of lowest bits of a packed ID that hold the stage-2 code.
+
+    Returns:
+        score_mins: Lowest score of each class (float64 array, classes).
+        score_maxs: Highest score of each class (float64 array, classes).
+    """
+    # Split each combination's packed ID into its stage-1 code (the bits above the
+    # stage-2 bits) and its stage-2 code (the stage-2 bits)
+    pixel_stage1_codes: np.ndarray = code_pixel_counts["packed_id"] >> stage2_bits
+    pixel_stage2_codes: np.ndarray = code_pixel_counts["packed_id"] & (
+        2**stage2_bits - 1
+    )
+    # Look up the exact inverse length of each combination's code pair
+    pixel_inverse_lengths: np.ndarray = inverse_lengths[
+        pixel_stage1_codes, pixel_stage2_codes
+    ]
+    # Score every stage-1 mean and stage-2 code under each class's signature
+    # (classes × K1 and classes × K2)
+    stage1_scores: np.ndarray = class_signatures @ stage1_means.T
+    stage2_scores: np.ndarray = class_signatures @ stage2_codes.T
+    score_mins: list[float] = []
+    score_maxs: list[float] = []
+    # Score the combinations one class at a time, since all classes at once would take
+    # gigabytes for a large area
+    for class_stage1_scores, class_stage2_scores in zip(
+        stage1_scores, stage2_scores, strict=True
+    ):
+        # Add the scores of the two codes and multiply by the inverse length
+        pixel_scores: np.ndarray = (
+            class_stage1_scores[pixel_stage1_codes]
+            + class_stage2_scores[pixel_stage2_codes]
+        ) * pixel_inverse_lengths
+        score_mins.append(float(pixel_scores.min()))
+        score_maxs.append(float(pixel_scores.max()))
+    return np.array(object=score_mins), np.array(object=score_maxs)
 
 
 # CODE TILES
@@ -590,9 +649,9 @@ def main() -> None:
     area's codebook folder, the winner's split from the area's metrics, the class table
     and the evaluation classes from the area's labels folder, the label sets that the
     area config names, and the signature's alphas from params.yaml. It writes the
-    codebook, the area statistics, the labels, the class means, the code tiles of every
-    pyramid level, the code pixel counts, the labelled pixels and the release metadata
-    to the area's release folder.
+    codebook, the area statistics, the class means, the code tiles of every pyramid
+    level, the code pixel counts, the labels with each class's score range, the
+    labelled pixels and the release metadata to the area's release folder.
     """
     # Read the area config from the command line
     config, _ = load_area_from_command_line(
@@ -625,26 +684,18 @@ def main() -> None:
 
     # Write the area's mean and covariance
     with np.load(file=codebook_dir / AREA_STATISTICS_FILE) as area_statistics:
-        write_area_statistics(
-            area_mean=area_statistics["area_mean"],
-            covariance=area_statistics["covariance"],
-            path=out_dir / AREA_STATISTICS_BIN_FILE,
-        )
+        area_mean: np.ndarray = area_statistics["area_mean"]
+        covariance: np.ndarray = area_statistics["covariance"]
+    write_area_statistics(
+        area_mean=area_mean,
+        covariance=covariance,
+        path=out_dir / AREA_STATISTICS_BIN_FILE,
+    )
 
-    # Write the label sets and classes as JSON. The label sets are named by their YAML
-    # file, as in the labels stage
-    classes: pd.DataFrame = pd.read_parquet(path=LABELS_DIR / config.id / CLASSES_FILE)
-    labels: ReleaseLabels = build_release_labels(
-        classes=classes,
-        label_sets={path.stem: load_label_set(path=path) for path in config.labels},
-    )
-    (out_dir / RELEASE_LABELS_FILE).write_text(
-        data=labels.model_dump_json(), encoding="utf-8"
-    )
     # Write the class means in class ID order (classes × 64)
-    (out_dir / CLASS_MEANS_BIN_FILE).write_bytes(
-        data=classes[EMBEDDING_BANDS].to_numpy(dtype=CLASS_MEANS_DTYPE).tobytes()
-    )
+    classes: pd.DataFrame = pd.read_parquet(path=LABELS_DIR / config.id / CLASSES_FILE)
+    class_means: np.ndarray = classes[EMBEDDING_BANDS].to_numpy(dtype=CLASS_MEANS_DTYPE)
+    (out_dir / CLASS_MEANS_BIN_FILE).write_bytes(data=class_means.tobytes())
 
     # Calculate the inverse length of every code pair. Its smallest and largest value
     # set the range of the code tiles' alpha byte
@@ -682,6 +733,33 @@ def main() -> None:
         inverse_length_max=inverse_length_max,
     )
     (out_dir / CODE_PIXEL_COUNTS_FILE).write_bytes(data=code_pixel_counts.tobytes())
+
+    # Find each class's signature from the class means file, as the API finds it
+    class_signatures: np.ndarray = get_signature(
+        selection_mean=class_means.astype(dtype=np.float64),
+        area_mean=area_mean,
+        signature_matrix=get_signature_matrix(
+            covariance=covariance, alpha=params.signature.class_alpha
+        ),
+    )
+    # Find each class's score range over the counted pixels
+    classes["score_min"], classes["score_max"] = get_class_score_ranges(
+        class_signatures=class_signatures,
+        stage1_means=stage1_means,
+        stage2_codes=stage2_codes,
+        inverse_lengths=inverse_lengths,
+        code_pixel_counts=code_pixel_counts,
+        stage2_bits=stage2_bits,
+    )
+    # Write the label sets and classes as JSON. The label sets are named by their YAML
+    # file, as in the labels stage
+    labels: ReleaseLabels = build_release_labels(
+        classes=classes,
+        label_sets={path.stem: load_label_set(path=path) for path in config.labels},
+    )
+    (out_dir / RELEASE_LABELS_FILE).write_text(
+        data=labels.model_dump_json(), encoding="utf-8"
+    )
 
     # Draw the labelled pixels from the evaluation pixels, which no class mean includes,
     # or keep all of them in an area with fewer

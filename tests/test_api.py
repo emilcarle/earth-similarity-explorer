@@ -26,6 +26,7 @@ from earth_similarity_explorer.settings import (
     CLASS_MEANS_DTYPE,
     CLASS_THRESHOLD_HEADER,
     CLOUD_CENTRE_HEADER,
+    CLOUD_CLASSES_HEADER,
     CLOUD_EXPLAINED_VARIANCE_HEADER,
     CLOUD_SIMILARITY_UNIT_HEADER,
     CODE_PIXEL_COUNTS_DTYPE,
@@ -191,11 +192,13 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
                 pixels=pixels,
                 best_f1=1.0,
                 threshold=threshold,
+                score_min=-1.0,
+                score_max=1.0,
                 curve_scores=curve_scores,
                 curve_probabilities=curve_probabilities,
             )
             # The probability of W rises from 0 to 1 between the scores -1 and 1, and
-            # that of R stays at 0.5
+            # that of R stays at 0.5. Both classes score from -1 to 1 in the area.
             for code, pixels, threshold, curve_scores, curve_probabilities in [
                 ("W", 1, 0.0, [-1.0, 1.0], [0.0, 1.0]),
                 ("R", 2, 0.5, [0.0], [0.5]),
@@ -290,6 +293,7 @@ def test_the_site_may_send_searches_with_the_body_hash_and_read_their_headers(
         CLOUD_EXPLAINED_VARIANCE_HEADER,
         CLOUD_CENTRE_HEADER,
         CLOUD_SIMILARITY_UNIT_HEADER,
+        CLOUD_CLASSES_HEADER,
     }
 
 
@@ -715,6 +719,45 @@ def test_cloud_with_a_query_places_each_pixel_by_its_similarity_on_the_first_axi
     assert first_axis_places.mean() == pytest.approx(expected=0, abs=1e-6)
 
 
+def test_cloud_names_its_classes_with_their_share_and_the_place_of_their_mean(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cloud class gives its share of the pixels and the place of its mean."""
+    # The top row selects two pairs, below the minimum of real selections
+    monkeypatch.setattr(target=app_module, name="CLOUD_MIN_PAIRS", value=2)
+
+    # Class W is the only class to choose from, so it is every pixel's most probable
+    # class
+    response: Response = client.post(
+        url="/areas/test/cloud", json={"view": TOP_ROW, "classes": ["test-set:W"]}
+    )
+
+    cloud_classes: list[dict] = json.loads(s=response.headers[CLOUD_CLASSES_HEADER])
+    assert [(entry["key"], entry["share"]) for entry in cloud_classes] == [
+        ("test-set:W", 1.0)
+    ]
+    # The mean of W equals the stage-1 mean that points west, so W lies where that code
+    # lies, minus the centre
+    positions: np.ndarray = np.frombuffer(
+        buffer=response.content, dtype=POSITION_DTYPE
+    ).reshape(5, 3)
+    centre: np.ndarray = np.array(
+        object=response.headers[CLOUD_CENTRE_HEADER].split(","), dtype=float
+    )
+    np.testing.assert_allclose(
+        actual=cloud_classes[0]["position"], desired=positions[2] - centre, atol=1e-4
+    )
+
+
+def test_cloud_refuses_classes_that_the_release_lacks(client: TestClient) -> None:
+    """A cloud asked to choose from an unknown class is refused."""
+    response: Response = client.post(
+        url="/areas/test/cloud", json={"view": TOP_ROW, "classes": ["test-set:X"]}
+    )
+
+    assert response.status_code == 422
+
+
 def test_cloud_refuses_selections_with_fewer_code_pairs_than_the_minimum(
     client: TestClient,
 ) -> None:
@@ -745,19 +788,27 @@ def test_cloud_refuses_selections_with_fewer_code_pairs_than_the_minimum(
 def test_pixel_info_lists_the_classes_by_their_probability_for_the_pixel(
     client: TestClient, packed_id: int, expected_keys: list[str], w_score: float
 ) -> None:
-    """Pixel info ranks the classes by the curves at the pixel's scores, for good."""
+    """Pixel info ranks the classes by probability and places their scores, for good."""
     response: Response = client.get(
         url="/areas/test/pixel-info",
         params={"release": "v1", "packed_id": packed_id, "inverse_length_byte": 12},
     )
 
-    # W's signature points west, so W's score is the pixel's length towards the west
+    # W's signature points west, so W's score is the pixel's length towards the west.
+    # R's signature points north-east, and the pixel points due east or west, so R's
+    # score is minus W's score over √2.
+    scores: dict[str, float] = {"test-set:W": w_score, "test-set:R": -w_score / 2**0.5}
     expected_probabilities: dict[str, float] = {
         "test-set:W": round(max(0.0, (w_score + 1) / 2), ndigits=3),
         "test-set:R": 0.5,
     }
+    # Each class's similarity places its score between -1 and 1, the class's range
     assert response.json()["classes"] == [
-        {"key": key, "probability": expected_probabilities[key]}
+        {
+            "key": key,
+            "probability": expected_probabilities[key],
+            "similarity": round(min(max((scores[key] + 1) / 2, 0.0), 1.0), ndigits=3),
+        }
         for key in expected_keys
     ]
     assert response.headers["Cache-Control"] == IMMUTABLE_CACHE_CONTROL

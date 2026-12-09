@@ -8,8 +8,10 @@ from earth_similarity_explorer.api.cloud import (
     PCA,
     CloudPositions,
     CodePairs,
+    choose_cloud_classes,
     count_code_pairs,
     fit_pca,
+    get_class_positions,
     get_cloud_positions,
 )
 from earth_similarity_explorer.settings import EMBEDDING_BANDS
@@ -337,3 +339,44 @@ def test_cloud_places_every_code_scaled_by_the_radius_with_stage1_codes_first() 
     assert cloud.code_positions.dtype == np.float32
     np.testing.assert_allclose(actual=cloud.code_positions, desired=expected, atol=1e-3)
     np.testing.assert_allclose(actual=cloud.centre, desired=[0.4, 0, 0], atol=1e-3)
+
+
+def test_cloud_classes_reach_the_minimum_share_largest_first_up_to_the_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cloud classes reach the minimum share, come largest first and stop at the cap."""
+    monkeypatch.setattr(target=cloud_module, name="CLOUD_CLASS_MIN_SHARE", value=0.02)
+    monkeypatch.setattr(target=cloud_module, name="CLOUD_CLASS_COUNT", value=3)
+
+    cloud_classes: np.ndarray = choose_cloud_classes(
+        class_shares=np.array(object=[0.3, 0.015, 0.5, 0.15, 0.035])
+    )
+
+    # The class at 0.015 is below the minimum and the class at 0.035 beyond the cap
+    np.testing.assert_array_equal(actual=cloud_classes, desired=[2, 0, 3])
+
+
+def test_a_class_lies_where_a_pixel_at_its_mean_would_lie() -> None:
+    """A class lies at its mean along the axes over the radii, minus the centre."""
+    # The bands A00, A01 and A02 as the axes, with the radii 2, 1 and 1 and a centre at
+    # 0.5 along the first axis
+    pca: PCA = PCA(
+        mean=np.zeros(shape=len(EMBEDDING_BANDS)),
+        axes=np.eye(N=3, M=len(EMBEDDING_BANDS)),
+        explained_variance=np.zeros(shape=3),
+        has_query_axis=False,
+    )
+    cloud: CloudPositions = CloudPositions(
+        code_positions=np.zeros(shape=(0, 3)),
+        centre=np.array(object=[0.5, 0, 0]),
+        radii=np.array(object=[2, 1, 1]),
+    )
+    class_means: np.ndarray = np.zeros(shape=(1, len(EMBEDDING_BANDS)))
+    class_means[0, :3] = 1
+
+    class_positions: np.ndarray = get_class_positions(
+        class_means=class_means, pca=pca, cloud_positions=cloud
+    )
+
+    # (1 / 2 − 0.5, 1, 1)
+    np.testing.assert_allclose(actual=class_positions, desired=[[0, 1, 1]])

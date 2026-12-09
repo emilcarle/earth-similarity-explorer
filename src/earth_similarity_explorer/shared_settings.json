@@ -12,6 +12,7 @@
   "CLOUD_EXPLAINED_VARIANCE_HEADER": "Cloud-Explained-Variance",
   "CLOUD_CENTRE_HEADER": "Cloud-Centre",
   "CLOUD_SIMILARITY_UNIT_HEADER": "Cloud-Similarity-Unit",
+  "CLOUD_CLASSES_HEADER": "Cloud-Classes",
   "QUERY_HEADER": "Query",
   "CLASS_THRESHOLD_HEADER": "Class-Threshold",
   "BODY_HASH_HEADER": "x-amz-content-sha256",

@@ -229,12 +229,15 @@ CLOUD_MIN_PAIRS: int = 20
 # A cloud is scaled so that this percentile of the selected pixels' coordinates lies
 # within ±1, so a few outliers don't squeeze the rest of the cloud together
 CLOUD_RADIUS_PERCENTILE: float = 99.9
+# A class labels a cloud when it is the most probable class of at least this share of
+# the cloud's pixels. A cloud shows at most this many class labels, the largest shares
+# first, so the labels don't crowd the cloud.
+CLOUD_CLASS_MIN_SHARE: float = 0.02
+CLOUD_CLASS_COUNT: int = 10
 # A class gets a mark on the slider when the search's best F1 for the class beats the F1
 # of lighting as many labelled pixels at random by at least this much. Lighting at
 # random already gives a large class a high F1.
 CLASS_MARK_MIN_GAIN: float = 0.25
-# The information on a pixel lists this many of its most probable classes
-PIXEL_INFO_CLASS_COUNT: int = 10
 # An answer to a GET whose URL names the release never changes, since a published
 # release never changes. Browsers and CloudFront may keep it for a year without asking
 # again.
@@ -276,7 +279,7 @@ SLIDER_STEPS: int = SHARED_SETTINGS["SLIDER_STEPS"]
 # of a search, the query of a search, the threshold of a class's own search, the share
 # of a selection's variance along each of its cloud's three axes, the cloud's centre
 # along them, and the page's similarity per unit along a query's axis (lists separated
-# by commas)
+# by commas). A last header lists the classes that label a cloud as JSON.
 SELECTION_LEVEL_HEADER: str = SHARED_SETTINGS["SELECTION_LEVEL_HEADER"]
 SLIDER_MARKS_HEADER: str = SHARED_SETTINGS["SLIDER_MARKS_HEADER"]
 QUERY_HEADER: str = SHARED_SETTINGS["QUERY_HEADER"]
@@ -286,6 +289,7 @@ CLOUD_EXPLAINED_VARIANCE_HEADER: str = SHARED_SETTINGS[
 ]
 CLOUD_CENTRE_HEADER: str = SHARED_SETTINGS["CLOUD_CENTRE_HEADER"]
 CLOUD_SIMILARITY_UNIT_HEADER: str = SHARED_SETTINGS["CLOUD_SIMILARITY_UNIT_HEADER"]
+CLOUD_CLASSES_HEADER: str = SHARED_SETTINGS["CLOUD_CLASSES_HEADER"]
 # Request header in which the page sends the SHA-256 of a request body. CloudFront signs
 # its requests to the function, and the signature covers the body only through this
 # header.

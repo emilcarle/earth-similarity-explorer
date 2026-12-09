@@ -18,6 +18,9 @@ Terms:
     cloud position: A code's coordinates along the three cloud axes, each divided by
         its axis's radius. A pixel's place in the cloud is its inverse length times the
         sum of its two codes' positions, minus the centre's position.
+    cloud class: A class that labels a cloud, since it is the most probable class of
+        at least CLOUD_CLASS_MIN_SHARE of the cloud's pixels. Its label sits where the
+        class's mean falls in the cloud.
 
 Terms of the codebook are defined in pipeline.codebook, those of the release in shared
 and those of the selection in api.selection.
@@ -28,6 +31,8 @@ from dataclasses import dataclass
 import numpy as np
 
 from earth_similarity_explorer.settings import (
+    CLOUD_CLASS_COUNT,
+    CLOUD_CLASS_MIN_SHARE,
     CLOUD_FIT_SAMPLE_SIZE,
     CLOUD_FIT_SEED,
     CLOUD_RADIUS_PERCENTILE,
@@ -330,3 +335,44 @@ def get_cloud_positions(
         centre=centre / radii,
         radii=radii,
     )
+
+
+# CLASSES
+def choose_cloud_classes(
+    class_shares: np.ndarray,
+) -> np.ndarray:
+    """Choose the cloud classes, the class with the largest share first.
+
+    A cloud has at most CLOUD_CLASS_COUNT cloud classes.
+
+    Args:
+        class_shares: Share of the cloud's pixels whose most probable class is each
+            class (float64 array, classes).
+
+    Returns:
+        Position of each cloud class in class_shares (int64 array, cloud classes).
+    """
+    # Sort the classes by share, the largest first (the lower position first among
+    # equal shares)
+    by_share: np.ndarray = np.argsort(a=-class_shares, kind="stable")
+    # Keep the classes that reach the minimum share, at most CLOUD_CLASS_COUNT of them
+    return by_share[class_shares[by_share] >= CLOUD_CLASS_MIN_SHARE][:CLOUD_CLASS_COUNT]
+
+
+def get_class_positions(
+    class_means: np.ndarray, pca: PCA, cloud_positions: CloudPositions
+) -> np.ndarray:
+    """Place each class's mean in a cloud as the page places a pixel.
+
+    Args:
+        class_means: Mean of each class's unit approximations (float64 array,
+            classes × 64).
+        pca: The cloud's axes (PCA).
+        cloud_positions: The cloud's radii and centre (CloudPositions).
+
+    Returns:
+        Place of each class in the cloud (float64 array, classes × 3).
+    """
+    # Measure each mean along the cloud axes, divide by each axis's radius and subtract
+    # the centre (classes × 3)
+    return (class_means @ pca.axes.T) / cloud_positions.radii - cloud_positions.centre

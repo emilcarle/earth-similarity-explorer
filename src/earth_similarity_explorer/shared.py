@@ -155,6 +155,9 @@ class ReleaseClass(BaseModel):
         best_f1: Best F1 of the search by the class's signature over the evaluation
             pixels.
         threshold: Score at which the search reaches its best F1.
+        score_min: Lowest score of the class's search over the area's pixels in the
+            code pixel counts.
+        score_max: Highest score of the class's search over the same pixels.
         curve_scores: Scores where the class's probability curve changes its slope,
             lowest first (list of float).
         curve_probabilities: Probability that a pixel belongs to the class at each of
@@ -169,6 +172,8 @@ class ReleaseClass(BaseModel):
     pixels: PositiveInt
     best_f1: NonNegativeFloat
     threshold: float
+    score_min: float
+    score_max: float
     curve_scores: list[float]
     curve_probabilities: list[float]
 
