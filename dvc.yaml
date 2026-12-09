@@ -62,36 +62,6 @@ stages:
       outs:
         - data/samples/${item}
 
-  benchmark:
-    foreach: ${areas}
-    do:
-      desc: Build the benchmark that models are scored on, the class queries with the raw search's answers and the class labels of the evaluation pixels
-      cmd: uv run python -m earth_similarity_explorer.pipeline.stages.benchmark ${item}
-      deps:
-        - src/earth_similarity_explorer/pipeline/stages/benchmark.py
-        - src/earth_similarity_explorer/pipeline/boundary.py
-        - src/earth_similarity_explorer/pipeline/embeddings.py
-        - src/earth_similarity_explorer/pipeline/scoring.py
-        - src/earth_similarity_explorer/pipeline/config.py
-        - src/earth_similarity_explorer/pipeline/params.py
-        # For the boundary, the class files and the area's overrides of the parameters
-        - inputs/areas/${item}.yaml
-        - inputs/boundaries/${item}/boundary.geojson
-        - inputs/evaluation_classes/${item}
-        - data/embeddings/${item}
-        # The sampling stage's evaluation pixels, so DVC runs it before benchmark
-        - data/samples/${item}/evaluation.parquet
-      params:
-        - evaluation.max_queries_per_class
-        - evaluation.max_queries_per_polygon
-        - evaluation.score_bins
-        - src/earth_similarity_explorer/settings.py:
-            - BENCHMARK_SEED
-            - EXPORT_INT8_SCALE
-            - EXPORT_INT8_NODATA
-      outs:
-        - data/benchmark/${item}
-
   training:
     foreach: ${areas}
     do:

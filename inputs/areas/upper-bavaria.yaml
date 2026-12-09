@@ -3,17 +3,3 @@ id: upper-bavaria
 name: Upper Bavaria
 year: 2024
 boundary: inputs/boundaries/upper-bavaria/boundary.geojson
-# Classes the evaluation searches for, with the file of their OSM polygons. Chosen by
-# screening OSM candidates for how well exact search finds them and how hard they are
-# for a codebook
-evaluation_classes:
-  solar parks: inputs/evaluation_classes/upper-bavaria/solar-parks.geojson
-  hop gardens: inputs/evaluation_classes/upper-bavaria/hop-gardens.geojson
-  bare rock and scree: inputs/evaluation_classes/upper-bavaria/bare-rock-and-scree.geojson
-  reed beds: inputs/evaluation_classes/upper-bavaria/reed-beds.geojson
-  quarries: inputs/evaluation_classes/upper-bavaria/quarries.geojson
-  raised bogs: inputs/evaluation_classes/upper-bavaria/raised-bogs.geojson
-  broadleaved woods: inputs/evaluation_classes/upper-bavaria/broadleaved-woods.geojson
-  ponds: inputs/evaluation_classes/upper-bavaria/ponds.geojson
-  wet meadows: inputs/evaluation_classes/upper-bavaria/wet-meadows.geojson
-  allotments: inputs/evaluation_classes/upper-bavaria/allotments.geojson

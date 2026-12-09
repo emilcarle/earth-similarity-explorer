@@ -30,11 +30,6 @@ EMBEDDINGS_DIR: Path = DATA_DIR / "embeddings"
 SAMPLES_DIR: Path = DATA_DIR / "samples"
 EVALUATION_PIXELS_FILE: str = "evaluation.parquet"
 POOL_FILE_PREFIX: str = "alpha_"
-# The benchmark stage writes the class queries with the raw search's answers, and the
-# class labels of the evaluation pixels
-BENCHMARK_DIR: Path = DATA_DIR / "benchmark"
-CLASS_QUERIES_FILE: str = "class_queries.parquet"
-CLASS_LABELS_FILE: str = "class_labels.parquet"
 # The training stage writes the table of all runs (a DVC plots file), every run's
 # k-means error at every iteration of both stages, and every run's codebook named after
 # the run
@@ -138,10 +133,9 @@ INVERSE_LENGTH_BYTE_MAX: int = 255
 # Longest area name an area config may give, since the web page shows it
 AREA_NAME_MAX_LENGTH: int = 100
 # Seeds of the stages that draw at random, so a rerun gives the same outputs. Sampling
-# draws the evaluation pixels, the pilot, the scan codes and the sample pools, the
-# benchmark draws the queries, and training trains k-means.
+# draws the evaluation pixels, the pilot, the scan codes and the sample pools, and
+# training trains k-means.
 SAMPLING_SEED: int = 0
-BENCHMARK_SEED: int = 0
 TRAINING_SEED: int = 0
 # Smallest rarity in the sample weight rarity^alpha, so a pixel identical to its scan
 # code (rarity 0) can still be drawn

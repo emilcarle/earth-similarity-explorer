@@ -51,14 +51,9 @@ jobs:
         if: ${{ !cancelled() && steps.fixture_export.outcome == 'success' }}
         run: uv run python -m earth_similarity_explorer.pipeline.stages.sampling schlehdorf
 
-      - name: "Fixture pipeline: benchmark"
-        id: fixture_benchmark
-        if: ${{ !cancelled() && steps.fixture_sampling.outcome == 'success' }}
-        run: uv run python -m earth_similarity_explorer.pipeline.stages.benchmark schlehdorf
-
       - name: "Fixture pipeline: training"
         id: fixture_training
-        if: ${{ !cancelled() && steps.fixture_benchmark.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.fixture_sampling.outcome == 'success' }}
         # Settings requires it, but only the export stage reads it. Set for this step
         # alone, since the Earth Engine tests skip only where it is missing
         env:

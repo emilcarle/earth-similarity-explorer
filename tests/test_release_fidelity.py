@@ -33,11 +33,11 @@ from earth_similarity_explorer.api.tiles import (
 from earth_similarity_explorer.pipeline.codebook import Codebook, get_pixel_errors
 from earth_similarity_explorer.pipeline.embeddings import (
     decode_tile,
+    find_polygon_ids,
     get_inside_mask,
     list_tile_dirs,
     read_tile,
 )
-from earth_similarity_explorer.pipeline.stages.benchmark import find_polygon_ids
 from earth_similarity_explorer.pipeline.stages.release import get_inverse_lengths
 from earth_similarity_explorer.settings import (
     CLOUD_CENTRE_HEADER,
