@@ -34,7 +34,8 @@ from earth_similarity_explorer.api.cloud import (
 from earth_similarity_explorer.api.search import (
     decode_scores,
     encode_scores,
-    get_selection_query,
+    get_score_scale,
+    get_selection_mean,
     score_codes,
 )
 from earth_similarity_explorer.api.selection import (
@@ -55,6 +56,8 @@ from earth_similarity_explorer.api.slider_thresholds import (
     get_slider_thresholds,
 )
 from earth_similarity_explorer.settings import (
+    AREA_STATISTICS_BIN_FILE,
+    AREA_STATISTICS_DTYPE,
     BODY_HASH_HEADER,
     CLOUD_EXPLAINED_VARIANCE_HEADER,
     CLOUD_MIN_PAIRS,
@@ -66,12 +69,17 @@ from earth_similarity_explorer.settings import (
     RELEASE_METADATA_FILE,
     SELECTION_LEVEL_HEADER,
     SELECTION_MAX_BODY_BYTES,
+    SIGNATURE_MIN_DIFFERENCE,
     SITE_ORIGIN,
     SLIDER_BREAKS_HEADER,
     SLIDER_DTYPE,
     ApiSettings,
 )
-from earth_similarity_explorer.shared import ReleaseMetadata
+from earth_similarity_explorer.shared import (
+    ReleaseMetadata,
+    get_signature,
+    get_signature_matrix,
+)
 
 
 # RESPONSE MODELS
@@ -132,6 +140,8 @@ class LoadedArea:
         metadata: Metadata of the release (ReleaseMetadata).
         stage1_means: Stage-1 means (float32 array, K1 × 64).
         stage2_codes: Stage-2 codes (float32 array, K2 × 64).
+        area_mean: Mean of the area's approximations (float64 array, 64).
+        signature_matrix: The area's signature matrix (float64 array, 64 × 64).
         combinations: Pixel counts of the area per combination of codes and inverse
             length (PixelCounts).
         global_axes: Cloud axes of the whole area (float64 array, 3 × 64).
@@ -141,6 +151,8 @@ class LoadedArea:
     metadata: ReleaseMetadata
     stage1_means: np.ndarray
     stage2_codes: np.ndarray
+    area_mean: np.ndarray
+    signature_matrix: np.ndarray
     combinations: PixelCounts
     global_axes: np.ndarray
 
@@ -148,8 +160,10 @@ class LoadedArea:
 def load_area(release: ObjectStore) -> LoadedArea:
     """Load an area's release into memory.
 
-    The metadata and the codebook come from their files. The area's pixels are counted
-    from the code tiles. The cloud axes of the whole area are fitted to these counts.
+    The metadata, the codebook and the area statistics come from their files. The
+    signature matrix is computed from the area's covariance. The area's pixels are
+    counted from the code tiles. The cloud axes of the whole area are fitted to these
+    counts.
 
     Args:
         release: Storage of the area's release folder (obstore ObjectStore).
@@ -160,7 +174,8 @@ def load_area(release: ObjectStore) -> LoadedArea:
     Raises:
         pydantic.ValidationError: The metadata file misses a field or holds an invalid
             or unknown field.
-        ValueError: The codebook file doesn't hold exactly K1 + K2 codes.
+        ValueError: The codebook file doesn't hold exactly K1 + K2 codes, or the area
+            statistics file doesn't hold one mean and one covariance.
     """
     # Read and check the metadata, which gives the number of codes in each stage
     metadata: ReleaseMetadata = ReleaseMetadata.model_validate_json(
@@ -178,6 +193,14 @@ def load_area(release: ObjectStore) -> LoadedArea:
     # Split the stage-1 means (first K1 rows) from the stage-2 codes (the rest)
     stage1_means: np.ndarray = codebook[: metadata.stage1_codes]
     stage2_codes: np.ndarray = codebook[metadata.stage1_codes :]
+    # Read the area's mean (first row) and covariance (the 64 rows below it)
+    area_statistics: np.ndarray = np.reshape(
+        np.frombuffer(
+            buffer=obstore.get(store=release, path=AREA_STATISTICS_BIN_FILE).bytes(),
+            dtype=AREA_STATISTICS_DTYPE,
+        ),
+        shape=(1 + len(EMBEDDING_BANDS), len(EMBEDDING_BANDS)),
+    )
     # Count the area's pixels for the slider at the finest level within its budget
     combinations: PixelCounts = count_code_combinations(
         release=release,
@@ -201,6 +224,10 @@ def load_area(release: ObjectStore) -> LoadedArea:
         metadata=metadata,
         stage1_means=stage1_means,
         stage2_codes=stage2_codes,
+        area_mean=area_statistics[0],
+        signature_matrix=get_signature_matrix(
+            covariance=area_statistics[1:], alpha=metadata.signature_alpha
+        ),
         combinations=combinations,
         global_axes=global_pca.axes,
     )
@@ -342,10 +369,43 @@ def read_highlight(loaded: LoadedArea, highlight: HighlightQuery) -> PixelCounts
     return highlighted
 
 
+def get_selection_signature(
+    loaded: LoadedArea, selection_mean: np.ndarray
+) -> np.ndarray:
+    """Get the signature of a selection from the mean of its pixels' approximations.
+
+    Args:
+        loaded: The area that the selection lies in (LoadedArea).
+        selection_mean: Mean of the selected pixels' approximations (float64 array,
+            64).
+
+    Returns:
+        The selection's signature (float64 array, 64).
+
+    Raises:
+        HTTPException: 422 if the selection's mean lies within SIGNATURE_MIN_DIFFERENCE
+            of the area's mean.
+    """
+    # Refuse a selection that hardly differs from the whole area, whose signature would
+    # point in a random direction
+    if np.linalg.norm(x=selection_mean - loaded.area_mean) < SIGNATURE_MIN_DIFFERENCE:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="The selection hardly differs from the whole area",
+        )
+    return get_signature(
+        selection_mean=selection_mean,
+        area_mean=loaded.area_mean,
+        signature_matrix=loaded.signature_matrix,
+    )
+
+
 def encode_code_scores(
     loaded: LoadedArea, query_vector: np.ndarray
 ) -> tuple[bytes, bytes]:
     """Score every code against a query and encode the scores as the page receives them.
+
+    The scores carry the search's score scale.
 
     Args:
         loaded: The area to search (LoadedArea).
@@ -357,18 +417,28 @@ def encode_code_scores(
         encoded_stage2_scores: Score level of each stage-2 code (bytes, one
             little-endian uint16 per code).
     """
-    # Score every code against the query and encode each stage on its own bound
+    # Score every code against the query
     stage1_scores, stage2_scores = score_codes(
         stage1_means=loaded.stage1_means,
         stage2_codes=loaded.stage2_codes,
         query_vector=query_vector,
     )
+    # Stretch both stages' scores by the same factor, so the order of the pixels stays
+    scale: float = get_score_scale(
+        stage1_scores=stage1_scores,
+        stage2_scores=stage2_scores,
+        stage1_score_bound=loaded.metadata.stage1_score_bound,
+        stage2_score_bound=loaded.metadata.stage2_score_bound,
+    )
+    # Encode each stage on its own bound
     return (
         encode_scores(
-            scores=stage1_scores, score_bound=loaded.metadata.stage1_score_bound
+            scores=stage1_scores * scale,
+            score_bound=loaded.metadata.stage1_score_bound,
         ),
         encode_scores(
-            scores=stage2_scores, score_bound=loaded.metadata.stage2_score_bound
+            scores=stage2_scores * scale,
+            score_bound=loaded.metadata.stage2_score_bound,
         ),
     )
 
@@ -543,8 +613,8 @@ def health() -> Health:
 def similar_to_selection(area: str, selection: Selection) -> Response:
     """Score every code of an area against the selected pixels.
 
-    The query is the sum of the selected pixels' approximations. The API refuses a
-    request body larger than SELECTION_MAX_BODY_BYTES with 413.
+    The query is the signature of the selected pixels. The API refuses a request body
+    larger than SELECTION_MAX_BODY_BYTES with 413.
 
     \f
 
@@ -557,30 +627,35 @@ def similar_to_selection(area: str, selection: Selection) -> Response:
         names the pyramid level at which the pixels were read.
 
     Raises:
-        HTTPException: 404 if the area isn't loaded and 422 if the selection holds no
-            pixel of the area.
+        HTTPException: 404 if the area isn't loaded, and 422 if the selection holds no
+            pixel of the area or hardly differs from the whole area.
     """
     loaded: LoadedArea = get_area(area=area)
     level, stage1_codes, stage2_codes, inverse_lengths = read_selection(
         loaded=loaded, selection=selection
     )
-    # Score every code against the mean of the selected pixels' unit approximations,
-    # summed per code from the inverse lengths of its pixels
+    # Average the selected pixels' unit approximations, summed per code from the
+    # inverse lengths of its pixels
+    selection_mean: np.ndarray = get_selection_mean(
+        stage1_means=loaded.stage1_means,
+        stage2_codes=loaded.stage2_codes,
+        stage1_weights=get_code_weights(
+            codes=stage1_codes,
+            inverse_lengths=inverse_lengths,
+            code_count=loaded.metadata.stage1_codes,
+        ),
+        stage2_weights=get_code_weights(
+            codes=stage2_codes,
+            inverse_lengths=inverse_lengths,
+            code_count=loaded.metadata.stage2_codes,
+        ),
+        pixel_count=len(inverse_lengths),
+    )
+    # Score every code against the selection's signature
     response: Response = build_score_response(
         loaded=loaded,
-        query_vector=get_selection_query(
-            stage1_means=loaded.stage1_means,
-            stage2_codes=loaded.stage2_codes,
-            stage1_weights=get_code_weights(
-                codes=stage1_codes,
-                inverse_lengths=inverse_lengths,
-                code_count=loaded.metadata.stage1_codes,
-            ),
-            stage2_weights=get_code_weights(
-                codes=stage2_codes,
-                inverse_lengths=inverse_lengths,
-                code_count=loaded.metadata.stage2_codes,
-            ),
+        query_vector=get_selection_signature(
+            loaded=loaded, selection_mean=selection_mean
         ),
     )
     response.headers[SELECTION_LEVEL_HEADER] = str(level)
@@ -591,8 +666,8 @@ def similar_to_selection(area: str, selection: Selection) -> Response:
 def similar_to_highlight(area: str, highlight: HighlightQuery) -> Response:
     """Score every code of an area against the pixels that an earlier search highlights.
 
-    The query is the sum of the highlighted pixels' approximations. The pixels are
-    counted at the slider's pyramid level, like the shares of the slider.
+    The query is the signature of the highlighted pixels. The pixels are counted at the
+    slider's pyramid level, like the shares of the slider.
 
     \f
 
@@ -606,8 +681,9 @@ def similar_to_highlight(area: str, highlight: HighlightQuery) -> Response:
         names the pyramid level at which the pixels were counted.
 
     Raises:
-        HTTPException: 404 if the area isn't loaded and 422 if the threshold highlights
-            no pixel of the area.
+        HTTPException: 404 if the area isn't loaded, and 422 if the threshold
+            highlights no pixel of the area or highlights pixels that hardly differ
+            from the whole area.
     """
     loaded: LoadedArea = get_area(area=area)
     highlighted: PixelCounts = read_highlight(loaded=loaded, highlight=highlight)
@@ -616,14 +692,19 @@ def similar_to_highlight(area: str, highlight: HighlightQuery) -> Response:
         stage1_count=loaded.metadata.stage1_codes,
         stage2_count=loaded.metadata.stage2_codes,
     )
-    # Score every code against the sum of the highlighted pixels' unit approximations
+    # Average the highlighted pixels' unit approximations
+    selection_mean: np.ndarray = get_selection_mean(
+        stage1_means=loaded.stage1_means,
+        stage2_codes=loaded.stage2_codes,
+        stage1_weights=stage1_weights,
+        stage2_weights=stage2_weights,
+        pixel_count=int(highlighted.pixel_counts.sum()),
+    )
+    # Score every code against the signature of the highlighted pixels
     response: Response = build_score_response(
         loaded=loaded,
-        query_vector=get_selection_query(
-            stage1_means=loaded.stage1_means,
-            stage2_codes=loaded.stage2_codes,
-            stage1_weights=stage1_weights,
-            stage2_weights=stage2_weights,
+        query_vector=get_selection_signature(
+            loaded=loaded, selection_mean=selection_mean
         ),
     )
     response.headers[SELECTION_LEVEL_HEADER] = str(

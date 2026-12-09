@@ -168,6 +168,10 @@ SITE_ORIGIN: str = "https://emilcarle.github.io"
 # read more coarsely instead of refused
 SELECTION_MAX_PIXELS: int = 1_000_000
 SELECTION_MAX_TILES: int = 30
+# A selection whose mean lies closer than this to the area's mean has no direction, and
+# the API refuses it. By chance alone the mean of SELECTION_MAX_PIXELS random pixels
+# lies about 0.0007 from the area's mean
+SIGNATURE_MIN_DIFFERENCE: float = 0.003
 # The API reads at most this many code tiles side by side, since a tile in a bucket
 # waits tens of milliseconds for its first byte
 TILE_READ_WORKERS: int = 16
