@@ -1,5 +1,5 @@
 import { type App, getLabelClass, getSetName, hasSelection } from "./app";
-import { createElement, getElement } from "./feedback";
+import { blink, createElement, getElement, scrollOnHover } from "./feedback";
 import { SELECTION_MAX_CLASSES, SELECTION_MAX_POLYGONS } from "./settings";
 import { classSelectionName, groupCount, polygonName, TEXT } from "./text";
 
@@ -22,6 +22,7 @@ const ADD_ICON =
   '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6v12M6 12h12" /></svg>';
 
 let shownSelection = "";
+let shownSelectionCount = 0;
 
 function selectTab(tab: string): void {
   for (const button of document.querySelectorAll<HTMLButtonElement>(
@@ -32,6 +33,10 @@ function selectTab(tab: string): void {
   getElement("selection-list").hidden = tab !== "selection";
   getElement("class-list").hidden = tab !== "classes";
   getElement("sidebar").dataset.tab = tab;
+  getElement("sidebar-switch").style.setProperty(
+    "--index",
+    tab === "classes" ? "1" : "0",
+  );
 }
 
 function buildIconButton(className: string, label: string, icon: string) {
@@ -54,7 +59,7 @@ function buildGroup(
   clear.type = "button";
   clear.addEventListener("click", onClear);
   header.append(
-    createElement("span", "mono", title),
+    createElement("span", "group-title", title),
     createElement("span", "group-count mono", count),
     clear,
   );
@@ -62,8 +67,11 @@ function buildGroup(
   list.append(
     ...items.map(({ name, onZoom, onRemove }) => {
       const row = createElement("li", "item");
-      const zoom = createElement("button", "item-name", name);
+      const zoom = createElement("button", "item-name");
       zoom.type = "button";
+      const text = createElement("span", "item-text mono", name);
+      zoom.append(text);
+      scrollOnHover(row, text);
       zoom.addEventListener("click", onZoom);
       const remove = buildIconButton(
         "item-remove small-button",
@@ -145,9 +153,15 @@ export function initSidebar(app: App, handlers: SidebarHandlers): void {
             row.dataset.key = labelClass.key;
             const toggle = createElement("button", "class-toggle");
             toggle.type = "button";
+            const name = createElement(
+              "span",
+              "class-name mono",
+              labelClass.name,
+            );
+            scrollOnHover(row, name);
             toggle.append(
               createElement("span", "check"),
-              createElement("span", "class-name", labelClass.name),
+              name,
               createElement(
                 "span",
                 "class-f1 mono",
@@ -170,13 +184,18 @@ export function initSidebar(app: App, handlers: SidebarHandlers): void {
             return row;
           }),
       );
-      group.append(createElement("summary", "mono", set.name), list);
+      group.append(createElement("summary", "set-name", set.name), list);
       return group;
     }),
   );
 }
 
 export function showSidebar(app: App, handlers: SidebarHandlers): void {
+  const count = app.polygons.length + app.classes.length;
+  if (count > shownSelectionCount) {
+    blink(document.querySelector('#sidebar-switch [data-tab="selection"]'));
+  }
+  shownSelectionCount = count;
   showSelectionList(app, handlers);
   const full = app.classes.length >= SELECTION_MAX_CLASSES;
   for (const row of document.querySelectorAll<HTMLElement>(".class-row")) {

@@ -22,9 +22,6 @@ async function changeSelection(app: App): Promise<void> {
     clearMasks(app);
   }
   updateCloudMarks(app);
-  if (app.searchHint === "shown" && !hasSelection(app)) {
-    app.searchHint = "done";
-  }
   app.onChange();
   animate(app);
   await runSearch(app).catch(app.onError);

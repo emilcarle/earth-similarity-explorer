@@ -12,15 +12,14 @@ Terms:
         pixels once the query's direction is removed. Without a query, the three are the
         largest principal axes. Each pixel enters as its unit approximation.
     cloud radius: The CLOUD_RADIUS_PERCENTILE percentile of the selected pixels'
-        distances from the cloud's centre along some axes, so nearly all of them lie
-        within ±1 radius. The principal axes share one radius. A query's axis has a
-        radius of its own, since the pixels vary little along it.
-    cloud position: A code's coordinates along the three cloud axes, each divided by
-        its axis's radius. A pixel's place in the cloud is its inverse length times the
+        distances from the cloud's centre along the three cloud axes, so nearly all of
+        them lie within ±1 radius. The three axes share it.
+    cloud position: A code's coordinates along the three cloud axes, divided by the
+        cloud radius. A pixel's place in the cloud is its inverse length times the
         sum of its two codes' positions, minus the centre's position.
     cloud class: A class that labels a cloud, since it is the most probable class of
-        at least CLOUD_CLASS_MIN_SHARE of the cloud's pixels. Its label sits where the
-        class's mean falls in the cloud.
+        many of the cloud's pixels. Its label sits where the class's mean falls in the
+        cloud.
 
 Terms of the codebook are defined in pipeline.codebook, those of the release in shared
 and those of the selection in api.selection.
@@ -32,7 +31,7 @@ import numpy as np
 
 from earth_similarity_explorer.settings import (
     CLOUD_CLASS_COUNT,
-    CLOUD_CLASS_MIN_SHARE,
+    CLOUD_CLASS_MIN_DISTANCE,
     CLOUD_RADIUS_PERCENTILE,
     CLOUD_SAMPLE_SEED,
     CLOUD_SAMPLE_SIZE,
@@ -70,13 +69,11 @@ class PCA:
         axes: The cloud axes as unit vectors in rows (float64 array, 3 × 64).
         explained_variance: Share of the total variance along each axis (float64 array,
             3).
-        has_query_axis: Whether the first axis is a query.
     """
 
     mean: np.ndarray
     axes: np.ndarray
     explained_variance: np.ndarray
-    has_query_axis: bool
 
 
 @dataclass(frozen=True)
@@ -86,14 +83,14 @@ class CloudPositions:
     Attributes:
         code_positions: Cloud position of every stage-1 code and then of every stage-2
             code (float array of POSITION_DTYPE, (K1 + K2) × 3).
-        centre: The cloud's centre along each axis divided by the axis's radius
+        centre: The cloud's centre along each axis divided by the cloud radius
             (float64 array, 3).
-        radii: Radius of each axis (float64 array, 3).
+        radius: The cloud radius.
     """
 
     code_positions: np.ndarray
     centre: np.ndarray
-    radii: np.ndarray
+    radius: float
 
 
 # CODE PAIRS
@@ -282,7 +279,6 @@ def fit_pca(
         mean=mean,
         axes=axes,
         explained_variance=explained_variance,
-        has_query_axis=query is not None,
     )
 
 
@@ -299,7 +295,7 @@ def get_cloud_positions(
         pairs: The selection's code pairs and their pixel counts (CodePairs).
 
     Returns:
-        The codes' positions, the centre and the radii (CloudPositions).
+        The codes' positions, the centre and the cloud radius (CloudPositions).
     """
     # Measure every stage-1 mean and every stage-2 code along each axis
     # ((K1 + K2) × 3)
@@ -324,54 +320,54 @@ def get_cloud_positions(
     pixel_distances: np.ndarray = np.repeat(
         a=np.abs(pair_coordinates), repeats=pairs.pixel_counts, axis=0
     )
-    # Calculate the radius of the principal axes as the CLOUD_RADIUS_PERCENTILE of the
-    # pixels' distances along them
-    # One radius for these axes keeps the cloud's proportions, and a percentile keeps a
-    # few outliers from squeezing the rest of the cloud together
-    first_principal_axis: int = 1 if pca.has_query_axis else 0
-    principal_radius: float = float(
-        np.percentile(
-            a=pixel_distances[:, first_principal_axis:], q=CLOUD_RADIUS_PERCENTILE
-        )
-    )
-    # Give a query's axis a radius of its own, since the pixels vary so little along it
-    # that it would look flat
-    first_radius: float = (
-        float(np.percentile(a=pixel_distances[:, 0], q=CLOUD_RADIUS_PERCENTILE))
-        if pca.has_query_axis
-        else principal_radius
-    )
-    radii: np.ndarray = np.array(
-        object=[first_radius, principal_radius, principal_radius]
-    )
-    # Divide the codes and the centre by each axis's radius
+    # Calculate the radius as the CLOUD_RADIUS_PERCENTILE of the pixels' distances
+    # along all three axes
+    # One radius for all axes keeps the cloud's proportions, so a query's axis shows
+    # how little the pixels vary in similarity, and a percentile keeps a few outliers
+    # from squeezing the rest of the cloud together
+    radius: float = float(np.percentile(a=pixel_distances, q=CLOUD_RADIUS_PERCENTILE))
+    # Divide the codes and the centre by the radius
     return CloudPositions(
-        code_positions=(code_coordinates / radii).astype(dtype=POSITION_DTYPE),
-        centre=centre / radii,
-        radii=radii,
+        code_positions=(code_coordinates / radius).astype(dtype=POSITION_DTYPE),
+        centre=centre / radius,
+        radius=radius,
     )
 
 
 # CLASSES
 def choose_cloud_classes(
-    class_shares: np.ndarray,
-) -> np.ndarray:
+    class_shares: np.ndarray, class_positions: np.ndarray
+) -> list[int]:
     """Choose the cloud classes, the class with the largest share first.
 
-    A cloud has at most CLOUD_CLASS_COUNT cloud classes.
+    A class is left out when it lies closer than CLOUD_CLASS_MIN_DISTANCE to a chosen
+    class, so that the labels of two classes don't cover each other. A cloud has at
+    most CLOUD_CLASS_COUNT cloud classes, and each is the most probable class of some
+    pixels.
 
     Args:
         class_shares: Share of the cloud's pixels whose most probable class is each
             class (float64 array, classes).
+        class_positions: Place of each class in the cloud (float64 array, classes × 3).
 
     Returns:
-        Position of each cloud class in class_shares (int64 array, cloud classes).
+        Position of each cloud class in class_shares (list of int, cloud classes).
     """
-    # Sort the classes by share, the largest first (the lower position first among
-    # equal shares)
-    by_share: np.ndarray = np.argsort(a=-class_shares, kind="stable")
-    # Keep the classes that reach the minimum share, at most CLOUD_CLASS_COUNT of them
-    return by_share[class_shares[by_share] >= CLOUD_CLASS_MIN_SHARE][:CLOUD_CLASS_COUNT]
+    chosen: list[int] = []
+    # Go through the classes by share, the largest first (the lower position first
+    # among equal shares)
+    for candidate in np.argsort(a=-class_shares, kind="stable"):
+        # Stop at the cap or at the first class that no pixel favours
+        if len(chosen) == CLOUD_CLASS_COUNT or class_shares[candidate] == 0:
+            break
+        # Calculate the distance from the class to each chosen class (chosen classes)
+        distances: np.ndarray = np.linalg.norm(
+            class_positions[chosen] - class_positions[candidate], axis=1
+        )
+        # Keep the class when no chosen class lies too close to it
+        if np.all(distances >= CLOUD_CLASS_MIN_DISTANCE):
+            chosen.append(int(candidate))
+    return chosen
 
 
 def get_class_positions(
@@ -383,11 +379,11 @@ def get_class_positions(
         class_means: Mean of each class's unit approximations (float64 array,
             classes × 64).
         pca: The cloud's axes (PCA).
-        cloud_positions: The cloud's radii and centre (CloudPositions).
+        cloud_positions: The cloud's radius and centre (CloudPositions).
 
     Returns:
         Place of each class in the cloud (float64 array, classes × 3).
     """
-    # Measure each mean along the cloud axes, divide by each axis's radius and subtract
-    # the centre (classes × 3)
-    return (class_means @ pca.axes.T) / cloud_positions.radii - cloud_positions.centre
+    # Measure each mean along the cloud axes, divide by the radius and subtract the
+    # centre (classes × 3)
+    return (class_means @ pca.axes.T) / cloud_positions.radius - cloud_positions.centre

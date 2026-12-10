@@ -12,6 +12,7 @@ import {
   animate,
   hasSelection,
   isOnMap,
+  isSettledCloud,
   retire,
   type Tool,
 } from "./app";
@@ -24,13 +25,12 @@ import {
   getElement,
   initAbout,
   initPressFeedback,
-  showHint,
   showLoading,
   showSmallScreenNote,
   showToast,
   showUnavailableNote,
 } from "./feedback";
-import { draw, tick } from "./frame";
+import { draw, placeOverlays, tick } from "./frame";
 import {
   chooseBackdropZoom,
   createProjection,
@@ -39,7 +39,7 @@ import {
 } from "./imagery";
 import { showTile, showViewport } from "./map";
 import { initPanels, showPanels } from "./panels";
-import { initPixelTooltip, showPixelTooltip } from "./pixelTooltip";
+import { showPixelTooltip } from "./pixelTooltip";
 import {
   applyControls,
   createPointerHandlers,
@@ -75,32 +75,12 @@ import {
   MAX_CACHED_IMAGERY_TILES,
   MAX_CACHED_TILES,
   type Overlay,
-  SEARCH_HINT_S,
   SMALL_SCREEN_WIDTH_PX,
 } from "./settings";
 import { initSidebar, type SidebarHandlers, showSidebar } from "./sidebar";
 import { TEXT } from "./text";
 import { initThresholdSlider, showThresholdSlider } from "./thresholdSlider";
 import { type CodeTile, getTileKey } from "./tiles";
-
-let hintTimer: number | undefined;
-
-function showHints(app: App): void {
-  if (app.searchHint === "shown" && hintTimer === undefined) {
-    hintTimer = window.setTimeout(() => {
-      app.searchHint = "done";
-      app.onChange();
-    }, SEARCH_HINT_S * 1000);
-  }
-  const onMap = isOnMap(app);
-  showHint(
-    onMap && !hasSelection(app) && !app.draft && !app.search
-      ? "start"
-      : onMap && app.search && app.searchHint === "shown"
-        ? "search"
-        : null,
-  );
-}
 
 function showTools(app: App): void {
   for (const button of document.querySelectorAll<HTMLButtonElement>(
@@ -111,14 +91,8 @@ function showTools(app: App): void {
       String(button.dataset.tool === app.tool),
     );
   }
-  const polygon = getElement<HTMLButtonElement>("tool-polygon");
-  polygon.disabled = app.view === "cloud";
-  const tip = polygon.querySelector(".tip");
-  if (tip) {
-    tip.textContent =
-      app.view === "cloud" ? TEXT.polygonCloudTip : TEXT.polygonTip;
-  }
-  getElement("dock").dataset.searched = String(app.search !== null);
+  getElement<HTMLButtonElement>("tool-polygon").disabled = app.view === "cloud";
+  document.body.dataset.idle = String(!hasSelection(app) && !app.draft);
 }
 
 function setOverlay(app: App, overlay: Overlay): void {
@@ -160,7 +134,13 @@ function createApp(metadata: ReleaseMetadata, labels: ReleaseLabels): App {
       };
     },
     handlers,
-    (viewport) => showViewport(app, viewport),
+    (viewport) => {
+      if (isOnMap(app)) {
+        showViewport(app, viewport);
+      } else if (isSettledCloud(app)) {
+        placeOverlays(app);
+      }
+    },
   );
   const onError = (error: unknown) =>
     showToast(error instanceof Error ? error.message : String(error));
@@ -244,7 +224,6 @@ function createApp(metadata: ReleaseMetadata, labels: ReleaseLabels): App {
     flight: null,
     inspection: null,
     latestInspection: 0,
-    searchHint: "waiting",
     retired: [],
     frame: 0,
     onFrame: () => tick(app),
@@ -299,14 +278,12 @@ async function main(): Promise<void> {
     showSidebar(app, sidebarHandlers);
     showThresholdSlider(app);
     showPixelTooltip(app);
-    showHints(app);
     applyControls(app);
   };
   initPressFeedback();
   initPointer(app);
   initSidebar(app, sidebarHandlers);
   initThresholdSlider(app);
-  initPixelTooltip(app);
   initPanels(
     (overlay) => setOverlay(app, overlay),
     (view) => pickView(app, view),

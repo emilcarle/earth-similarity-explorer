@@ -229,11 +229,11 @@ CLOUD_MIN_PAIRS: int = 20
 # A cloud is scaled so that this percentile of the selected pixels' coordinates lies
 # within ±1, so a few outliers don't squeeze the rest of the cloud together
 CLOUD_RADIUS_PERCENTILE: float = 99.9
-# A class labels a cloud when it is the most probable class of at least this share of
-# the cloud's pixels. A cloud shows at most this many class labels, the largest shares
-# first, so the labels don't crowd the cloud.
-CLOUD_CLASS_MIN_SHARE: float = 0.02
+# A cloud shows this many class labels, the largest shares first. A class whose place
+# lies closer than this many cloud radii to a labelled class with a larger share gets no
+# label, so the labels don't cover each other.
 CLOUD_CLASS_COUNT: int = 10
+CLOUD_CLASS_MIN_DISTANCE: float = 0.15
 # A class gets a mark on the slider when the search's best F1 for the class beats the F1
 # of lighting as many labelled pixels at random by at least this much. Lighting at
 # random already gives a large class a high F1.

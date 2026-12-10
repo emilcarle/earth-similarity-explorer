@@ -2,14 +2,12 @@ import type { CloudLabel } from "./cloudView";
 import type { MapLabel } from "./map";
 import type { LabelSet } from "./release";
 import {
-  CLOUD_LABEL_GAP_PX,
-  HINT_POINTER_INSET_PX,
+  MARQUEE_PAUSE_S,
+  MARQUEE_SPEED_PX_S,
   type Rgb,
   TOAST_DURATION_MS,
 } from "./settings";
 import { labelSources, TEXT } from "./text";
-
-export type Hint = "start" | "search";
 
 export function getElement<T extends HTMLElement>(id: string): T {
   const element = document.getElementById(id);
@@ -82,10 +80,34 @@ export function showPanel(panel: HTMLElement, shown: boolean): void {
   window.setTimeout(hide, 500);
 }
 
+export function blink(element: Element | null): void {
+  if (element instanceof HTMLElement) {
+    restartAnimation(element, "blinked");
+  }
+}
+
+export function scrollOnHover(trigger: HTMLElement, text: HTMLElement): void {
+  trigger.addEventListener("pointerenter", () => {
+    const overflow = text.scrollWidth - text.clientWidth;
+    if (overflow <= 0) {
+      return;
+    }
+    text.style.setProperty("--overflow", `${-overflow}px`);
+    text.style.setProperty(
+      "--scroll-time",
+      `${MARQUEE_PAUSE_S + overflow / MARQUEE_SPEED_PX_S}s`,
+    );
+    text.classList.add("scrolling");
+  });
+  trigger.addEventListener("pointerleave", () =>
+    text.classList.remove("scrolling"),
+  );
+}
+
 export function initPressFeedback(): void {
   document.addEventListener("pointerdown", (event) => {
     const button = (event.target as HTMLElement).closest<HTMLButtonElement>(
-      "button.icon",
+      "button.icon, .switch button, .sidebar-body button",
     );
     if (!button || button.disabled) {
       return;
@@ -152,6 +174,7 @@ export function showCloudLabels(
   labels: CloudLabel[],
   hoveredKey: string | null,
   onHover: (key: string | null) => void,
+  onPick: (key: string) => void,
 ): void {
   const overlay = getElement("map-overlay");
   const keys = new Set(labels.map(({ key }) => key));
@@ -165,53 +188,21 @@ export function showCloudLabels(
       `.cloud-label[data-key="${label.key}"]`,
     );
     if (!element) {
-      element = createElement("div", "cloud-label");
+      element = createElement("button", "cloud-label", label.text);
       element.dataset.key = label.key;
-      const text = createElement("span", "cloud-label-text", label.text);
-      text.addEventListener("pointerenter", () => onHover(label.key));
-      text.addEventListener("pointerleave", () => onHover(null));
-      element.append(createElement("span", "cloud-label-line"), text);
+      element.addEventListener("pointerenter", () => onHover(label.key));
+      element.addEventListener("pointerleave", () => onHover(null));
+      element.addEventListener("click", () => {
+        restartAnimation(element as HTMLElement, "picked");
+        onPick(label.key);
+      });
       overlay.append(element);
     }
     element.style.left = `${label.x}px`;
     element.style.top = `${label.y}px`;
-    element.style.setProperty("--gap", `${CLOUD_LABEL_GAP_PX}px`);
-    element.style.setProperty("--shift", `${label.shift}px`);
-    element.style.setProperty(
-      "--line",
-      `${Math.hypot(CLOUD_LABEL_GAP_PX, label.shift)}px`,
-    );
-    element.style.setProperty(
-      "--angle",
-      `${Math.atan2(label.shift, CLOUD_LABEL_GAP_PX)}rad`,
-    );
     element.style.setProperty("--color", toCssColor(label.color));
     element.dataset.hovered = String(label.key === hoveredKey);
   }
-}
-
-let shownHint: Hint | null = null;
-
-export function showHint(hint: Hint | null): void {
-  const panel = getElement("hint");
-  showPanel(panel, hint !== null);
-  if (hint === null || hint === shownHint) {
-    shownHint = hint;
-    return;
-  }
-  shownHint = hint;
-  for (const text of panel.querySelectorAll<HTMLElement>("[data-hint]")) {
-    text.hidden = text.dataset.hint !== hint;
-  }
-  const target = getElement(hint === "start" ? "tool-polygon" : "slider-track");
-  requestAnimationFrame(() => {
-    const bounds = target.getBoundingClientRect();
-    const box = panel.getBoundingClientRect();
-    panel.style.setProperty(
-      "--pointer-x",
-      `${Math.min(Math.max(bounds.left + bounds.width / 2 - box.left, HINT_POINTER_INSET_PX), box.width - HINT_POINTER_INSET_PX)}px`,
-    );
-  });
 }
 
 export function showLoading(loading: boolean): void {

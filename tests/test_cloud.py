@@ -228,7 +228,6 @@ def test_a_pixel_lies_at_its_inverse_length_times_its_codes_minus_the_centre() -
         mean=np.eye(N=1, M=len(EMBEDDING_BANDS))[0] * 0.2,
         axes=np.eye(N=3, M=len(EMBEDDING_BANDS)),
         explained_variance=np.zeros(shape=3),
-        has_query_axis=False,
     )
     # The pairs (1, 0) and (1, 2) shrink to half their length
     inverse_lengths: np.ndarray = np.array(object=[1, 1, 0.5, 0.5])
@@ -263,7 +262,6 @@ def test_cloud_radius_holds_nearly_all_selected_pixels() -> None:
         mean=np.zeros(shape=len(EMBEDDING_BANDS)),
         axes=np.eye(N=3, M=len(EMBEDDING_BANDS)),
         explained_variance=np.zeros(shape=3),
-        has_query_axis=False,
     )
 
     cloud: CloudPositions = get_cloud_positions(
@@ -281,39 +279,6 @@ def test_cloud_radius_holds_nearly_all_selected_pixels() -> None:
     # A radius of 1 leaves the positions unscaled. Counted per pair instead of per
     # pixel, the far pair would be 1 in 6 coordinates and set the radius to 100.
     assert cloud.code_positions[:2, 0].tolist() == [1, 100]
-
-
-@pytest.mark.parametrize(
-    argnames=("has_query_axis", "expected_radii"),
-    argvalues=[(True, [0.1, 2, 2]), (False, [2, 2, 2])],
-)
-def test_a_query_axis_has_a_radius_of_its_own(
-    has_query_axis: bool, expected_radii: list[float]
-) -> None:
-    """A query's axis gets its own radius, and the principal axes share one."""
-    # Two pixels 0.1 from the centre along A00 and two 2 from it along A01
-    stage1_means: np.ndarray = np.zeros(shape=(4, len(EMBEDDING_BANDS)))
-    stage1_means[:, :2] = [[0.1, 0], [-0.1, 0], [0, 2], [0, -2]]
-    pca: PCA = PCA(
-        mean=np.zeros(shape=len(EMBEDDING_BANDS)),
-        axes=np.eye(N=3, M=len(EMBEDDING_BANDS)),
-        explained_variance=np.zeros(shape=3),
-        has_query_axis=has_query_axis,
-    )
-
-    cloud: CloudPositions = get_cloud_positions(
-        pca=pca,
-        stage1_means=stage1_means,
-        stage2_codes=np.zeros(shape=(1, len(EMBEDDING_BANDS))),
-        pairs=CodePairs(
-            stage1_codes=np.arange(4),
-            stage2_codes=np.zeros(shape=4, dtype=int),
-            inverse_lengths=np.ones(shape=4),
-            pixel_counts=np.ones(shape=4, dtype=int),
-        ),
-    )
-
-    np.testing.assert_allclose(actual=cloud.radii, desired=expected_radii)
 
 
 def test_cloud_places_every_code_scaled_by_the_radius_with_stage1_codes_first() -> None:
@@ -341,35 +306,48 @@ def test_cloud_places_every_code_scaled_by_the_radius_with_stage1_codes_first() 
     np.testing.assert_allclose(actual=cloud.centre, desired=[0.4, 0, 0], atol=1e-3)
 
 
-def test_cloud_classes_reach_the_minimum_share_largest_first_up_to_the_cap(
+def test_cloud_classes_come_largest_first_apart_from_each_other_up_to_the_cap(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Cloud classes reach the minimum share, come largest first and stop at the cap."""
-    monkeypatch.setattr(target=cloud_module, name="CLOUD_CLASS_MIN_SHARE", value=0.02)
+    """Cloud classes come largest first, keep their distance and stop at the cap."""
+    monkeypatch.setattr(target=cloud_module, name="CLOUD_CLASS_MIN_DISTANCE", value=0.1)
     monkeypatch.setattr(target=cloud_module, name="CLOUD_CLASS_COUNT", value=3)
 
-    cloud_classes: np.ndarray = choose_cloud_classes(
-        class_shares=np.array(object=[0.3, 0.015, 0.5, 0.15, 0.035])
+    # Classes 0 and 1 lie 0.05 apart, and class 4 has no pixels
+    cloud_classes: list[int] = choose_cloud_classes(
+        class_shares=np.array(object=[0.4, 0.3, 0.2, 0.1, 0]),
+        class_positions=np.array(
+            object=[[0, 0, 0], [0.05, 0, 0], [0.5, 0, 0], [0, 0.5, 0], [0, 0, 0.5]]
+        ),
     )
 
-    # The class at 0.015 is below the minimum and the class at 0.035 beyond the cap
-    np.testing.assert_array_equal(actual=cloud_classes, desired=[2, 0, 3])
+    # Class 1 lies too close to class 0, so classes 2 and 3 fill the cap
+    assert cloud_classes == [0, 2, 3]
+
+
+def test_cloud_classes_skip_classes_that_no_pixel_favours() -> None:
+    """A class that is the most probable class of no pixel is no cloud class."""
+    cloud_classes: list[int] = choose_cloud_classes(
+        class_shares=np.array(object=[0.7, 0, 0.3]),
+        class_positions=np.array(object=[[0, 0, 0], [1, 0, 0], [0, 1, 0]]),
+    )
+
+    assert cloud_classes == [0, 2]
 
 
 def test_a_class_lies_where_a_pixel_at_its_mean_would_lie() -> None:
-    """A class lies at its mean along the axes over the radii, minus the centre."""
-    # The bands A00, A01 and A02 as the axes, with the radii 2, 1 and 1 and a centre at
-    # 0.5 along the first axis
+    """A class lies at its mean along the axes over the radius, minus the centre."""
+    # The bands A00, A01 and A02 as the axes, with a radius of 2 and a centre at 0.5
+    # along the first axis
     pca: PCA = PCA(
         mean=np.zeros(shape=len(EMBEDDING_BANDS)),
         axes=np.eye(N=3, M=len(EMBEDDING_BANDS)),
         explained_variance=np.zeros(shape=3),
-        has_query_axis=False,
     )
     cloud: CloudPositions = CloudPositions(
         code_positions=np.zeros(shape=(0, 3)),
         centre=np.array(object=[0.5, 0, 0]),
-        radii=np.array(object=[2, 1, 1]),
+        radius=2,
     )
     class_means: np.ndarray = np.zeros(shape=(1, len(EMBEDDING_BANDS)))
     class_means[0, :3] = 1
@@ -378,5 +356,5 @@ def test_a_class_lies_where_a_pixel_at_its_mean_would_lie() -> None:
         class_means=class_means, pca=pca, cloud_positions=cloud
     )
 
-    # (1 / 2 − 0.5, 1, 1)
-    np.testing.assert_allclose(actual=class_positions, desired=[[0, 1, 1]])
+    # (1 / 2 − 0.5, 1 / 2, 1 / 2)
+    np.testing.assert_allclose(actual=class_positions, desired=[[0, 0.5, 0.5]])

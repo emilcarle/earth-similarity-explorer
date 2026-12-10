@@ -60,7 +60,7 @@ export type Cloud = {
   selected: Float32Array;
   winners: Uint8Array;
   classColors: Uint8Array;
-  lines: { key: string; targets: Float32Array } | null;
+  classPlaces: { key: string; places: Place[] } | null;
 };
 
 export type Transition = {
@@ -166,7 +166,6 @@ export type App = {
   flight: Flight | null;
   inspection: Inspection | null;
   latestInspection: number;
-  searchHint: "waiting" | "shown" | "done";
   retired: Texture[];
   frame: number;
   onFrame: () => void;

@@ -44,6 +44,9 @@ export function setTool(app: App, tool: Tool): void {
   if (tool !== "polygon") {
     app.draft = null;
   }
+  if (tool !== "inspect") {
+    app.inspection = null;
+  }
   app.onChange();
   animate(app);
 }
@@ -121,6 +124,7 @@ export function initPointer(app: App): void {
       }
       return;
     }
+    app.inspection = null;
     const last = app.draft?.at(-1);
     const lastScreen = last && app.map.viewport?.project([last[0], last[1], 0]);
     if (

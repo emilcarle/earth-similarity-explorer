@@ -889,7 +889,7 @@ def get_cloud_classes(
         loaded: The area that the pixels lie in (LoadedArea).
         pairs: The cloud's code pairs and their pixel counts (CodePairs).
         pca: The cloud's axes (PCA).
-        cloud_positions: The cloud's radii and centre (CloudPositions).
+        cloud_positions: The cloud's radius and centre (CloudPositions).
         class_ids: IDs of the classes to choose from (list of int).
 
     Returns:
@@ -929,7 +929,9 @@ def get_cloud_classes(
             "share": round(float(class_shares[class_position]), ndigits=4),
             "position": class_positions[class_position].round(4).tolist(),
         }
-        for class_position in choose_cloud_classes(class_shares=class_shares)
+        for class_position in choose_cloud_classes(
+            class_shares=class_shares, class_positions=class_positions
+        )
     ]
 
 
@@ -965,7 +967,7 @@ def build_cloud_response(
             - CLOUD_EXPLAINED_VARIANCE_HEADER: the share of the pixels' variance along
               each axis, rounded to four decimals.
             - CLOUD_CENTRE_HEADER: the cloud's centre along each axis, divided by the
-              axis's radius.
+              cloud radius.
             - CLOUD_SIMILARITY_UNIT_HEADER: only with a query, the similarity as the
               page decodes it per unit along the first axis.
             - CLOUD_CLASSES_HEADER: the cloud classes as a JSON list, the largest share
@@ -1027,7 +1029,7 @@ def build_cloud_response(
     if query_vector is not None:
         headers[CLOUD_SIMILARITY_UNIT_HEADER] = str(
             get_search_scale(loaded=loaded, query_vector=query_vector)
-            * float(cloud_positions.radii[0])
+            * cloud_positions.radius
         )
     return Response(
         content=cloud_positions.code_positions.tobytes(),

@@ -4,7 +4,7 @@ import type {
   PickingInfo,
   Viewport,
 } from "@deck.gl/core";
-import { Deck, OrbitView } from "@deck.gl/core";
+import { Deck, LayerExtension, OrbitView } from "@deck.gl/core";
 import {
   BitmapLayer,
   LineLayer,
@@ -36,8 +36,8 @@ import {
   CLOUD_AXIS_FONT,
   CLOUD_AXIS_LABEL_COLOR,
   CLOUD_AXIS_LABEL_SIZE_PX,
-  CLOUD_CLASS_DOT_PX,
-  CLOUD_CLASS_LINE_ALPHA,
+  CLOUD_HALO_OPACITY,
+  CLOUD_HAZE_ALPHA,
   CLOUD_PLANE_FILL_ALPHA,
   CLOUD_PLANE_LINE_ALPHA,
   CLOUD_TICK_LABEL_SIZE_PX,
@@ -455,7 +455,7 @@ export function cloudLayers(
     new SquarePointCloudLayer<CloudExtensionProps>({
       id: "cloud-halo",
       data,
-      opacity: opacity * 0.6,
+      opacity: opacity * CLOUD_HALO_OPACITY,
       extensions: [new CloudExtension()],
       parameters: { depthWriteEnabled: false },
       ...props,
@@ -606,53 +606,35 @@ export function cloudPlaneLayers(
   ];
 }
 
-export type ClassMarker = {
-  key: string;
-  place: Place;
-  label: string;
-  color: Rgb;
-};
+class SoftEdgeExtension extends LayerExtension {
+  static extensionName = "SoftEdgeExtension";
 
-export function cloudClassDotsLayer(
-  markers: ClassMarker[],
-  hoveredKey: string | null,
-  opacity: number,
-): ScatterplotLayer<ClassMarker> {
-  return new ScatterplotLayer<ClassMarker>({
-    id: "cloud-class-dots",
-    data: markers,
-    opacity,
-    getPosition: (marker) => marker.place,
-    getRadius: (marker) =>
-      marker.key === hoveredKey ? CLOUD_CLASS_DOT_PX * 1.6 : CLOUD_CLASS_DOT_PX,
-    radiusUnits: "pixels",
-    getFillColor: (marker) => marker.color,
-    stroked: true,
-    getLineColor: [5, 7, 10, 255],
-    lineWidthUnits: "pixels",
-    getLineWidth: 1.5,
-    updateTriggers: { getRadius: hoveredKey, getFillColor: markers },
-    parameters: onTop,
-  });
+  getShaders() {
+    return {
+      inject: {
+        "fs:DECKGL_FILTER_COLOR": `
+          float fall = 1.0 - length(geometry.uv);
+          color.a *= fall * fall;
+        `,
+      },
+    };
+  }
 }
 
-export function classLinesLayer(
-  source: Place,
-  targets: Float32Array,
+export function classHazeLayer(
+  places: Place[],
   color: Rgb,
-  opacity: number,
-): LineLayer {
-  return new LineLayer({
-    id: "cloud-class-lines",
-    data: {
-      length: targets.length / 3,
-      attributes: { getTargetPosition: { value: targets, size: 3 } },
-    },
-    getSourcePosition: source,
-    opacity,
-    getColor: [...color, CLOUD_CLASS_LINE_ALPHA],
-    widthUnits: "pixels",
-    getWidth: 1,
-    parameters: onTop,
+  radius: number,
+): ScatterplotLayer<Place> {
+  return new ScatterplotLayer<Place>({
+    id: "cloud-class-haze",
+    data: places,
+    getPosition: (place) => place,
+    getRadius: radius,
+    billboard: true,
+    getFillColor: [...color, CLOUD_HAZE_ALPHA],
+    extensions: [new SoftEdgeExtension()],
+    updateTriggers: { getFillColor: color },
+    parameters: { depthWriteEnabled: false, depthCompare: "always" },
   });
 }

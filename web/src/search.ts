@@ -10,12 +10,7 @@ import {
 } from "./app";
 import { createScoreTexture, type SearchProps } from "./codes";
 import { buildSelectionPolygons } from "./selection";
-import {
-  AREA_ID,
-  DEFAULT_SLIDER_POSITION,
-  HIGHLIGHT_FADE_S,
-  OVERLAY_ACCENTS,
-} from "./settings";
+import { AREA_ID, HIGHLIGHT_FADE_S, OVERLAY_ACCENTS } from "./settings";
 import { clampPosition, getRamp, getThreshold } from "./slider";
 import { TEXT } from "./text";
 
@@ -73,10 +68,6 @@ function showScores(app: App, result: SearchResult): void {
     table: result.table,
     query: result.query,
   };
-  app.sliderPosition = DEFAULT_SLIDER_POSITION;
-  if (app.searchHint === "waiting") {
-    app.searchHint = "shown";
-  }
   app.onChange();
   animate(app);
 }

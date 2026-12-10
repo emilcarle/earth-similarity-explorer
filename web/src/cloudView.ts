@@ -21,12 +21,9 @@ import { loadTiles, setMapViewport } from "./map";
 import { buildCloudPoints, type CloudPoints, chooseCloudLevel } from "./points";
 import {
   areaViewState,
-  type Bounds,
   buildCloudData,
-  type ClassMarker,
-  classLinesLayer,
+  classHazeLayer,
   cloudAxesLayers,
-  cloudClassDotsLayer,
   cloudHoverLayer,
   cloudLayers,
   cloudPlaneLayers,
@@ -47,27 +44,24 @@ import {
   AREA_ID,
   CLASS_COLORS,
   CLOUD_AXIS_LABEL_COLOR,
-  CLOUD_LABEL_CHAR_PX,
-  CLOUD_LABEL_GAP_PX,
-  CLOUD_LABEL_HEIGHT_PX,
-  CLOUD_LABEL_MAX_STEPS,
-  CLOUD_LABEL_PADDING_PX,
+  CLOUD_CLASS_MIN_EXTENT_SHARE,
+  CLOUD_HAZE_INLIER_SHARE,
+  CLOUD_HAZE_MAX_POINTS,
+  CLOUD_HAZE_RADIUS_SHARE,
   CLOUD_ROTATION_X,
   CLOUD_TICK_PERCENT_STEP,
   FLIGHT_FILL_SHARE,
   FLIGHT_S,
   MAP_FADE_S,
   type Rgb,
-  SELECTION_COLOR,
   SELECTION_MAX_POLYGONS,
-  SLIDER_STEPS,
   TRANSITION_BURST_PX,
   TRANSITION_MIN_FLOAT_S,
   TRANSITION_RETURN_S,
   TRANSITION_SETTLE_S,
   TRANSITION_SWIRL_PX,
 } from "./settings";
-import { getRamp, getSimilarityPosition, getThreshold } from "./slider";
+import { getRamp, getThreshold } from "./slider";
 import { classLabel, formatPercent, TEXT } from "./text";
 import { getSimilarity } from "./tiles";
 
@@ -196,7 +190,7 @@ async function updateCloudClasses(app: App): Promise<void> {
       cloud.classColors.set([...CLASS_COLORS[winner], 255], 4 * point);
     }
   });
-  cloud.lines = null;
+  cloud.classPlaces = null;
   rebuildCloudData(cloud);
   app.onChange();
   animate(app);
@@ -314,7 +308,7 @@ function showCloud(app: App): void {
         selected,
         winners: new Uint8Array(result.count).fill(255),
         classColors,
-        lines: null,
+        classPlaces: null,
       };
       started.burstStart = clock();
       settleWhenReady();
@@ -610,27 +604,6 @@ function followsSearch(app: App): boolean {
   );
 }
 
-export function getCloudBracket(app: App): [number, number] | null {
-  const positions = app.cloud?.positions;
-  const search = app.search;
-  if (
-    !positions ||
-    positions.similarityUnit === null ||
-    !search ||
-    !followsSearch(app)
-  ) {
-    return null;
-  }
-  const unit = positions.similarityUnit;
-  const ends = [-1, 1].map((x) =>
-    getSimilarityPosition((x + positions.centre[0]) * unit, search.table),
-  );
-  return [
-    Math.max(Math.min(...ends), 0),
-    Math.min(Math.max(...ends), SLIDER_STEPS),
-  ];
-}
-
 function listAxisTicks(app: App) {
   if (!app.search || !followsSearch(app)) {
     return [];
@@ -649,56 +622,18 @@ function listAxisTicks(app: App) {
   return ticks;
 }
 
-function listClassMarkers(app: App): ClassMarker[] {
-  return getCloudClasses(app).map(({ key, position }, i) => {
-    const labelClass = getLabelClass(app, key);
-    return {
-      key,
-      place: position.map((value) => value * app.cloudHalfWidth) as Place,
-      label: classLabel(getSetName(app, labelClass), labelClass.name),
-      color:
-        app.overlay === "classes" ? CLASS_COLORS[i] : CLOUD_AXIS_LABEL_COLOR,
-    };
-  });
-}
-
 export type CloudLabel = {
   key: string;
   x: number;
   y: number;
-  shift: number;
   text: string;
   color: Rgb;
 };
 
-export function placeLabels(
-  boxes: { x: number; y: number; width: number }[],
-  height: number,
-): number[] {
-  const placed: Bounds[] = [];
-  return boxes.map(({ x, y, width }) => {
-    const shift =
-      [
-        0,
-        ...Array.from({ length: CLOUD_LABEL_MAX_STEPS }, (_, i) => [
-          i + 1,
-          -(i + 1),
-        ]).flat(),
-      ]
-        .map((step) => step * height)
-        .find(
-          (candidate) =>
-            !placed.some(
-              ([left, top, right, bottom]) =>
-                x < right &&
-                x + width > left &&
-                y + candidate - height / 2 < bottom &&
-                y + candidate + height / 2 > top,
-            ),
-        ) ?? 0;
-    placed.push([x, y + shift - height / 2, x + width, y + shift + height / 2]);
-    return shift;
-  });
+function getClassColor(app: App, index: number): Rgb {
+  return app.overlay === "classes"
+    ? CLASS_COLORS[index]
+    : CLOUD_AXIS_LABEL_COLOR;
 }
 
 export function listCloudLabels(app: App): CloudLabel[] {
@@ -706,58 +641,57 @@ export function listCloudLabels(app: App): CloudLabel[] {
   if (!app.cloud || app.transition || !viewport) {
     return [];
   }
-  const markers = listClassMarkers(app);
-  const screens = markers.map((marker) => viewport.project(marker.place));
-  const shifts = placeLabels(
-    markers.map((marker, i) => ({
-      x: screens[i][0] + CLOUD_LABEL_GAP_PX,
-      y: screens[i][1],
-      width: marker.label.length * CLOUD_LABEL_CHAR_PX + CLOUD_LABEL_PADDING_PX,
-    })),
-    CLOUD_LABEL_HEIGHT_PX,
-  );
-  return markers.map((marker, i) => ({
-    key: marker.key,
-    x: screens[i][0],
-    y: screens[i][1],
-    shift: shifts[i],
-    text: marker.label,
-    color: marker.color,
-  }));
+  return getCloudClasses(app).map(({ key, position }, i) => {
+    const labelClass = getLabelClass(app, key);
+    const [x, y] = viewport.project(
+      position.map((value) => value * app.cloudHalfWidth),
+    );
+    return {
+      key,
+      x,
+      y,
+      text: classLabel(getSetName(app, labelClass), labelClass.name),
+      color: getClassColor(app, i),
+    };
+  });
 }
 
-function getLineTargets(app: App, cloud: Cloud, key: string): Float32Array {
-  if (cloud.lines?.key === key) {
-    return cloud.lines.targets;
+function getQuantile(values: number[], share: number): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.floor(share * (sorted.length - 1))];
+}
+
+function findClassPlaces(app: App, cloud: Cloud, key: string): Place[] {
+  if (cloud.classPlaces?.key === key) {
+    return cloud.classPlaces.places;
   }
   const index = getCloudClasses(app).findIndex(
     (cloudClass) => cloudClass.key === key,
   );
-  const positions = cloud.positions;
   const points: number[] = [];
   cloud.winners.forEach((winner, point) => {
     if (winner === index) {
       points.push(point);
     }
   });
-  const targets = new Float32Array(3 * points.length);
-  if (positions) {
-    points.forEach((point, i) => {
-      targets.set(
-        getCloudPlace(
-          positions.positions,
-          app.metadata.stage1_codes,
-          cloud.points,
-          point,
-          positions.centre,
-          app.cloudHalfWidth,
-        ),
-        3 * i,
-      );
-    });
-  }
-  cloud.lines = { key, targets };
-  return targets;
+  const step = Math.ceil(points.length / CLOUD_HAZE_MAX_POINTS);
+  const places = points
+    .filter((_, i) => i % step === 0)
+    .map((point) => getPointPlace(app, point))
+    .filter((place) => place !== null);
+  const centre = [0, 1, 2].map((axis) =>
+    getQuantile(
+      places.map((place) => place[axis]),
+      0.5,
+    ),
+  );
+  const distances = places.map((place) =>
+    Math.hypot(...place.map((value, axis) => value - centre[axis])),
+  );
+  const limit = getQuantile(distances, CLOUD_HAZE_INLIER_SHARE);
+  const inliers = places.filter((_, i) => distances[i] <= limit);
+  cloud.classPlaces = { key, places: inliers };
+  return inliers;
 }
 
 export function cloudSceneLayers(
@@ -836,23 +770,18 @@ export function cloudSceneLayers(
     }
   }
   if (!transition) {
-    const markers = listClassMarkers(app);
-    const hovered = markers.findIndex(
-      (marker) => marker.key === app.hoveredClass,
+    const hovered = getCloudClasses(app).findIndex(
+      (cloudClass) => cloudClass.key === app.hoveredClass,
     );
     if (hovered >= 0 && app.hoveredClass) {
       layers.push(
-        classLinesLayer(
-          markers[hovered].place,
-          getLineTargets(app, cloud, app.hoveredClass),
-          SELECTION_COLOR,
-          state.axesOpacity,
+        classHazeLayer(
+          findClassPlaces(app, cloud, app.hoveredClass),
+          getClassColor(app, hovered),
+          CLOUD_HAZE_RADIUS_SHARE * app.cloudHalfWidth,
         ),
       );
     }
-    layers.push(
-      cloudClassDotsLayer(markers, app.hoveredClass, state.axesOpacity),
-    );
     if (app.hoveredPoint >= 0) {
       layers.push(
         cloudHoverLayer(
@@ -886,29 +815,19 @@ export function getPointPlace(app: App, point: number): Place | null {
     : null;
 }
 
-export function flyToCloudPoints(app: App, bit: number): void {
-  const { cloud } = app;
-  if (!cloud?.positions) {
+function flyToCloudPlaces(app: App, places: Place[]): void {
+  if (places.length === 0) {
     return;
   }
-  const low: Place = [Infinity, Infinity, Infinity];
-  const high: Place = [-Infinity, -Infinity, -Infinity];
-  cloud.selectionBits.forEach((bits, point) => {
-    if ((bits & (1 << bit)) === 0) {
-      return;
-    }
-    const place = getPointPlace(app, point);
-    place?.forEach((value, axis) => {
-      low[axis] = Math.min(low[axis], value);
-      high[axis] = Math.max(high[axis], value);
-    });
-  });
-  if (low[0] > high[0]) {
-    return;
-  }
+  const low = [0, 1, 2].map((axis) =>
+    Math.min(...places.map((place) => place[axis])),
+  );
+  const high = [0, 1, 2].map((axis) =>
+    Math.max(...places.map((place) => place[axis])),
+  );
   const extent = Math.max(
     ...high.map((value, axis) => value - low[axis]),
-    app.cloudHalfWidth * 0.05,
+    app.cloudHalfWidth * CLOUD_CLASS_MIN_EXTENT_SHARE,
   );
   const camera = app.scene.getCamera();
   const target: OrbitViewState = frameViewState(
@@ -919,4 +838,22 @@ export function flyToCloudPoints(app: App, bit: number): void {
     { rotationX: camera.rotationX, rotationOrbit: camera.rotationOrbit },
   );
   flyTo(app, target, FLIGHT_S);
+}
+
+export function flyToCloudPoints(app: App, bit: number): void {
+  const places: Place[] = [];
+  app.cloud?.selectionBits.forEach((bits, point) => {
+    const place = (bits & (1 << bit)) !== 0 ? getPointPlace(app, point) : null;
+    if (place) {
+      places.push(place);
+    }
+  });
+  flyToCloudPlaces(app, places);
+}
+
+export function flyToCloudClass(app: App, key: string): void {
+  const { cloud } = app;
+  if (cloud && !app.transition) {
+    flyToCloudPlaces(app, findClassPlaces(app, cloud, key));
+  }
 }

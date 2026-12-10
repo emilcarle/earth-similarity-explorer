@@ -18,6 +18,7 @@ import {
   CLOUD_MIN_BRIGHTNESS,
   CLOUD_MIN_POINT_PX,
   CLOUD_SATURATION,
+  CLOUD_SELECTED_MIX,
   CODE_TEXTURE_WIDTH,
   OVERLAYS,
   type Overlay,
@@ -237,8 +238,10 @@ const cloudModule = {
         highlighted ? tinted : base,
         cloud.fade
       );
-      if (instanceSelected > 0.5 || cloud.halo == 1) {
+      if (cloud.halo == 1) {
         color.rgb = ${toGlslColor(SELECTION_COLOR)};
+      } else if (instanceSelected > 0.5) {
+        color.rgb = mix(color.rgb, ${toGlslColor(SELECTION_COLOR)}, ${CLOUD_SELECTED_MIX.toFixed(3)});
       }
     `,
     "fs:DECKGL_FILTER_COLOR": `

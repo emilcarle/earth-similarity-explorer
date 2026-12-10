@@ -4,6 +4,7 @@ import {
   cloudSceneLayers,
   describeTransition,
   finishTransition,
+  flyToCloudClass,
   listCloudLabels,
 } from "./cloudView";
 import { showCloudLabels, showMapLabels } from "./feedback";
@@ -21,11 +22,20 @@ export function draw(app: App): void {
   }
   layers.push(...cloudSceneLayers(app, state, now));
   app.scene.deck.setProps({ layers });
+  placeOverlays(app);
+}
+
+export function placeOverlays(app: App): void {
   showMapLabels(listPolygonLabels(app));
-  showCloudLabels(listCloudLabels(app), app.hoveredClass, (key) => {
-    app.hoveredClass = key;
-    app.draw();
-  });
+  showCloudLabels(
+    listCloudLabels(app),
+    app.hoveredClass,
+    (key) => {
+      app.hoveredClass = key;
+      app.draw();
+    },
+    (key) => flyToCloudClass(app, key),
+  );
   placePixelTooltip(app);
 }
 

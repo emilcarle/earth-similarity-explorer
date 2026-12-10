@@ -1,17 +1,12 @@
 import type { App, Search } from "./app";
 import { clamp01, easeInOut, getLabelClass, getSetName } from "./app";
-import { getCloudBracket } from "./cloudView";
 import { createElement, getElement, restartAnimation } from "./feedback";
 import { setSliderPosition } from "./search";
 import {
   BREAK_FLASH_STAGGER_MS,
+  CLICK_MAX_MOVE_PX,
   SLIDER_COARSE_STEP,
   SLIDER_GLIDE_MS,
-  SLIDER_LOUPE_SPAN,
-  SLIDER_LOUPE_WIDTH_PX,
-  SLIDER_MAX_SLOWDOWN,
-  SLIDER_SLOWDOWN_DISTANCE_PX,
-  SLIDER_STEPS,
 } from "./settings";
 import {
   formatPosition,
@@ -62,45 +57,35 @@ export function initThresholdSlider(app: App): void {
     }),
   );
   track.addEventListener("pointerdown", (event) => {
-    if (!app.search || event.button !== 0) {
+    if (event.button !== 0) {
       return;
     }
     track.setPointerCapture(event.pointerId);
     track.focus();
     const bounds = track.getBoundingClientRect();
-    const usable = bounds.width - THUMB_PX;
-    let value =
-      event.target === thumb
-        ? app.sliderPosition
-        : getOffsetPosition(
-            clamp01((event.clientX - bounds.left - THUMB_PX / 2) / usable),
-          );
-    let lastX = event.clientX;
+    const getOffset = (x: number) =>
+      clamp01((x - bounds.left - THUMB_PX / 2) / (bounds.width - THUMB_PX));
+    const onThumb = event.target === thumb;
+    const grab = onThumb
+      ? getOffset(event.clientX) - getSliderOffset(app.sliderPosition)
+      : 0;
+    let dragging = false;
     slider.dataset.dragging = "true";
-    move(app, value);
+    if (!onThumb) {
+      glideTo(app, getOffsetPosition(getOffset(event.clientX)));
+    }
     const onMove = (moveEvent: PointerEvent) => {
-      const distance = Math.abs(
-        moveEvent.clientY - (bounds.top + bounds.height / 2),
-      );
-      const slowdown =
-        1 +
-        (SLIDER_MAX_SLOWDOWN - 1) *
-          clamp01(distance / SLIDER_SLOWDOWN_DISTANCE_PX);
-      value = Math.min(
-        Math.max(
-          value -
-            ((moveEvent.clientX - lastX) / usable) * (SLIDER_STEPS / slowdown),
-          0,
-        ),
-        SLIDER_STEPS,
-      );
-      lastX = moveEvent.clientX;
-      slider.style.setProperty("--slowdown", slowdown.toFixed(1));
-      move(app, value);
+      dragging ||=
+        Math.abs(moveEvent.clientX - event.clientX) >= CLICK_MAX_MOVE_PX;
+      if (dragging) {
+        move(
+          app,
+          getOffsetPosition(clamp01(getOffset(moveEvent.clientX) - grab)),
+        );
+      }
     };
     const onUp = () => {
       slider.dataset.dragging = "false";
-      slider.style.setProperty("--slowdown", "1");
       track.removeEventListener("pointermove", onMove);
       track.removeEventListener("pointerup", onUp);
       track.removeEventListener("pointercancel", onUp);
@@ -117,7 +102,7 @@ export function initThresholdSlider(app: App): void {
         : event.key === "ArrowRight" || event.key === "ArrowDown"
           ? -step
           : 0;
-    if (change !== 0 && app.search) {
+    if (change !== 0) {
       event.preventDefault();
       move(app, app.sliderPosition + change);
     }
@@ -177,26 +162,15 @@ function showMarks(app: App): void {
 
 export function showThresholdSlider(app: App): void {
   const position = app.sliderPosition;
-  const percent = getPositionPercent(position);
   const text = formatPosition(position);
-  const slider = getElement("slider");
   const track = getElement("slider-track");
-  getElement("threshold").dataset.shown = String(app.search !== null);
-  slider.style.setProperty("--offset", String(getSliderOffset(position)));
-  slider.style.setProperty(
-    "--loupe-x",
-    `${SLIDER_LOUPE_WIDTH_PX / 2 + (percent * SLIDER_LOUPE_WIDTH_PX) / (2 * SLIDER_LOUPE_SPAN)}px`,
+  getElement("threshold").dataset.searched = String(app.search !== null);
+  getElement("slider").style.setProperty(
+    "--offset",
+    String(getSliderOffset(position)),
   );
-  track.setAttribute("aria-valuenow", percent.toFixed(1));
+  track.setAttribute("aria-valuenow", getPositionPercent(position).toFixed(1));
   track.setAttribute("aria-valuetext", text);
   getElement("slider-value").textContent = text;
-  getElement("loupe-value").textContent = text;
-  const bracket = getElement("slider-bracket");
-  const range = getCloudBracket(app);
-  bracket.hidden = range === null;
-  if (range) {
-    bracket.style.setProperty("--from", String(getSliderOffset(range[1])));
-    bracket.style.setProperty("--to", String(getSliderOffset(range[0])));
-  }
   showMarks(app);
 }

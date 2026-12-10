@@ -6,7 +6,13 @@ import {
   type ViewMode,
 } from "./app";
 import { getCloudClasses } from "./cloudView";
-import { createElement, getElement, showPanel, toCssColor } from "./feedback";
+import {
+  blink,
+  createElement,
+  getElement,
+  showPanel,
+  toCssColor,
+} from "./feedback";
 import {
   CLASS_COLORS,
   HEATMAP_RAMP,
@@ -15,20 +21,15 @@ import {
   type Rgb,
   SELECTION_COLOR,
 } from "./settings";
-import {
-  classSelectionName,
-  cloudInfo,
-  formatPercent,
-  OVERLAY_NAMES,
-  OVERLAY_TIPS,
-  TEXT,
-} from "./text";
+import { formatPercent, OVERLAY_NAMES, OVERLAY_TIPS, TEXT } from "./text";
 
 type LegendRow =
   | { kind: "scale"; title: string }
+  | { kind: "set"; text: string }
   | { kind: "item"; text: string; color: Rgb; glow: boolean };
 
 let shownLegend = "";
+let shownView: ViewMode = "map";
 
 export function initPanels(
   onOverlay: (overlay: Overlay) => void,
@@ -79,15 +80,24 @@ function listLegendRows(app: App): LegendRow[] {
     rows.push({ kind: "scale", title: TEXT.legendScale });
   }
   if (app.overlay === "classes" && app.view === "cloud") {
-    getCloudClasses(app).forEach(({ key }, i) => {
-      const labelClass = getLabelClass(app, key);
-      rows.push({
-        kind: "item",
-        text: classSelectionName(getSetName(app, labelClass), labelClass.name),
-        color: CLASS_COLORS[i],
-        glow: false,
-      });
-    });
+    const cloudClasses = getCloudClasses(app).map(({ key }, i) => ({
+      labelClass: getLabelClass(app, key),
+      color: CLASS_COLORS[i],
+    }));
+    for (const set of app.labels.label_sets) {
+      const members = cloudClasses.filter(
+        ({ labelClass }) => labelClass.label_set === set.id,
+      );
+      if (members.length > 0) {
+        rows.push({
+          kind: "set",
+          text: getSetName(app, members[0].labelClass),
+        });
+      }
+      for (const { labelClass, color } of members) {
+        rows.push({ kind: "item", text: labelClass.name, color, glow: false });
+      }
+    }
   }
   if (app.search) {
     rows.push({
@@ -122,10 +132,13 @@ function buildLegendRow(row: LegendRow): HTMLElement {
     scale.append(ramp, ends);
     return scale;
   }
+  if (row.kind === "set") {
+    return createElement("div", "legend-set", row.text);
+  }
   const item = createElement("div", "legend-item");
   const swatch = createElement("span", row.glow ? "swatch glow" : "swatch");
   swatch.style.setProperty("--swatch", toCssColor(row.color));
-  item.append(createElement("span", "", row.text), swatch);
+  item.append(swatch, createElement("span", "mono", row.text));
   return item;
 }
 
@@ -161,19 +174,18 @@ export function showPanels(app: App): void {
       String(button.dataset.view === app.view),
     );
   }
+  getElement("view-switch").style.setProperty(
+    "--index",
+    app.view === "cloud" ? "1" : "0",
+  );
+  if (app.view === "cloud" && shownView !== "cloud") {
+    blink(document.querySelector('#overlays [data-overlay="classes"]'));
+  }
+  shownView = app.view;
   showPicker(getElement("overlays"), OVERLAY_NAMES[app.overlay]);
   showPicker(
     getElement("view-toggle"),
     app.view === "cloud" ? TEXT.cloudView : TEXT.mapView,
   );
-  const positions = app.cloud?.positions;
-  getElement("cloud-info").textContent =
-    app.cloud && positions
-      ? cloudInfo(
-          app.cloud.points.count,
-          positions.explainedVariance.reduce((a, b) => a + b, 0),
-        )
-      : TEXT.cloudReading;
-  showPanel(getElement("cloud-info"), app.view === "cloud");
   showLegend(app);
 }

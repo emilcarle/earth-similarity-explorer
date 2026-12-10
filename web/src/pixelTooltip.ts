@@ -1,16 +1,9 @@
 import type { App } from "./app";
 import { createElement, getElement, showPanel } from "./feedback";
 import { listTooltipClasses } from "./inspect";
-import { formatPercent, TEXT } from "./text";
+import { formatPercent, TEXT, tooltipSimilarity } from "./text";
 
 let shownTooltip = "";
-
-export function initPixelTooltip(app: App): void {
-  getElement("pixel-tip-close").addEventListener("click", () => {
-    app.inspection = null;
-    app.onChange();
-  });
-}
 
 export function showPixelTooltip(app: App): void {
   const panel = getElement("pixel-tip");
@@ -23,8 +16,8 @@ export function showPixelTooltip(app: App): void {
   const classes = listTooltipClasses(app);
   const title =
     inspection.similarity === null
-      ? TEXT.tooltipPixel
-      : `${TEXT.tooltipSimilarity} ${formatPercent(inspection.similarity)}`;
+      ? TEXT.tooltipNothingSelected
+      : tooltipSimilarity(formatPercent(inspection.similarity));
   const key = JSON.stringify([title, inspection.classes === null, classes]);
   if (key === shownTooltip) {
     return;
@@ -47,8 +40,6 @@ export function showPixelTooltip(app: App): void {
   list.replaceChildren(
     ...classes.map(({ name, similarity, f1 }) => {
       const row = createElement("li");
-      const bar = createElement("span", "pixel-tip-bar");
-      bar.style.setProperty("--share", String(similarity / 100));
       row.append(
         createElement("span", "pixel-tip-name", name),
         createElement(
@@ -61,7 +52,6 @@ export function showPixelTooltip(app: App): void {
           "pixel-tip-value mono",
           `${TEXT.classF1} ${f1.toFixed(2)}`,
         ),
-        bar,
       );
       return row;
     }),
