@@ -143,8 +143,7 @@ Resources:
             ViewerProtocolPolicy: https-only
             AllowedMethods: [GET, HEAD]
             CachedMethods: [GET, HEAD]
-            # AWS's managed policy UseOriginCacheControlHeaders-QueryStrings
-            CachePolicyId: 4cc15a8a-d715-48a4-82b8-cc0b614638fe
+            CachePolicyId: !Ref ApiCachePolicy
             # AWS's managed policy AllViewerExceptHostHeader
             OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac
           - PathPattern: /api/areas/*/pixel-info
@@ -152,8 +151,7 @@ Resources:
             ViewerProtocolPolicy: https-only
             AllowedMethods: [GET, HEAD]
             CachedMethods: [GET, HEAD]
-            # AWS's managed policy UseOriginCacheControlHeaders-QueryStrings
-            CachePolicyId: 4cc15a8a-d715-48a4-82b8-cc0b614638fe
+            CachePolicyId: !Ref ApiCachePolicy
             # AWS's managed policy AllViewerExceptHostHeader
             OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac
           # Other API requests, never cached and passed on with every header except Host,
@@ -186,6 +184,29 @@ Resources:
         OriginAccessControlOriginType: lambda
         SigningBehavior: always
         SigningProtocol: sigv4
+
+  # Cache policy of the API's cached answers. It keeps them for as long as the API's
+  # Cache-Control allows. Its cache key holds the query string and the Origin header but
+  # not the Host header, since CloudFront passes every header of the cache key on to the
+  # function URL, and the function URL refuses a request addressed to another host name.
+  ApiCachePolicy:
+    Type: AWS::CloudFront::CachePolicy
+    Properties:
+      CachePolicyConfig:
+        Name: !Sub "${AWS::StackName}-api"
+        MinTTL: 0
+        DefaultTTL: 0
+        MaxTTL: 31536000
+        ParametersInCacheKeyAndForwardedToOrigin:
+          EnableAcceptEncodingGzip: true
+          EnableAcceptEncodingBrotli: true
+          QueryStringsConfig:
+            QueryStringBehavior: all
+          HeadersConfig:
+            HeaderBehavior: whitelist
+            Headers: [Origin]
+          CookiesConfig:
+            CookieBehavior: none
 
   # The bucket lets this distribution read its files and nobody else
   ReleaseBucketPolicy:
