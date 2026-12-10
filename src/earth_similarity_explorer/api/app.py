@@ -82,6 +82,7 @@ from earth_similarity_explorer.settings import (
     BODY_HASH_HEADER,
     CLASS_MEANS_BIN_FILE,
     CLASS_MEANS_DTYPE,
+    CLASS_SCALE_HEADER,
     CLASS_THRESHOLD_HEADER,
     CLOUD_CENTRE_HEADER,
     CLOUD_CLASSES_HEADER,
@@ -359,6 +360,7 @@ app.add_middleware(
         SLIDER_MARKS_HEADER,
         QUERY_HEADER,
         CLASS_THRESHOLD_HEADER,
+        CLASS_SCALE_HEADER,
         CLOUD_EXPLAINED_VARIANCE_HEADER,
         CLOUD_CENTRE_HEADER,
         CLOUD_SIMILARITY_UNIT_HEADER,
@@ -1183,8 +1185,10 @@ def class_scores(area: str, key: str, release: str) -> Response:
         HTTP response of the type application/octet-stream. Its body holds the score
         level of every stage-1 code and then of every stage-2 code (little-endian
         uint16 each). The header CLASS_THRESHOLD_HEADER holds the class's threshold as
-        a similarity that the page decodes from these scores, written so that it reads
-        back as exactly the same number.
+        a similarity that the page decodes from these scores. The header
+        CLASS_SCALE_HEADER holds the search's score scale, which turns a similarity
+        that the page decodes back into a score under the class's signature. Both are
+        written so that they read back as exactly the same number.
 
     Raises:
         HTTPException: 404 if the area isn't loaded, the release isn't the pinned one or
@@ -1207,6 +1211,11 @@ def class_scores(area: str, key: str, release: str) -> Response:
         media_type="application/octet-stream",
         headers={
             CLASS_THRESHOLD_HEADER: str(highlight.threshold),
+            CLASS_SCALE_HEADER: str(
+                get_search_scale(
+                    loaded=loaded, query_vector=np.array(object=highlight.query)
+                )
+            ),
             "Cache-Control": IMMUTABLE_CACHE_CONTROL,
         },
     )

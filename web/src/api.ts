@@ -1,51 +1,74 @@
 import type { ReleaseMetadata } from "./release";
-import type { Selection, SelectionPolygons } from "./selection";
+import type { SelectionPolygons } from "./selection";
 import {
   API_URL,
   BODY_HASH_HEADER,
+  CLASS_SCALE_HEADER,
+  CLASS_THRESHOLD_HEADER,
   CLOUD_CENTRE_HEADER,
+  CLOUD_CLASSES_HEADER,
   CLOUD_EXPLAINED_VARIANCE_HEADER,
   CLOUD_SIMILARITY_UNIT_HEADER,
+  PINNED_RELEASES,
   QUERY_HEADER,
-  SELECTION_LEVEL_HEADER,
   SLIDER_MARKS_HEADER,
-  SLIDER_SHARE_POSITIONS,
+  SLIDER_POSITIONS,
 } from "./settings";
-import type { ClassMark, SliderTable } from "./slider";
+import { answered, TEXT } from "./text";
 
-/** The scores of one search, one 16-bit level per code in ID order, for each stage. */
 export type Scores = {
   stage1: Uint16Array;
   stage2: Uint16Array;
 };
 
-/** The answer to one search: the scores of every code, the slider's thresholds and shares, and the search's query (64 numbers), which a search of its highlight sends back. */
+export type ClassMark = {
+  key: string;
+  position: number;
+  f1: number;
+};
+
+export type SliderTable = {
+  thresholds: Float32Array;
+  shares: Float32Array;
+  marks: ClassMark[];
+};
+
 export type SearchResult = {
   scores: Scores;
-  slider: SliderTable;
+  table: SliderTable;
   query: number[];
 };
 
-/** The answer to one cloud request. A pixel lies at its inverse length times the sum of its two codes' positions, minus the centre. */
-export type CloudResult = {
-  // Position (x, y, z) of every stage-1 code and then of every stage-2 code, in cloud
-  // units (about ±1 for nearly all pixels)
-  positions: Float32Array;
-  // The cloud's centre along each axis, in cloud units
-  centre: [number, number, number];
-  // Share of the pixels' variance along each of the three axes
-  explainedVariance: number[];
-  // With a query, the similarity per cloud unit along the first axis, which places the
-  // slider's threshold in the cloud, and null without one
-  similarityUnit: number | null;
+export type CloudClass = {
+  key: string;
+  share: number;
+  position: [number, number, number];
 };
 
-/** Return the numbers of a response header that lists them separated by commas. */
+export type CloudResult = {
+  positions: Float32Array;
+  centre: [number, number, number];
+  explainedVariance: number[];
+  similarityUnit: number | null;
+  classes: CloudClass[];
+};
+
+export type ClassScores = {
+  scores: Scores;
+  threshold: number;
+  scale: number;
+};
+
+export type PixelClass = {
+  key: string;
+  probability: number;
+  similarity: number;
+};
+
 function readNumbers(response: Response, header: string): number[] {
   return (response.headers.get(header) ?? "").split(",").map(Number);
 }
 
-/** Return the SHA-256 of a request body as lowercase hexadecimal. */
 async function hashBody(body: string): Promise<string> {
   const digest = await crypto.subtle.digest(
     "SHA-256",
@@ -56,137 +79,146 @@ async function hashBody(body: string): Promise<string> {
   ).join("");
 }
 
-/** Wake the search API without waiting, so a cold start overlaps the first look at the map. */
 export function wakeApi(): void {
   fetch(`${API_URL}/health`).catch(() => {});
 }
 
-/** Send a request to the search API, and fail with its message if it answers with an error. */
 async function request(
   path: string,
   init: RequestInit = {},
 ): Promise<Response> {
-  // A request with a body carries the body's SHA-256, since CloudFront signs the body too
   const headers = new Headers(init.headers);
   if (typeof init.body === "string") {
     headers.set(BODY_HASH_HEADER, await hashBody(init.body));
   }
-  // fetch fails when the API can't be reached, as when the kill switch has disabled
-  // CloudFront after unusual traffic
   const response = await fetch(`${API_URL}${path}`, { ...init, headers }).catch(
     () => {
-      throw new Error(
-        "The explorer can't be reached. It may be paused after unusual traffic, so please try again later.",
-      );
+      throw new Error(TEXT.unreachable);
     },
   );
-  // Lambda refuses a request when every allowed copy of the API is busy
   if (response.status === 429) {
-    throw new Error("The explorer is busy. Please try again in a moment.");
+    throw new Error(TEXT.busy);
   }
-  // Error statuses don't make fetch fail, so they are checked here. FastAPI explains its
-  // own errors in the detail field of a JSON body.
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     throw new Error(
       typeof body.detail === "string"
         ? body.detail
-        : `${path} answered ${response.status}`,
+        : answered(path, response.status),
     );
   }
   return response;
 }
 
-/** Read a search response, the stage-1 and stage-2 score levels and then the slider's thresholds and shares, and the class marks and the query from its headers. */
+function post(path: string, body: unknown): Promise<Response> {
+  return request(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+function readScores(buffer: ArrayBuffer, release: ReleaseMetadata): Scores {
+  const levels = new Uint16Array(
+    buffer,
+    0,
+    release.stage1_codes + release.stage2_codes,
+  );
+  return {
+    stage1: levels.subarray(0, release.stage1_codes),
+    stage2: levels.subarray(release.stage1_codes),
+  };
+}
+
 export async function readSearchResult(
   response: Response,
   release: ReleaseMetadata,
 ): Promise<SearchResult> {
   const buffer = await response.arrayBuffer();
-  // Two bytes per code, then four bytes per position for the thresholds and again for the
-  // shares. A different length means the API's slider settings differ from the page's.
-  const codeCount = release.stage1_codes + release.stage2_codes;
-  const scoreBytes = 2 * codeCount;
-  if (buffer.byteLength !== scoreBytes + 2 * 4 * SLIDER_SHARE_POSITIONS) {
-    throw new Error(
-      "The search answer doesn't match the page's slider settings",
-    );
+  const scoreBytes = 2 * (release.stage1_codes + release.stage2_codes);
+  if (buffer.byteLength !== scoreBytes + 2 * 4 * SLIDER_POSITIONS) {
+    throw new Error(TEXT.searchMismatch);
   }
-  // Little-endian uint16 and float32, the byte order typed arrays read on every common
-  // processor
-  const levels = new Uint16Array(buffer, 0, codeCount);
-  // A Float32Array must start at a multiple of 4 bytes, so the table gets its own copy
   const table = new Float32Array(buffer.slice(scoreBytes));
-  // The class marks are a JSON list, which is empty when no class gets a mark
-  const marks: ClassMark[] = JSON.parse(
-    response.headers.get(SLIDER_MARKS_HEADER) ?? "[]",
-  );
   return {
-    scores: {
-      stage1: levels.subarray(0, release.stage1_codes),
-      stage2: levels.subarray(release.stage1_codes),
+    scores: readScores(buffer, release),
+    table: {
+      thresholds: table.subarray(0, SLIDER_POSITIONS),
+      shares: table.subarray(SLIDER_POSITIONS),
+      marks: JSON.parse(response.headers.get(SLIDER_MARKS_HEADER) ?? "[]"),
     },
-    slider: {
-      thresholds: table.subarray(0, SLIDER_SHARE_POSITIONS),
-      shares: table.subarray(SLIDER_SHARE_POSITIONS),
-      marks,
-    },
-    // The API writes each number so that it reads back as exactly the same number
     query: readNumbers(response, QUERY_HEADER),
   };
 }
 
-/** Search an area for the codes similar to the mean of a selection's pixels, and return the pyramid level the API read them at. */
 export async function fetchSelectionSearch(
   area: string,
-  selection: Selection,
+  polygons: SelectionPolygons | null,
+  classes: string[],
   release: ReleaseMetadata,
-): Promise<SearchResult & { level: number }> {
-  const response = await request(`/areas/${area}/similar`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(selection),
-  });
-  return {
-    ...(await readSearchResult(response, release)),
-    level: Number(response.headers.get(SELECTION_LEVEL_HEADER)),
-  };
+): Promise<SearchResult> {
+  const response = await post(`/areas/${area}/similar`, { polygons, classes });
+  return readSearchResult(response, release);
 }
 
-/** Read a cloud response, three float32 positions per stage-1 code and then per stage-2 code, with the centre, the explained variance and the similarity unit read from its headers. */
 export async function readCloudResult(
   response: Response,
   release: ReleaseMetadata,
 ): Promise<CloudResult> {
   const buffer = await response.arrayBuffer();
-  // Three positions of four bytes per code. A different length means the API serves
-  // another release than the page loaded.
-  const codeCount = release.stage1_codes + release.stage2_codes;
-  if (buffer.byteLength !== 3 * 4 * codeCount) {
-    throw new Error("The cloud answer doesn't match the page's release");
+  if (
+    buffer.byteLength !==
+    3 * 4 * (release.stage1_codes + release.stage2_codes)
+  ) {
+    throw new Error(TEXT.cloudMismatch);
   }
   const [x, y, z] = readNumbers(response, CLOUD_CENTRE_HEADER);
   const similarityUnit = response.headers.get(CLOUD_SIMILARITY_UNIT_HEADER);
   return {
-    // Little-endian float32, the byte order typed arrays read on every common processor
     positions: new Float32Array(buffer),
     centre: [x, y, z],
     explainedVariance: readNumbers(response, CLOUD_EXPLAINED_VARIANCE_HEADER),
     similarityUnit: similarityUnit === null ? null : Number(similarityUnit),
+    classes: JSON.parse(response.headers.get(CLOUD_CLASSES_HEADER) ?? "[]"),
   };
 }
 
-/** Ask the API for the cloud of the pixels in view, the position of every code. With the query of a search, the cloud's first axis is the similarity to it. */
 export async function fetchCloud(
   area: string,
   view: SelectionPolygons,
   query: number[] | null,
+  classes: string[],
   release: ReleaseMetadata,
 ): Promise<CloudResult> {
-  const response = await request(`/areas/${area}/cloud`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ view, query }),
-  });
+  const response = await post(`/areas/${area}/cloud`, { view, query, classes });
   return readCloudResult(response, release);
+}
+
+export async function fetchClassScores(
+  area: string,
+  key: string,
+  release: ReleaseMetadata,
+): Promise<ClassScores> {
+  const response = await request(
+    `/areas/${area}/classes/${encodeURIComponent(key)}?release=${PINNED_RELEASES[area]}`,
+  );
+  return {
+    scores: readScores(await response.arrayBuffer(), release),
+    threshold: Number(response.headers.get(CLASS_THRESHOLD_HEADER)),
+    scale: Number(response.headers.get(CLASS_SCALE_HEADER)),
+  };
+}
+
+export async function fetchPixelClasses(
+  area: string,
+  packedId: number,
+  inverseLengthByte: number,
+): Promise<PixelClass[]> {
+  const query = new URLSearchParams({
+    release: PINNED_RELEASES[area],
+    packed_id: String(packedId),
+    inverse_length_byte: String(inverseLengthByte),
+  });
+  const response = await request(`/areas/${area}/pixel-info?${query}`);
+  return (await response.json()).classes;
 }

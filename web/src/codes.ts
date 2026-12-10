@@ -11,66 +11,41 @@ import {
   HIGHLIGHT_OPACITY,
   MAX_TILE_PIXELS_PER_AXIS,
   NO_CODE_ID,
+  type Rgb,
   SCORE_LEVEL_MAX,
   SELECTED_GLOW_OPACITY,
   SELECTED_GLOW_PX,
   SELECTED_OPACITY,
+  SELECTION_COLOR,
 } from "./settings";
 
-// A layer extension adds GPU code to an existing deck.gl layer. This one makes a BitmapLayer
-// of a code tile draw each pixel by its similarity to the query. A new search's highlight
-// fades in over the previous one. Selected pixels show in the accent with a glow around
-// them. The GPU reads the selection masks of the tile and of the eight tiles around it, so
-// the glow of a selected pixel next to a tile's edge also shows on the tile beside it.
-
-/** The extra props a layer with this extension takes. */
-export type CodeExtensionProps = {
-  // The release the tile belongs to, for its ID bits, score bounds and inverse lengths
+export type SearchProps = {
   release: ReleaseMetadata | null;
-  // One 16-bit score level per stage-1 and per stage-2 code, from createScoreTexture, for
-  // the latest search and for the search before it
   stage1ScoreTexture: Texture | null;
   stage2ScoreTexture: Texture | null;
   previousStage1ScoreTexture: Texture | null;
   previousStage2ScoreTexture: Texture | null;
-  // Similarity at or above which a pixel is highlighted (infinity highlights nothing), for
-  // the latest search and for the search before it
   threshold: number;
   previousThreshold: number;
-  // Whether each of the two searches has scored the codes. Before the first search, and
-  // after the selection is cleared, nothing is highlighted.
+  ramp: [number, number];
+  previousRamp: [number, number];
   searched: boolean;
   previousSearched: boolean;
-  // How far the latest highlight has faded in over the previous one (0 to 1)
   fade: number;
-  // Which pixels are selected, from createSelectionMask, for the tile of this layer's
-  // texture and the eight tiles around it, row by row from the north-west one (so the
-  // tile's own is the fifth). Null for a tile without a mask.
+  accentColor: Rgb;
+  heatmap: boolean;
+};
+
+export type CodeExtensionProps = SearchProps & {
   selectionMasks: (Texture | null)[];
-  // Opacity of what the layer shows of the area (0 to 1), which fades the map in and out,
-  // and of the selection on top of that, which fades in when the tile's mask arrives.
-  // The cover outside the area stays opaque, so the imagery there never shows.
   contentOpacity: number;
   selectionOpacity: number;
-  // A texture of one empty pixel, bound in place of a missing selection mask, since the
-  // GPU needs a texture in every slot
   emptyMask: Texture | null;
-  // The view's accent colour (red, green, blue from 0 to 255)
-  accentColor: [number, number, number];
-  // Whether the heatmap colours the highlighted pixels by their similarity, from the
-  // threshold up to the ramp's top, instead of in the accent
-  heatmap: boolean;
-  rampTop: number;
-  previousRampTop: number;
-  // The part of the tile's texture the layer shows, as its top-left corner and its width,
-  // both as a share of the texture. A loaded tile shows all of it, a stand-in only the
-  // part that the missing tile covers.
   textureOffset?: [number, number];
   textureScale?: number;
 };
 
 type Vec4 = [number, number, number, number];
-// Values the GPU code reads. Uniforms are single values, bindings are textures.
 type CodeUniforms = {
   backgroundColor: Vec4;
   accentColor: Vec4;
@@ -78,7 +53,9 @@ type CodeUniforms = {
   textureScale: number;
   threshold: number;
   previousThreshold: number;
+  rampBottom: number;
   rampTop: number;
+  previousRampBottom: number;
   previousRampTop: number;
   fade: number;
   stage1ScoreBound: number;
@@ -110,15 +87,25 @@ type CodeBindings = {
   codes_mask8: Texture;
 };
 
-// The heatmap's colours as a GLSL array of vec3 from 0 to 1
-const rampGlsl = `vec3[${HEATMAP_RAMP.length}](${HEATMAP_RAMP.map(
-  (rgb) =>
-    `vec3(${rgb.map((channel) => (channel / 255).toFixed(4)).join(", ")})`,
-).join(", ")})`;
+export function toGlslColor(rgb: Rgb): string {
+  return `vec3(${rgb.map((channel) => (channel / 255).toFixed(4)).join(", ")})`;
+}
 
-// GPU code (GLSL) shared by the whole fragment shader. The order of the values in the
-// uniform block must match uniformTypes below.
-const fs = /* glsl */ `\
+export const rampGlsl = `\
+vec3 heatmapRamp(float t) {
+  const vec3 stops[${HEATMAP_RAMP.length}] = vec3[${HEATMAP_RAMP.length}](${HEATMAP_RAMP.map(toGlslColor).join(", ")});
+  float scaled = clamp(t, 0.0, 1.0) * float(${HEATMAP_RAMP.length - 1});
+  int below = min(int(floor(scaled)), ${HEATMAP_RAMP.length - 2});
+  return mix(stops[below], stops[below + 1], scaled - float(below));
+}
+
+float scoreAt(highp usampler2D scores, int code, float bound) {
+  uint level = texelFetch(scores, ivec2(code % ${CODE_TEXTURE_WIDTH}, code / ${CODE_TEXTURE_WIDTH}), 0).r;
+  return float(level) / ${SCORE_LEVEL_MAX}.0 * 2.0 * bound - bound;
+}
+`;
+
+const fs = `\
 layout(std140) uniform codesUniforms {
   vec4 backgroundColor;
   vec4 accentColor;
@@ -126,7 +113,9 @@ layout(std140) uniform codesUniforms {
   float textureScale;
   float threshold;
   float previousThreshold;
+  float rampBottom;
   float rampTop;
+  float previousRampBottom;
   float previousRampTop;
   float fade;
   float stage1ScoreBound;
@@ -143,9 +132,6 @@ layout(std140) uniform codesUniforms {
 } codes;
 
 uniform sampler2D codes_tileTexture;
-// Integer textures have no default precision in a fragment shader.
-// The selection masks of the tile and of the eight tiles around it, row by row from the
-// north-west one
 uniform highp usampler2D codes_mask0;
 uniform highp usampler2D codes_mask1;
 uniform highp usampler2D codes_mask2;
@@ -160,28 +146,17 @@ uniform highp usampler2D codes_stage2Scores;
 uniform highp usampler2D codes_previousStage1Scores;
 uniform highp usampler2D codes_previousStage2Scores;
 
-// The score of a code, which sits at column code % width and row code / width. The level
-// (0 to 65535) is decoded onto minus to plus the stage's score bound.
-float codes_score(highp usampler2D scores, int code, float bound) {
-  int width = textureSize(scores, 0).x;
-  uint level = texelFetch(scores, ivec2(code % width, code / width), 0).r;
-  return float(level) / ${SCORE_LEVEL_MAX}.0 * 2.0 * bound - bound;
-}
+${rampGlsl}
 
-// What a tile pixel shows, in order of importance
 const int codes_OUTSIDE = 0;
 const int codes_AREA = 1;
 const int codes_HIGHLIGHTED = 2;
 
-// The packed ID of a tile pixel (R holds the high byte and B the low byte). texelFetch
-// reads exactly one pixel, so neighbouring codes are never blended.
 int codes_id(ivec2 pixel) {
   ivec3 rgb = ivec3(round(texelFetch(codes_tileTexture, pixel, 0).rgb * 255.0));
   return (rgb.r << 16) | (rgb.g << 8) | rgb.b;
 }
 
-// The similarity of a pixel of the area to one search's query. Add the pixel's two scores
-// and multiply by its inverse length (the alpha byte on the release's range).
 float codes_similarity(ivec2 pixel, int id, highp usampler2D stage1Scores, highp usampler2D stage2Scores) {
   float inverseLength = mix(
     codes.inverseLengthMin,
@@ -189,20 +164,15 @@ float codes_similarity(ivec2 pixel, int id, highp usampler2D stage1Scores, highp
     texelFetch(codes_tileTexture, pixel, 0).a
   );
   return (
-    codes_score(stage1Scores, id >> codes.stage2Bits, codes.stage1ScoreBound)
-    + codes_score(stage2Scores, id & ((1 << codes.stage2Bits) - 1), codes.stage2ScoreBound)
+    scoreAt(stage1Scores, id >> codes.stage2Bits, codes.stage1ScoreBound)
+    + scoreAt(stage2Scores, id & ((1 << codes.stage2Bits) - 1), codes.stage2ScoreBound)
   ) * inverseLength;
 }
 
-// Whether a pixel is selected in a mask. The empty mask of one pixel stands in for a
-// tile without a mask, whose pixels are not selected.
 bool codes_readMask(highp usampler2D mask, ivec2 pixel) {
   return textureSize(mask, 0).x > 1 && texelFetch(mask, pixel, 0).r == 1u;
 }
 
-// Whether a tile pixel is selected. A pixel beyond the tile's edges lies on the tile
-// beside it (one tile away at most), whose mask holds it at the same place less a tile's
-// width or height.
 bool codes_isSelected(ivec2 pixel, ivec2 size) {
   ivec2 side = ivec2(floor(vec2(pixel) / vec2(size)));
   if (any(lessThan(side, ivec2(-1))) || any(greaterThan(side, ivec2(1)))) {
@@ -222,35 +192,24 @@ bool codes_isSelected(ivec2 pixel, ivec2 size) {
   }
 }
 
-// The heatmap's colour at t from 0 (the threshold) to 1 (the ramp's top), between the
-// two stops t lies between
-vec3 codes_ramp(float t) {
-  const vec3 stops[${HEATMAP_RAMP.length}] = ${rampGlsl};
-  float scaled = clamp(t, 0.0, 1.0) * float(${HEATMAP_RAMP.length - 1});
-  int below = min(int(floor(scaled)), ${HEATMAP_RAMP.length - 2});
-  return mix(stops[below], stops[below + 1], scaled - float(below));
+vec4 codes_color(int shown, bool scored, float similarity, float bottom, float top) {
+  if (shown == codes_OUTSIDE) {
+    return codes.backgroundColor;
+  }
+  if (shown == codes_HIGHLIGHTED) {
+    return vec4(codes.accentColor.rgb, codes.heatmap == 1 ? ${HEATMAP_OPACITY.toFixed(3)} : ${HIGHLIGHT_OPACITY.toFixed(3)});
+  }
+  if (codes.heatmap == 1 && scored) {
+    return vec4(heatmapRamp((similarity - bottom) / (top - bottom)), ${HEATMAP_OPACITY.toFixed(3)});
+  }
+  return vec4(0.0);
 }
 
-// The colour of what a screen pixel shows for one search. Highlights take the accent or,
-// in the heatmap, the ramp's colour at the similarity's place between the threshold and
-// the ramp's top. Other pixels of the area are fully transparent, so the imagery shows
-// through and a click still reaches the tile. Pixels outside the area cover the imagery
-// in the page's background colour.
-vec4 codes_color(int shown, float similarity, float threshold, float rampTop) {
-  float t = rampTop > threshold ? (similarity - threshold) / (rampTop - threshold) : 1.0;
-  return shown == codes_HIGHLIGHTED && codes.heatmap == 1 ? vec4(codes_ramp(t), ${HEATMAP_OPACITY.toFixed(3)})
-    : shown == codes_HIGHLIGHTED ? vec4(codes.accentColor.rgb, ${HIGHLIGHT_OPACITY.toFixed(3)})
-    : shown == codes_AREA ? vec4(0.0)
-    : codes.backgroundColor;
-}
-
-// Two colours with straight (not premultiplied) alpha mixed by t, like a crossfade
 vec4 codes_mix(vec4 a, vec4 b, float t) {
   vec4 mixed = mix(vec4(a.rgb * a.a, a.a), vec4(b.rgb * b.a, b.a), t);
   return mixed.a > 0.0 ? vec4(mixed.rgb / mixed.a, mixed.a) : vec4(0.0);
 }
 
-// A colour drawn over another, both with straight (not premultiplied) alpha
 vec4 codes_over(vec4 top, vec4 bottom) {
   float alpha = top.a + bottom.a * (1.0 - top.a);
   vec3 rgb = top.rgb * top.a + bottom.rgb * bottom.a * (1.0 - top.a);
@@ -262,21 +221,14 @@ const codesModule = {
   name: "codes",
   fs,
   inject: {
-    // Runs for every screen pixel just before its colour is written
-    "fs:DECKGL_FILTER_COLOR": /* glsl */ `
-      // Find the tile pixels whose centres lie in this screen pixel, from first to last
-      // in each direction (fwidth gives the screen pixel's width in tile pixels), within
-      // the part of the tile the layer shows
+    "fs:DECKGL_FILTER_COLOR": `
       ivec2 size = textureSize(codes_tileTexture, 0);
       vec2 position = (codes.textureOffset + geometry.uv * codes.textureScale) * vec2(size);
       vec2 footprint = fwidth(position);
-      // One screen pixel to the right and one screen pixel up, in tile pixels
       vec2 screenRight = dFdx(position);
       vec2 screenUp = dFdy(position);
       ivec2 first = ivec2(ceil(position - 0.5 * footprint - 0.5));
       ivec2 last = ivec2(floor(position + 0.5 * footprint - 0.5));
-      // Zoomed in, a screen pixel may hold no tile pixel centre, so it shows the tile
-      // pixel under it
       ivec2 under = ivec2(floor(position));
       if (last.x < first.x) {
         first.x = under.x;
@@ -288,14 +240,10 @@ const codesModule = {
       }
       first = clamp(first, ivec2(0), size - 1);
       last = clamp(last, ivec2(0), size - 1);
-      // Show the most important of these tile pixels (a highlight, then the area), so a
-      // small feature stays visible when zoomed out, for the latest search and, while it
-      // fades in, for the previous one. Keep the highest similarity of each for the
-      // heatmap, and note whether any of the pixels is selected.
       int shown = codes_OUTSIDE;
       int previousShown = codes_OUTSIDE;
-      float similarity = -2.0;
-      float previousSimilarity = -2.0;
+      float similarity = -1e9;
+      float previousSimilarity = -1e9;
       bool selectedInside = false;
       for (int dy = 0; dy < ${MAX_TILE_PIXELS_PER_AXIS}; dy++) {
         for (int dx = 0; dx < ${MAX_TILE_PIXELS_PER_AXIS}; dx++) {
@@ -328,11 +276,9 @@ const codesModule = {
           }
         }
       }
-      // Crossfade from the previous search's colour to the latest one's. The cover
-      // outside the area stays opaque, and the rest fades with the map.
       vec4 shownColor = codes_mix(
-        codes_color(previousShown, previousSimilarity, codes.previousThreshold, codes.previousRampTop),
-        codes_color(shown, similarity, codes.threshold, codes.rampTop),
+        codes_color(previousShown, codes.previousSearched == 1, previousSimilarity, codes.previousRampBottom, codes.previousRampTop),
+        codes_color(shown, codes.searched == 1, similarity, codes.rampBottom, codes.rampTop),
         codes.fade
       );
       if (shown != codes_OUTSIDE) {
@@ -340,11 +286,8 @@ const codesModule = {
       }
       vec4 selectionColor = vec4(0.0);
       if (selectedInside) {
-        selectionColor = vec4(codes.accentColor.rgb, ${SELECTED_OPACITY.toFixed(3)});
+        selectionColor = vec4(${toGlslColor(SELECTION_COLOR)}, ${SELECTED_OPACITY.toFixed(3)});
       } else if (codes.masked == 1 && shown != codes_OUTSIDE) {
-        // Light the map around selected pixels in the accent as a glow, fading with the
-        // distance in screen pixels. The search runs outward in rings of eight directions,
-        // 45 degrees apart, and stops at the first ring that meets a selected pixel.
         const vec2 directions[8] = vec2[8](
           vec2(1.0, 0.0), vec2(0.7071, 0.7071), vec2(0.0, 1.0), vec2(-0.7071, 0.7071),
           vec2(-1.0, 0.0), vec2(-0.7071, -0.7071), vec2(0.0, -1.0), vec2(0.7071, -0.7071)
@@ -358,10 +301,9 @@ const codesModule = {
             }
           }
         }
-        selectionColor = vec4(codes.accentColor.rgb, glow * ${SELECTED_GLOW_OPACITY.toFixed(3)});
+        selectionColor = vec4(${toGlslColor(SELECTION_COLOR)}, glow * ${SELECTED_GLOW_OPACITY.toFixed(3)});
       }
       selectionColor.a *= codes.contentOpacity * codes.selectionOpacity;
-      // The selection lies over the highlight, and over the cover outside the area
       color = codes_over(selectionColor, shownColor);
     `,
   },
@@ -372,7 +314,9 @@ const codesModule = {
     textureScale: "f32",
     threshold: "f32",
     previousThreshold: "f32",
+    rampBottom: "f32",
     rampTop: "f32",
+    previousRampBottom: "f32",
     previousRampTop: "f32",
     fade: "f32",
     stage1ScoreBound: "f32",
@@ -394,85 +338,63 @@ const codesModule = {
   CodeBindings
 >;
 
-/** Turn a colour from 0 to 255 into the GPU's 0 to 1, fully opaque. */
-function toVec4([red, green, blue]: [number, number, number]): Vec4 {
+export function toVec4([red, green, blue]: Rgb): Vec4 {
   return [red / 255, green / 255, blue / 255, 1];
 }
 
-/** Colours a BitmapLayer of a code tile by the scores of the latest search, on the GPU. */
+export const searchDefaults: SearchProps = {
+  release: null,
+  stage1ScoreTexture: null,
+  stage2ScoreTexture: null,
+  previousStage1ScoreTexture: null,
+  previousStage2ScoreTexture: null,
+  threshold: Number.POSITIVE_INFINITY,
+  previousThreshold: Number.POSITIVE_INFINITY,
+  ramp: [0, 1],
+  previousRamp: [0, 1],
+  searched: false,
+  previousSearched: false,
+  fade: 1,
+  accentColor: [255, 255, 255],
+  heatmap: false,
+};
+
 export class CodeExtension extends LayerExtension {
   static extensionName = "CodeExtension";
   static defaultProps = {
-    release: null,
-    stage1ScoreTexture: null,
-    stage2ScoreTexture: null,
-    previousStage1ScoreTexture: null,
-    previousStage2ScoreTexture: null,
-    threshold: Number.POSITIVE_INFINITY,
-    previousThreshold: Number.POSITIVE_INFINITY,
-    searched: false,
-    previousSearched: false,
-    fade: 1,
+    ...searchDefaults,
     selectionMasks: [],
     contentOpacity: 1,
     selectionOpacity: 1,
     emptyMask: null,
-    accentColor: [255, 255, 255],
-    heatmap: false,
-    rampTop: Number.POSITIVE_INFINITY,
-    previousRampTop: Number.POSITIVE_INFINITY,
     textureOffset: [0, 0],
     textureScale: 1,
   };
 
-  /** Add the codes module to the layer's shaders. */
   getShaders() {
     return { modules: [codesModule] };
   }
 
-  /** Hand the tile, the scores, the thresholds, the selection and the colours to the GPU before each draw. */
   draw(this: Layer<CodeExtensionProps & { image: Texture }>) {
-    const {
-      image,
-      release,
-      stage1ScoreTexture,
-      stage2ScoreTexture,
-      previousStage1ScoreTexture,
-      previousStage2ScoreTexture,
-      threshold,
-      previousThreshold,
-      searched,
-      previousSearched,
-      fade,
-      selectionMasks,
-      contentOpacity,
-      selectionOpacity,
-      emptyMask,
-      accentColor,
-      heatmap,
-      rampTop,
-      previousRampTop,
-      textureOffset,
-      textureScale,
-    } = this.props;
+    const props = this.props;
+    const { release, stage1ScoreTexture, stage2ScoreTexture, emptyMask } =
+      props;
     if (!release || !stage1ScoreTexture || !stage2ScoreTexture || !emptyMask) {
       return;
     }
-    // The nine slots of the masks, with the empty mask where a tile has none
     const masks = Array.from(
       { length: 9 },
-      (_, i) => selectionMasks[i] ?? emptyMask,
+      (_, i) => props.selectionMasks[i] ?? emptyMask,
     );
     this.setShaderModuleProps({
       codes: {
-        codes_tileTexture: image,
+        codes_tileTexture: props.image,
         codes_stage1Scores: stage1ScoreTexture,
         codes_stage2Scores: stage2ScoreTexture,
-        // Without a previous search the latest scores fill its slots
         codes_previousStage1Scores:
-          previousStage1ScoreTexture ?? stage1ScoreTexture,
+          props.previousStage1ScoreTexture ?? stage1ScoreTexture,
         codes_previousStage2Scores:
-          previousStage2ScoreTexture ?? stage2ScoreTexture,
+          props.previousStage2ScoreTexture ?? stage2ScoreTexture,
         codes_mask0: masks[0],
         codes_mask1: masks[1],
         codes_mask2: masks[2],
@@ -482,40 +404,39 @@ export class CodeExtension extends LayerExtension {
         codes_mask6: masks[6],
         codes_mask7: masks[7],
         codes_mask8: masks[8],
-        threshold,
-        previousThreshold,
-        rampTop,
-        previousRampTop,
-        fade,
+        threshold: props.threshold,
+        previousThreshold: props.previousThreshold,
+        rampBottom: props.ramp[0],
+        rampTop: props.ramp[1],
+        previousRampBottom: props.previousRamp[0],
+        previousRampTop: props.previousRamp[1],
+        fade: props.fade,
         stage1ScoreBound: release.stage1_score_bound,
         stage2ScoreBound: release.stage2_score_bound,
         inverseLengthMin: release.inverse_length_min,
         inverseLengthMax: release.inverse_length_max,
         stage2Bits: release.stage2_bits,
-        searched: searched ? 1 : 0,
-        previousSearched: previousSearched ? 1 : 0,
-        heatmap: heatmap ? 1 : 0,
-        masked: selectionMasks.some((mask) => mask !== null) ? 1 : 0,
-        contentOpacity,
-        selectionOpacity,
+        searched: props.searched ? 1 : 0,
+        previousSearched: props.previousSearched ? 1 : 0,
+        heatmap: props.heatmap ? 1 : 0,
+        masked: props.selectionMasks.some((mask) => mask !== null) ? 1 : 0,
+        contentOpacity: props.contentOpacity,
+        selectionOpacity: props.selectionOpacity,
         backgroundColor: toVec4(BACKGROUND_COLOR),
-        accentColor: toVec4(accentColor),
-        textureOffset: textureOffset ?? [0, 0],
-        textureScale: textureScale ?? 1,
+        accentColor: toVec4(props.accentColor),
+        textureOffset: props.textureOffset ?? [0, 0],
+        textureScale: props.textureScale ?? 1,
       },
     });
   }
 }
 
-/** Put which pixels of a tile are selected (1 or 0, row by row from the top-left pixel) into a texture that the GPU reads pixel by pixel. */
 export function createSelectionMask(
   device: Device,
   selected: Uint8Array,
   width: number,
   height: number,
 ): Texture {
-  // One unsigned byte per texel (r8uint), without mipmaps or filtering, so each texel
-  // stays one pixel
   const texture = device.createTexture({
     format: "r8uint",
     width,
@@ -527,18 +448,13 @@ export function createSelectionMask(
   return texture;
 }
 
-/** Put one 16-bit score level per code into a texture that the GPU can look up by code. */
 export function createScoreTexture(
   device: Device,
   levels: Uint16Array,
 ): Texture {
-  // Rows of CODE_TEXTURE_WIDTH codes, as many as needed, with the last row padded
   const height = Math.ceil(levels.length / CODE_TEXTURE_WIDTH);
   const data = new Uint16Array(CODE_TEXTURE_WIDTH * height);
   data.set(levels);
-
-  // One unsigned 16-bit integer per texel (r16uint), no mipmaps and no filtering, which
-  // integer textures don't allow
   const texture = device.createTexture({
     format: "r16uint",
     width: CODE_TEXTURE_WIDTH,

@@ -1,7 +1,7 @@
 {
   "CODE_ID_BITS": 24,
   "SCORE_LEVEL_MAX": 65535,
-  "SELECTION_MAX_POLYGONS": 8,
+  "SELECTION_MAX_POLYGONS": 10,
   "SELECTION_MAX_VERTICES": 10000,
   "SELECTION_MAX_CELLS": 10000,
   "SELECTION_MAX_SIMILAR": 1,
@@ -15,6 +15,7 @@
   "CLOUD_CLASSES_HEADER": "Cloud-Classes",
   "QUERY_HEADER": "Query",
   "CLASS_THRESHOLD_HEADER": "Class-Threshold",
+  "CLASS_SCALE_HEADER": "Class-Scale",
   "BODY_HASH_HEADER": "x-amz-content-sha256",
   "PINNED_RELEASES": {
     "upper-bavaria": "v2024.3"

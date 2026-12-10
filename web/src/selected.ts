@@ -1,0 +1,167 @@
+import { type App, animate, flyTo, hasSelection } from "./app";
+import { findClassBounds, loadClassScores } from "./classes";
+import { flyToCloudPoints, refreshCloud, updateCloudMarks } from "./cloudView";
+import { clearMasks, redrawMasks } from "./masks";
+import { type Bounds, frameViewState } from "./scene";
+import { runSearch } from "./search";
+import { findPolygonProblem, getRingBounds } from "./selection";
+import {
+  AREA_ID,
+  FLIGHT_FILL_SHARE,
+  FLIGHT_S,
+  SELECTION_MAX_CLASSES,
+  SELECTION_MAX_POLYGONS,
+} from "./settings";
+import { classLimit, TEXT } from "./text";
+import { getTileBounds, getTileKey } from "./tiles";
+
+async function changeSelection(app: App): Promise<void> {
+  if (hasSelection(app)) {
+    redrawMasks(app);
+  } else {
+    clearMasks(app);
+  }
+  updateCloudMarks(app);
+  if (app.searchHint === "shown" && !hasSelection(app)) {
+    app.searchHint = "done";
+  }
+  app.onChange();
+  animate(app);
+  await runSearch(app).catch(app.onError);
+  refreshCloud(app);
+}
+
+export function closeDraft(app: App): void {
+  const finished = app.draft;
+  if (!finished) {
+    return;
+  }
+  const problem = findPolygonProblem(app.polygons, finished);
+  if (problem) {
+    app.onError(problem);
+    return;
+  }
+  app.draft = null;
+  app.polygons = [...app.polygons, finished];
+  changeSelection(app);
+}
+
+export function removePolygon(app: App, index: number): void {
+  app.polygons = app.polygons.filter((_, i) => i !== index);
+  changeSelection(app);
+}
+
+export function clearPolygons(app: App): void {
+  app.polygons = [];
+  changeSelection(app);
+}
+
+export async function addClass(app: App, key: string): Promise<void> {
+  if (app.classes.some((selected) => selected.key === key)) {
+    return;
+  }
+  if (app.classes.length >= SELECTION_MAX_CLASSES) {
+    app.onError(classLimit(SELECTION_MAX_CLASSES));
+    return;
+  }
+  try {
+    const scores = await loadClassScores(AREA_ID, key, app.metadata);
+    if (
+      app.classes.length < SELECTION_MAX_CLASSES &&
+      !app.classes.some((selected) => selected.key === key)
+    ) {
+      app.classes = [...app.classes, { key, scores }];
+      await changeSelection(app);
+    }
+  } catch (error) {
+    app.onError(
+      `${TEXT.classFailed} ${error instanceof Error ? error.message : error}`,
+    );
+  }
+}
+
+export function removeClass(app: App, key: string): void {
+  app.classes = app.classes.filter((selected) => selected.key !== key);
+  changeSelection(app);
+}
+
+export function clearClasses(app: App): void {
+  app.classes = [];
+  changeSelection(app);
+}
+
+export function clearSelection(app: App): void {
+  app.draft = null;
+  app.polygons = [];
+  app.classes = [];
+  app.inspection = null;
+  changeSelection(app);
+}
+
+export function toggleActiveClass(app: App, key: string): void {
+  if (app.activeClasses.has(key)) {
+    app.activeClasses.delete(key);
+  } else {
+    app.activeClasses.add(key);
+  }
+  app.onChange();
+  refreshCloud(app);
+}
+
+function flyToBounds(app: App, [left, bottom, right, top]: Bounds): void {
+  flyTo(
+    app,
+    frameViewState(
+      [(left + right) / 2, (bottom + top) / 2, 0],
+      Math.max(right - left, app.metadata.pixel_size_m * 20),
+      Math.max(top - bottom, app.metadata.pixel_size_m * 20),
+      FLIGHT_FILL_SHARE,
+      { rotationX: 90, minRotationX: 90 },
+    ),
+    FLIGHT_S,
+  );
+}
+
+export function zoomToPolygon(app: App, index: number): void {
+  if (app.cloud) {
+    flyToCloudPoints(app, index);
+  } else if (!app.transition) {
+    flyToBounds(app, getRingBounds([app.polygons[index]]));
+  }
+}
+
+export function zoomToClass(app: App, key: string): void {
+  const index = app.classes.findIndex((selected) => selected.key === key);
+  if (index < 0) {
+    return;
+  }
+  if (app.cloud) {
+    flyToCloudPoints(app, SELECTION_MAX_POLYGONS + index);
+    return;
+  }
+  if (app.transition) {
+    return;
+  }
+  const level = app.coarsestLevel;
+  const bounds = app.metadata.tiles[level]
+    .map(([col, row]) => {
+      const tile = app.codeTiles.get(getTileKey(level, col, row));
+      return tile
+        ? findClassBounds(
+            tile.png,
+            app.classes[index].scores,
+            getTileBounds(app.metadata, level, col, row),
+            app.metadata,
+          )
+        : null;
+    })
+    .filter((tileBounds) => tileBounds !== null);
+  if (bounds.length > 0) {
+    flyToBounds(app, [
+      Math.min(...bounds.map((b) => b[0])),
+      Math.min(...bounds.map((b) => b[1])),
+      Math.max(...bounds.map((b) => b[2])),
+      Math.max(...bounds.map((b) => b[3])),
+    ]);
+  }
+}

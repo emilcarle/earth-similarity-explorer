@@ -2,11 +2,14 @@ import { luma } from "@luma.gl/core";
 import { webgl2Adapter } from "@luma.gl/webgl";
 import { encode } from "fast-png";
 import { expect, test } from "vitest";
-import { createTileTexture, decodeCodeTile } from "../src/tiles";
+import type { ReleaseMetadata } from "../src/release";
+import { SCORE_LEVEL_MAX } from "../src/settings";
+import {
+  createTileTexture,
+  decodeCodeTile,
+  findHighlightedPixels,
+} from "../src/tiles";
 
-// HELPER FUNCTIONS
-
-/** Encode RGBA pixels as a PNG, as the release stage writes code tiles. */
 function encodeTile(
   width: number,
   height: number,
@@ -16,11 +19,7 @@ function encodeTile(
   return png.slice().buffer;
 }
 
-// TESTS
-
 test("a code tile reaches the GPU byte for byte, whatever its alpha byte", async () => {
-  // 256 × 16 pixels with varied codes and every alpha byte from 0 to 255 in each row,
-  // and the outside marker (255, 255, 255, alpha 0) in the first column
   const width = 256;
   const height = 16;
   const rgba = new Uint8Array(width * height * 4);
@@ -33,7 +32,6 @@ test("a code tile reaches the GPU byte for byte, whatever its alpha byte", async
       pixel * 4,
     );
   }
-  // WebGL needs a canvas to draw into, even when nothing is drawn
   const device = await luma.createDevice({
     type: "webgl",
     adapters: [webgl2Adapter],
@@ -45,8 +43,6 @@ test("a code tile reaches the GPU byte for byte, whatever its alpha byte", async
     decodeCodeTile(encodeTile(width, height, rgba)),
   );
 
-  // Read the texture back from the GPU, row by row from the top as in the PNG
-  // luma.gl may return the bytes as a buffer or as a view on part of one
   const read = texture.readDataSyncWebGL();
   const onGpu = ArrayBuffer.isView(read)
     ? new Uint8Array(read.buffer, read.byteOffset, read.byteLength)
@@ -56,9 +52,6 @@ test("a code tile reaches the GPU byte for byte, whatever its alpha byte", async
 });
 
 test("a decoded code tile marks the pixels of the area, whatever their alpha byte", () => {
-  // A 2 × 2 tile whose packed IDs are big-endian in R, G and B (the smallest, a middle
-  // and the largest ID below the outside marker, then the marker), with alpha bytes that
-  // would change the codes if the decoding multiplied by them
   const packedIds = [0, 293 * 32 + 21, 2 ** 24 - 2, 2 ** 24 - 1];
   const rgba = new Uint8Array(
     packedIds.flatMap((id, i) => [
@@ -73,4 +66,34 @@ test("a decoded code tile marks the pixels of the area, whatever their alpha byt
 
   expect([...decoded.area]).toEqual([1, 1, 1, 0]);
   expect(decoded.rgba).toEqual(rgba);
+});
+
+test("a pixel of the area is highlighted when any part's similarity reaches its threshold", () => {
+  const metadata = {
+    stage2_bits: 1,
+    stage1_score_bound: 1,
+    stage2_score_bound: 1,
+    inverse_length_min: 1,
+    inverse_length_max: 1,
+  } as ReleaseMetadata;
+  const packedIds = [0 * 2, 1 * 2, 2 * 2, 2 ** 24 - 1];
+  const rgba = new Uint8Array(
+    packedIds.flatMap((id) => [id >> 16, (id >> 8) & 255, id & 255, 255]),
+  );
+  const half = SCORE_LEVEL_MAX / 2;
+  const part = (stage1: number[], threshold: number) => ({
+    scores: {
+      stage1: Uint16Array.from(stage1),
+      stage2: Uint16Array.from([half, half]),
+    },
+    threshold,
+  });
+
+  const highlighted = findHighlightedPixels(
+    encodeTile(2, 2, rgba),
+    [part([SCORE_LEVEL_MAX, 0, 0], 0.5), part([0, 0, SCORE_LEVEL_MAX], 0.5)],
+    metadata,
+  );
+
+  expect([...highlighted]).toEqual([1, 0, 1, 0]);
 });

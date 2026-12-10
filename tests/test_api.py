@@ -24,6 +24,7 @@ from earth_similarity_explorer.settings import (
     BODY_HASH_HEADER,
     CLASS_MEANS_BIN_FILE,
     CLASS_MEANS_DTYPE,
+    CLASS_SCALE_HEADER,
     CLASS_THRESHOLD_HEADER,
     CLOUD_CENTRE_HEADER,
     CLOUD_CLASSES_HEADER,
@@ -290,6 +291,7 @@ def test_the_site_may_send_searches_with_the_body_hash_and_read_their_headers(
         SLIDER_MARKS_HEADER,
         QUERY_HEADER,
         CLASS_THRESHOLD_HEADER,
+        CLASS_SCALE_HEADER,
         CLOUD_EXPLAINED_VARIANCE_HEADER,
         CLOUD_CENTRE_HEADER,
         CLOUD_SIMILARITY_UNIT_HEADER,
@@ -842,7 +844,7 @@ def test_pixel_info_refuses_other_releases_and_pixels_without_codes_of_the_area(
 def test_class_scores_rank_the_codes_by_the_class_signature_with_its_scaled_threshold(
     client: TestClient,
 ) -> None:
-    """A class's scores and threshold are stretched by the same scale, for good."""
+    """A class's scores and threshold are stretched by the scale it sends, for good."""
     response: Response = client.get(
         url="/areas/test/classes/test-set:R", params={"release": "v1"}
     )
@@ -862,6 +864,9 @@ def test_class_scores_rank_the_codes_by_the_class_signature_with_its_scaled_thre
     )
     assert float(response.headers[CLASS_THRESHOLD_HEADER]) == pytest.approx(
         expected=0.5 * np.sqrt(2)
+    )
+    assert float(response.headers[CLASS_SCALE_HEADER]) == pytest.approx(
+        expected=np.sqrt(2)
     )
     assert response.headers["Cache-Control"] == IMMUTABLE_CACHE_CONTROL
 
