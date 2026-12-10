@@ -24,8 +24,6 @@ from earth_similarity_explorer.pipeline.stages.release import (
 from earth_similarity_explorer.settings import (
     CODE_TILES_DIR,
     CODES_NODATA,
-    EMBEDDING_BANDS,
-    SELECTION_MAX_HIGHLIGHTS,
     SELECTION_MAX_POLYGONS,
     SELECTION_MAX_VERTICES,
 )
@@ -155,31 +153,6 @@ def test_selection_accepts_only_polygons_within_the_caps_and_with_finite_coordin
     else:
         with pytest.raises(expected_exception=ValidationError, match=expected_error):
             SelectionPolygons.model_validate(obj=polygons)
-
-
-@pytest.mark.parametrize(
-    argnames=("similar_count", "class_count", "is_accepted"),
-    argvalues=[
-        (SELECTION_MAX_HIGHLIGHTS, 0, True),
-        (SELECTION_MAX_HIGHLIGHTS - 1, 1, True),
-        (SELECTION_MAX_HIGHLIGHTS - 1, 2, False),
-    ],
-)
-def test_selection_holds_at_most_the_cap_of_similar_parts_and_classes_together(
-    similar_count: int, class_count: int, is_accepted: bool
-) -> None:
-    """Similar parts and classes together count against one cap."""
-    selection: dict[str, object] = {
-        "similar": [{"query": [1.0] * len(EMBEDDING_BANDS), "threshold": 0.0}]
-        * similar_count,
-        "classes": ["set:class"] * class_count,
-    }
-
-    if is_accepted:
-        Selection.model_validate(obj=selection)
-    else:
-        with pytest.raises(expected_exception=ValidationError, match="At most"):
-            Selection.model_validate(obj=selection)
 
 
 def test_ground_merges_the_squares_of_the_cells_with_the_polygons() -> None:

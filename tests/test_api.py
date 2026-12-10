@@ -24,8 +24,10 @@ from earth_similarity_explorer.settings import (
     BODY_HASH_HEADER,
     CLASS_MEANS_BIN_FILE,
     CLASS_MEANS_DTYPE,
+    CLASS_SCALE_HEADER,
     CLASS_THRESHOLD_HEADER,
     CLOUD_CENTRE_HEADER,
+    CLOUD_CLASSES_HEADER,
     CLOUD_EXPLAINED_VARIANCE_HEADER,
     CLOUD_SIMILARITY_UNIT_HEADER,
     CODE_PIXEL_COUNTS_DTYPE,
@@ -49,11 +51,13 @@ from earth_similarity_explorer.settings import (
     SELECTION_LEVEL_HEADER,
     SELECTION_MAX_BODY_BYTES,
     SELECTION_MAX_CELLS,
-    SELECTION_MAX_HIGHLIGHTS,
+    SELECTION_MAX_CLASSES,
     SELECTION_MAX_POLYGONS,
+    SELECTION_MAX_SIMILAR,
     SITE_ORIGIN,
     SLIDER_DTYPE,
     SLIDER_MARKS_HEADER,
+    SLIDER_STEPS,
 )
 from earth_similarity_explorer.shared import (
     ReleaseClass,
@@ -189,11 +193,13 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
                 pixels=pixels,
                 best_f1=1.0,
                 threshold=threshold,
+                score_min=-1.0,
+                score_max=1.0,
                 curve_scores=curve_scores,
                 curve_probabilities=curve_probabilities,
             )
             # The probability of W rises from 0 to 1 between the scores -1 and 1, and
-            # that of R stays at 0.5
+            # that of R stays at 0.5. Both classes score from -1 to 1 in the area.
             for code, pixels, threshold, curve_scores, curve_probabilities in [
                 ("W", 1, 0.0, [-1.0, 1.0], [0.0, 1.0]),
                 ("R", 2, 0.5, [0.0], [0.5]),
@@ -285,9 +291,11 @@ def test_the_site_may_send_searches_with_the_body_hash_and_read_their_headers(
         SLIDER_MARKS_HEADER,
         QUERY_HEADER,
         CLASS_THRESHOLD_HEADER,
+        CLASS_SCALE_HEADER,
         CLOUD_EXPLAINED_VARIANCE_HEADER,
         CLOUD_CENTRE_HEADER,
         CLOUD_SIMILARITY_UNIT_HEADER,
+        CLOUD_CLASSES_HEADER,
     }
 
 
@@ -335,15 +343,15 @@ def test_similar_ends_with_the_slider_thresholds_and_their_shares_of_the_area(
     table: np.ndarray = np.frombuffer(
         buffer=response.content, dtype=SLIDER_DTYPE, offset=10
     )
-    assert len(table) == 2 * 401
-    thresholds, highlighted_shares = table[:401], table[401:]
+    assert len(table) == 2 * (SLIDER_STEPS + 1)
+    thresholds, highlighted_shares = np.split(ary=table, indices_or_sections=2)
     # The first position highlights the whole area from the lowest similarity, the last
     # the most similar third
     np.testing.assert_allclose(
-        actual=thresholds[[0, 400]], desired=[-1.1 * 0.9094, 0.9 * 0.9094], atol=1e-4
+        actual=thresholds[[0, -1]], desired=[-1.1 * 0.9094, 0.9 * 0.9094], atol=1e-4
     )
     np.testing.assert_allclose(
-        actual=highlighted_shares[[0, 400]], desired=[1, 1 / 3], rtol=1e-6
+        actual=highlighted_shares[[0, -1]], desired=[1, 1 / 3], rtol=1e-6
     )
 
 
@@ -351,10 +359,11 @@ def test_similar_names_the_classes_it_finds_better_than_chance_in_a_header(
     client: TestClient,
 ) -> None:
     """A search's class marks give each class's key, slider position and F1."""
-    # The same pixel as above, the most similar pixel and the only one of class W.
-    # Position 48 is the first to light only the top third (log10 of 3 times
-    # SLIDER_STEPS_PER_DECADE), where class W has the F1 1. Class R is found best by
-    # lighting the whole area, which is no better than chance.
+    # The same pixel as above, the most similar pixel and the only one of class W. The
+    # middle pixel's similarity 0 lies 1.1 / 2.0 of the way from the lowest to the
+    # highest similarity, at position 550 of 1,000. Position 551 is the first to light
+    # only the top third, where class W has the F1 1. Class R is found best by lighting
+    # the whole area, which is no better than chance.
     response: Response = client.post(
         url="/areas/test/similar",
         json={
@@ -366,7 +375,7 @@ def test_similar_names_the_classes_it_finds_better_than_chance_in_a_header(
     )
 
     assert json.loads(s=response.headers[SLIDER_MARKS_HEADER]) == [
-        {"key": "test-set:W", "position": 48, "f1": 1.0}
+        {"key": "test-set:W", "position": 551, "f1": 1.0}
     ]
 
 
@@ -580,8 +589,9 @@ def test_searches_refuse_selections_that_hardly_differ_from_the_whole_area(
         # The largest selection the model accepts holds SELECTION_MAX_POLYGONS circles
         # of 197 vertices around the top row's pixel centres, with coordinates in full
         # precision, SELECTION_MAX_CELLS cells with two-digit levels and seven-digit
-        # columns and rows, and SELECTION_MAX_HIGHLIGHTS similar parts. The API reads
-        # the body and then refuses the cells, which lie beyond the test area.
+        # columns and rows, SELECTION_MAX_SIMILAR similar parts and
+        # SELECTION_MAX_CLASSES class keys. The API reads the body and then refuses the
+        # cells, which lie beyond the test area.
         (
             "/areas/test/similar",
             json.dumps(
@@ -599,7 +609,8 @@ def test_searches_refuse_selections_that_hardly_differ_from_the_whole_area(
                         * SELECTION_MAX_POLYGONS,
                     },
                     "similar": [{"query": NORTH_EAST, "threshold": 0.123456789}]
-                    * SELECTION_MAX_HIGHLIGHTS,
+                    * SELECTION_MAX_SIMILAR,
+                    "classes": ["lbm-de-2024-land-cover:B110"] * SELECTION_MAX_CLASSES,
                 }
             ),
             422,
@@ -710,6 +721,45 @@ def test_cloud_with_a_query_places_each_pixel_by_its_similarity_on_the_first_axi
     assert first_axis_places.mean() == pytest.approx(expected=0, abs=1e-6)
 
 
+def test_cloud_names_its_classes_with_their_share_and_the_place_of_their_mean(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cloud class gives its share of the pixels and the place of its mean."""
+    # The top row selects two pairs, below the minimum of real selections
+    monkeypatch.setattr(target=app_module, name="CLOUD_MIN_PAIRS", value=2)
+
+    # Class W is the only class to choose from, so it is every pixel's most probable
+    # class
+    response: Response = client.post(
+        url="/areas/test/cloud", json={"view": TOP_ROW, "classes": ["test-set:W"]}
+    )
+
+    cloud_classes: list[dict] = json.loads(s=response.headers[CLOUD_CLASSES_HEADER])
+    assert [(entry["key"], entry["share"]) for entry in cloud_classes] == [
+        ("test-set:W", 1.0)
+    ]
+    # The mean of W equals the stage-1 mean that points west, so W lies where that code
+    # lies, minus the centre
+    positions: np.ndarray = np.frombuffer(
+        buffer=response.content, dtype=POSITION_DTYPE
+    ).reshape(5, 3)
+    centre: np.ndarray = np.array(
+        object=response.headers[CLOUD_CENTRE_HEADER].split(","), dtype=float
+    )
+    np.testing.assert_allclose(
+        actual=cloud_classes[0]["position"], desired=positions[2] - centre, atol=1e-4
+    )
+
+
+def test_cloud_refuses_classes_that_the_release_lacks(client: TestClient) -> None:
+    """A cloud asked to choose from an unknown class is refused."""
+    response: Response = client.post(
+        url="/areas/test/cloud", json={"view": TOP_ROW, "classes": ["test-set:X"]}
+    )
+
+    assert response.status_code == 422
+
+
 def test_cloud_refuses_selections_with_fewer_code_pairs_than_the_minimum(
     client: TestClient,
 ) -> None:
@@ -740,19 +790,27 @@ def test_cloud_refuses_selections_with_fewer_code_pairs_than_the_minimum(
 def test_pixel_info_lists_the_classes_by_their_probability_for_the_pixel(
     client: TestClient, packed_id: int, expected_keys: list[str], w_score: float
 ) -> None:
-    """Pixel info ranks the classes by the curves at the pixel's scores, for good."""
+    """Pixel info ranks the classes by probability and places their scores, for good."""
     response: Response = client.get(
         url="/areas/test/pixel-info",
         params={"release": "v1", "packed_id": packed_id, "inverse_length_byte": 12},
     )
 
-    # W's signature points west, so W's score is the pixel's length towards the west
+    # W's signature points west, so W's score is the pixel's length towards the west.
+    # R's signature points north-east, and the pixel points due east or west, so R's
+    # score is minus W's score over √2.
+    scores: dict[str, float] = {"test-set:W": w_score, "test-set:R": -w_score / 2**0.5}
     expected_probabilities: dict[str, float] = {
         "test-set:W": round(max(0.0, (w_score + 1) / 2), ndigits=3),
         "test-set:R": 0.5,
     }
+    # Each class's similarity places its score between -1 and 1, the class's range
     assert response.json()["classes"] == [
-        {"key": key, "probability": expected_probabilities[key]}
+        {
+            "key": key,
+            "probability": expected_probabilities[key],
+            "similarity": round(min(max((scores[key] + 1) / 2, 0.0), 1.0), ndigits=3),
+        }
         for key in expected_keys
     ]
     assert response.headers["Cache-Control"] == IMMUTABLE_CACHE_CONTROL
@@ -786,7 +844,7 @@ def test_pixel_info_refuses_other_releases_and_pixels_without_codes_of_the_area(
 def test_class_scores_rank_the_codes_by_the_class_signature_with_its_scaled_threshold(
     client: TestClient,
 ) -> None:
-    """A class's scores and threshold are stretched by the same scale, for good."""
+    """A class's scores and threshold are stretched by the scale it sends, for good."""
     response: Response = client.get(
         url="/areas/test/classes/test-set:R", params={"release": "v1"}
     )
@@ -806,6 +864,9 @@ def test_class_scores_rank_the_codes_by_the_class_signature_with_its_scaled_thre
     )
     assert float(response.headers[CLASS_THRESHOLD_HEADER]) == pytest.approx(
         expected=0.5 * np.sqrt(2)
+    )
+    assert float(response.headers[CLASS_SCALE_HEADER]) == pytest.approx(
+        expected=np.sqrt(2)
     )
     assert response.headers["Cache-Control"] == IMMUTABLE_CACHE_CONTROL
 

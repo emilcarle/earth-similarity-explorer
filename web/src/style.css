@@ -1,7 +1,3 @@
-/* STYLE VALUES
-   Colours, sizes and timings of the page in one place. The accent is set by the page from
-   settings.ts for each view, so the shaders and the page elements share one colour. It is
-   registered as a colour, so a change of view fades it. */
 @property --accent {
   syntax: "<color>";
   inherits: true;
@@ -20,11 +16,14 @@
   --tip-line: rgb(255 255 255 / 28%);
   --radius: 6px;
   --edge: 24px;
+  --gap: 12px;
   --panel-height: 56px;
+  --sidebar-width: 272px;
   --dock-height: 84px;
   --dock-bottom: 30px;
   --dock-width: min(1240px, 100% - 2 * var(--edge));
   --icon-size: 44px;
+  --thumb: 16px;
   --font-title: "Space Grotesk", system-ui, sans-serif;
   --font-text: "Inter Tight", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
@@ -36,8 +35,6 @@
   transition: --accent 0.6s ease;
 }
 
-/* PAGE */
-/* The area floats in dark space */
 html,
 body {
   height: 100%;
@@ -49,22 +46,7 @@ body {
   font-size: 14px;
 }
 
-/* Elements whose display this sheet sets still hide with the hidden attribute. The ids in
-   the list make the rule outweigh their own display. */
-:is(
-  #legend,
-  #hint,
-  #toast,
-  #about,
-  #search,
-  #search-empty,
-  #cloud-info,
-  #edit,
-  #tool-pixel,
-  #tool-polygon,
-  #search-button,
-  #select-similar
-)[hidden] {
+:is(#legend, #toast, #about, #pixel-tip, .sidebar-body)[hidden] {
   display: none;
 }
 
@@ -81,6 +63,13 @@ a {
   color: inherit;
 }
 
+ul,
+ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 .mono {
   font-family: var(--font-mono);
   font-size: 10.5px;
@@ -88,9 +77,6 @@ a {
   text-transform: uppercase;
 }
 
-/* PANELS
-   Translucent boxes over the map that blur what lies behind them. They fade in when they
-   appear and fade out before they hide. */
 .panel {
   position: absolute;
   z-index: 2;
@@ -101,62 +87,387 @@ a {
   backdrop-filter: blur(var(--panel-blur)) saturate(1.2);
 }
 
-:is(#legend, #hint, #toast, #about, #search, #cloud-info) {
+:is(#legend, #toast, #about, #pixel-tip) {
   animation: fade-in var(--medium) var(--ease-out) both;
 }
 
-:is(#legend, #hint, #toast, #about, #search, #cloud-info).leaving {
+:is(#legend, #toast, #about, #pixel-tip).leaving {
   animation: fade-out 0.3s ease both;
   pointer-events: none;
 }
 
-#title {
+#map-edge {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  backdrop-filter: blur(4px);
+  mask-image: radial-gradient(
+    ellipse 72% 72% at 50% 50%,
+    transparent 72%,
+    black 100%
+  );
+  transition: opacity var(--slow) ease;
+}
+
+body[data-view="cloud"] #map-edge {
+  opacity: 0;
+}
+
+#sidebar {
   top: var(--edge);
   left: var(--edge);
-  height: var(--panel-height);
-  padding: 0 18px;
+  width: var(--sidebar-width);
+  max-height: calc(
+    100% -
+    2 *
+    var(--edge) -
+    var(--dock-bottom) -
+    var(--dock-height) -
+    var(--gap)
+  );
+  padding: 6px;
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  gap: 5px;
 }
 
-#title h1 {
-  margin: 0;
-  font-family: var(--font-title);
-  font-size: 17px;
-  font-weight: 600;
-  line-height: 1;
-  letter-spacing: -0.01em;
+.switch {
+  --index: 0;
+  position: relative;
+  flex: none;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 4px;
+  background: rgb(0 0 0 / 25%);
 }
 
-#title p {
-  margin: 0;
-  line-height: 1;
+.switch .knob {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: calc((100% - 10px) / 2);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent),
+    0 0 14px -4px var(--accent);
+  transform: translateX(calc(var(--index) * (100% + 4px)));
+  transition: transform var(--medium) var(--ease-spring);
+  pointer-events: none;
+}
+
+.switch button {
+  position: relative;
+  overflow: hidden;
+  height: 34px;
+  border-radius: 3px;
   color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  transition:
+    background var(--fast),
+    color var(--medium),
+    transform var(--fast) var(--ease-spring);
 }
 
-/* The view switch, as wide as the name of the view it shows. The heatmap's legend and the
-   cloud's info below it take its width, which the page sets in --views-width. */
-#views,
-#legend,
-#cloud-info {
-  right: var(--edge);
-  height: var(--panel-height);
+.switch button:hover {
+  background: rgb(255 255 255 / 6%);
 }
 
-/* Above the legend, so the switch's tooltips cover it */
-#views {
-  z-index: 3;
+.switch button:not(:disabled):active {
+  transform: scale(0.94);
+}
+
+.switch button:is([aria-selected="true"], [aria-pressed="true"]) {
+  color: var(--accent);
+  background: transparent;
+  box-shadow: none;
+}
+
+.sidebar-body {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 6px 4px;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(255 255 255 / 20%) transparent;
+}
+
+.empty {
+  margin: 4px 4px 8px;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.group + .group {
+  margin-top: 14px;
+}
+
+.group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 4px 6px;
+}
+
+:is(.group-title, .set-name) {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.group-count {
+  color: var(--text-faint);
+  letter-spacing: 0.04em;
+}
+
+.group-clear {
+  margin-left: auto;
+  padding: 3px 6px;
+  border-radius: 3px;
+  color: var(--text-faint);
+  font-size: 9.5px;
+  transition:
+    background var(--fast),
+    color var(--fast),
+    transform var(--fast) var(--ease-spring);
+}
+
+.group-clear:hover {
+  background: rgb(255 255 255 / 8%);
+  color: var(--text);
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  border-radius: 4px;
+  transition: background var(--fast);
+}
+
+.item:hover {
+  background: rgb(255 255 255 / 6%);
+}
+
+.sidebar-body button {
+  position: relative;
+  overflow: hidden;
+}
+
+.sidebar-body button:not(:disabled):active {
+  transform: scale(0.97);
+}
+
+.sidebar-body .small-button:not(:disabled):active {
+  transform: scale(0.85);
+}
+
+.item-name {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 4px 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  transition: transform var(--fast) var(--ease-spring);
+}
+
+:is(.item-text, .class-name) {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  transition: color var(--fast);
+}
+
+:is(.item, .class-row):hover :is(.item-text, .class-name) {
+  color: var(--text);
+}
+
+.scrolling {
+  text-overflow: clip;
+  animation: scroll-text var(--scroll-time) ease-in-out infinite alternate;
+}
+
+.item-name::before {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 6px 1px rgb(255 255 255 / 70%);
+}
+
+.small-button {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-faint);
+  transition:
+    background var(--fast),
+    color var(--fast),
+    opacity var(--fast),
+    transform var(--fast) var(--ease-spring);
+}
+
+.small-button:hover:not(:disabled) {
+  background: rgb(255 255 255 / 10%);
+  color: var(--text);
+}
+
+.small-button svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+
+.class-set + .class-set {
+  margin-top: 10px;
+}
+
+.class-set summary {
+  margin: 0 4px 4px;
+  padding: 4px 0;
+  cursor: pointer;
+  list-style: none;
+}
+
+.class-set summary::-webkit-details-marker {
+  display: none;
+}
+
+.class-set summary::before {
+  content: "";
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin: 0 9px 1px 2px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform var(--fast);
+}
+
+.class-set[open] summary::before {
+  transform: rotate(45deg);
+}
+
+.class-row {
+  display: flex;
+  align-items: center;
+  border-radius: 4px;
+  transition:
+    background var(--fast),
+    opacity var(--fast);
+}
+
+.class-row:hover {
+  background: rgb(255 255 255 / 6%);
+}
+
+.class-row[data-active="false"] {
+  opacity: 0.45;
+}
+
+.class-toggle {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 4px 0 8px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  text-align: left;
+  transition: transform var(--fast) var(--ease-spring);
+}
+
+.check {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  box-sizing: border-box;
+  border: 1.5px solid var(--text-faint);
+  border-radius: 2px;
+  transition:
+    background var(--fast),
+    border-color var(--fast);
+}
+
+.class-row[data-active="true"] .check {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.class-f1 {
+  flex: none;
+  color: var(--text-faint);
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+}
+
+.class-add:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.class-add[data-selected="true"] {
+  color: #fff;
+  opacity: 0.8;
+}
+
+.picker {
   top: var(--edge);
+  height: var(--panel-height);
   padding: 0 5px 0 16px;
   display: flex;
   align-items: center;
   gap: 4px;
 }
 
-/* The name glides to its new width, which the page sets from the name's text */
-#view-name {
+#view-toggle {
+  z-index: 3;
+  left: calc(var(--edge) + var(--sidebar-width) + var(--gap));
+  padding: 0 16px 0 5px;
+}
+
+#overlay-column {
+  position: absolute;
+  z-index: 3;
+  top: var(--edge);
+  right: var(--edge);
+  width: min-content;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+}
+
+#overlay-column > .panel {
+  position: relative;
+  top: auto;
+}
+
+#overlays {
+  z-index: 3;
+}
+
+.picker-name {
   flex: none;
   overflow: hidden;
   margin-right: 10px;
@@ -165,48 +476,68 @@ a {
   transition: width var(--medium) var(--ease-out);
 }
 
-#legend,
-#cloud-info {
-  top: calc(var(--edge) + var(--panel-height) + 12px);
-  width: var(--views-width, 300px);
-  transition: width var(--medium) var(--ease-out);
-}
-
 #legend {
-  padding: 0 16px;
+  z-index: 2;
+  padding: 12px 16px;
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  gap: 6px;
+  gap: 9px;
   color: var(--text-muted);
-  font-size: 10px;
 }
 
-#legend-ramp {
+.legend-set {
+  margin-top: 4px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.legend-set:first-child {
+  margin-top: 0;
+}
+
+.legend-scale {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.legend-ramp {
+  align-self: stretch;
   height: 8px;
   border-radius: 4px;
 }
 
-#legend div {
+.legend-ends {
+  align-self: stretch;
   display: flex;
   justify-content: space-between;
+  font-size: 9.5px;
+  letter-spacing: 0.06em;
 }
 
-/* The cloud's info is at least as wide as the switch, and wider when its text needs it */
-#cloud-info {
-  width: auto;
-  min-width: var(--views-width, 300px);
-  padding: 0 16px;
+.legend-item {
   display: flex;
-  align-items: center;
-  color: var(--text-muted);
-  font-size: 10px;
-  white-space: nowrap;
+  align-items: flex-start;
+  gap: 10px;
+  line-height: 1.4;
 }
 
-/* ICON BUTTONS
-   The pressed button takes the accent with a faint glow. A press shrinks the button a
-   little and sends a ring out from the pointer. */
+.swatch {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  margin-top: 2px;
+  border-radius: 3px;
+  background: var(--swatch);
+}
+
+.swatch.glow {
+  border-radius: 50%;
+  box-shadow: 0 0 6px 1px color-mix(in srgb, var(--swatch) 50%, transparent);
+}
+
 .icon {
   position: relative;
   flex: none;
@@ -229,7 +560,7 @@ a {
   background: rgb(255 255 255 / 8%);
 }
 
-.icon:not(:disabled, [aria-disabled="true"]):active {
+.icon:not(:disabled):active {
   transform: scale(0.9);
 }
 
@@ -240,25 +571,14 @@ a {
 }
 
 .icon:disabled {
-  opacity: 0.35;
   cursor: not-allowed;
+}
+
+.icon:disabled > :is(svg, .tool-label) {
+  opacity: 0.35;
 }
 
 .icon:disabled:hover {
-  background: transparent;
-}
-
-/* A button that can't act yet stays in reach, dimmed, so its tooltip can say why */
-.icon[aria-disabled="true"] {
-  cursor: not-allowed;
-}
-
-/* :where() keeps this as specific as .icon svg, so later svg rules still apply */
-.icon:where([aria-disabled="true"]) svg {
-  opacity: 0.35;
-}
-
-.icon[aria-disabled="true"]:hover {
   background: transparent;
 }
 
@@ -272,13 +592,33 @@ a {
   stroke-linejoin: round;
 }
 
-.icon svg.filled,
+.icon svg .filled,
 .icon svg .dot {
   fill: currentColor;
   stroke: none;
 }
 
-/* The ring that goes out from a pressed button, clipped to the button by its own circle */
+.icon.tool {
+  width: 58px;
+  height: 58px;
+  flex-direction: column;
+  gap: 6px;
+}
+
+#view-switch .icon {
+  width: 40px;
+  height: 40px;
+}
+
+#view-toggle .picker-name {
+  margin: 0 0 0 12px;
+}
+
+.tool-label {
+  font-size: 8.5px;
+  letter-spacing: 0.1em;
+}
+
 .press {
   position: absolute;
   width: 8px;
@@ -290,11 +630,8 @@ a {
   animation: press 0.45s var(--ease-out) both;
 }
 
-/* TOOLTIPS
-   One style for every tooltip, below a button or above it in the dock */
 .tip,
-.map-label span,
-#share-bubble {
+.map-label span {
   padding: 6px 9px;
   border: 1px solid var(--tip-line);
   background: var(--tip-fill);
@@ -334,20 +671,12 @@ a {
   transform: translate(var(--tip-shift), 0);
 }
 
-/* The view switch sits at the screen's right edge, so its tooltips end at their button's right edge */
-#views .tip {
+#overlays .tip {
   --tip-shift: 0;
   left: auto;
   right: 0;
 }
 
-/* An open panel already says what its button does */
-:is(#about-button, #search-button)[aria-expanded="true"] .tip {
-  display: none;
-}
-
-/* MAP OVERLAY
-   Labels on the selection and ripples where the map was clicked, which follow the camera */
 #map-overlay {
   position: absolute;
   inset: 0;
@@ -356,7 +685,6 @@ a {
   pointer-events: none;
 }
 
-/* A label sits up and to the left of its point, joined to it by a leader line */
 .map-label {
   position: absolute;
   width: 0;
@@ -389,11 +717,44 @@ a {
   content: "";
   width: 6px;
   height: 6px;
-  background: var(--accent);
-  box-shadow: 0 0 6px var(--accent);
+  background: #fff;
+  box-shadow: 0 0 6px #fff;
 }
 
-/* A ring goes out from a click, with a short flash at its centre */
+.cloud-label {
+  position: absolute;
+  padding: 3px 7px;
+  border-radius: 3px;
+  background: rgb(5 7 10 / 72%);
+  color: var(--color);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  white-space: nowrap;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  animation: fade-in var(--medium) var(--ease-out) both;
+  transition:
+    background var(--fast),
+    color var(--fast),
+    box-shadow var(--fast),
+    scale var(--fast) var(--ease-spring);
+}
+
+.cloud-label[data-hovered="true"] {
+  background: rgb(5 7 10 / 92%);
+  color: #fff;
+  box-shadow: 0 0 0 1px var(--color);
+  scale: 1.06;
+}
+
+.cloud-label:active {
+  scale: 0.94;
+}
+
+.cloud-label.picked {
+  animation: label-pick 0.6s var(--ease-out);
+}
+
 .ripple {
   position: absolute;
   width: 56px;
@@ -427,8 +788,64 @@ a {
   inset: 10px;
 }
 
-/* DOCK
-   The bar at the bottom with the query, the tools, the readout and the slider */
+#pixel-tip {
+  z-index: 3;
+  width: 320px;
+  padding: 10px 12px 12px;
+  transform: translate(-50%, calc(-100% - 16px));
+  background: rgb(9 12 17 / 82%);
+  box-shadow: 0 18px 50px -20px rgb(0 0 0 / 80%);
+  pointer-events: none;
+}
+
+#pixel-tip::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -6px;
+  width: 10px;
+  height: 10px;
+  margin-left: -5px;
+  transform: rotate(45deg);
+  border-right: 1px solid var(--panel-line);
+  border-bottom: 1px solid var(--panel-line);
+  background: rgb(9 12 17 / 90%);
+}
+
+#pixel-tip-title {
+  margin: 2px 0 6px;
+  color: var(--accent);
+}
+
+#pixel-tip-classes li {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: baseline;
+  gap: 2px 12px;
+  padding: 5px 0;
+  font-size: 13px;
+}
+
+#pixel-tip-classes li + li {
+  border-top: 1px solid rgb(255 255 255 / 7%);
+}
+
+.pixel-tip-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.pixel-tip-value {
+  color: var(--text-muted);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+
+.pixel-tip-note {
+  color: var(--text-muted);
+}
+
 #dock {
   left: 50%;
   bottom: var(--dock-bottom);
@@ -448,59 +865,231 @@ a {
   background: rgb(255 255 255 / 14%);
 }
 
-#query {
+#title {
   flex: none;
-  width: 190px;
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 6px;
 }
 
-#query-label {
-  font-size: 10px;
-  color: var(--text-faint);
-}
-
-#query-value {
-  overflow: hidden;
-  font-size: 15px;
-  font-weight: 500;
-  line-height: 1.1;
+#title h1 {
+  margin: 0;
+  font-family: var(--font-title);
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.01em;
   white-space: nowrap;
-  text-overflow: ellipsis;
+}
+
+#title p {
+  margin: 0;
+  line-height: 1;
+  color: var(--text-muted);
+  white-space: nowrap;
 }
 
 #tools {
   display: flex;
   align-items: center;
   gap: 3px;
-  border-radius: 4px;
 }
 
-.tools-divider {
-  width: 1px;
-  height: 22px;
-  margin: 0 5px;
-  background: rgb(255 255 255 / 12%);
-}
-
-/* Before the first search the pixel tool pulses and the slider is dimmed */
-#dock[data-searched="false"] #tool-pixel[aria-pressed="true"] {
+body[data-idle="true"]
+  :is(
+    #tool-polygon:not(:disabled, [aria-pressed="true"]),
+    #sidebar-switch [data-tab="classes"][aria-selected="false"]
+  ) {
   animation: beat 1.6s ease-in-out infinite;
 }
 
-/* The share on top, its unit below it and the threshold at the bottom */
-#readout {
-  flex: none;
-  width: 150px;
+.blinked {
+  animation: blink 0.7s ease-out 2;
+}
+
+#threshold {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  transition: --accent 0.6s ease;
+}
+
+#threshold[data-searched="false"] {
+  --accent: rgb(150 158 166);
+}
+
+#slider {
+  position: relative;
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 2px;
+  --offset: 0.2;
+}
+
+#slider-track {
+  position: relative;
+  height: 20px;
+  border-radius: 9px;
+  cursor: pointer;
+  outline: none;
+  touch-action: none;
+}
+
+#slider-track::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 3px;
+  margin-top: -1.5px;
+  border-radius: 2px;
+  background: rgb(255 255 255 / 20%);
+}
+
+#slider.flashed #slider-track {
+  animation: track-flash 0.9s ease-out;
+}
+
+#slider-fill {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: calc(var(--thumb) / 2 + (100% - var(--thumb)) * var(--offset));
+  height: 3px;
+  margin-top: -1.5px;
+  border-radius: 2px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+#slider-thumb {
+  position: absolute;
+  left: calc(var(--thumb) / 2 + (100% - var(--thumb)) * var(--offset));
+  top: 50%;
+  width: var(--thumb);
+  height: var(--thumb);
+  border-radius: 50%;
+  background: #fff;
+  transform: translate(-50%, -50%);
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--accent) 35%, transparent),
+    0 0 18px 2px var(--accent);
+  transition: transform var(--fast) var(--ease-spring);
+}
+
+#slider[data-dragging="true"] #slider-thumb {
+  transform: translate(-50%, -50%) scale(1.18);
+}
+
+#slider-track:focus-visible #slider-thumb {
+  outline: 2px solid #fff;
+  outline-offset: 3px;
+}
+
+#slider-ticks,
+#slider-marks {
+  position: relative;
+}
+
+#slider-ticks {
+  height: 11px;
+  color: var(--text-faint);
+  font-size: 10px;
+  letter-spacing: 0;
+}
+
+#slider-marks {
+  height: 14px;
+}
+
+#slider-ticks > span,
+#slider-marks > div {
+  position: absolute;
+  left: calc(var(--thumb) / 2 + (100% - var(--thumb)) * var(--offset));
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+#slider-ticks > span:first-child {
+  transform: translateX(-8px);
+}
+
+#slider-ticks > span:last-child {
+  transform: translateX(calc(-100% + 8px));
+}
+
+#slider-marks > div {
+  top: -6px;
+  width: 26px;
+  height: 22px;
+}
+
+#slider-marks > div.popped {
+  animation: pop 0.5s var(--ease-spring);
+}
+
+#slider-marks button {
+  position: absolute;
+  inset: 0;
+}
+
+#slider-marks button::before {
+  content: "";
+  position: absolute;
+  left: 5px;
+  right: 5px;
+  top: 6px;
+  bottom: 2px;
+  background: var(--accent);
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+  filter: drop-shadow(0 0 4px var(--accent));
+  transition:
+    background var(--fast),
+    transform var(--fast) var(--ease-spring);
+  transform-origin: 50% 100%;
+}
+
+#slider-marks button:hover::before,
+#slider-marks button:focus-visible::before {
+  background: #fff;
+  transform: scale(1.2);
+}
+
+#slider-marks .ring {
+  position: absolute;
+  left: 3px;
+  top: 1px;
+  width: 20px;
+  height: 20px;
+  box-sizing: border-box;
+  border: 2px solid var(--accent);
+  border-radius: 50%;
+  opacity: 0;
+  pointer-events: none;
+}
+
+#slider-marks .ring.pinged {
+  animation: ping var(--slow) var(--ease-out);
+}
+
+#readout {
+  flex: none;
+  width: 118px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  text-align: center;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
-#share-value {
+#slider-value {
   color: var(--accent);
   font-size: 21px;
   font-weight: 600;
@@ -509,51 +1098,13 @@ a {
   text-shadow: 0 0 12px color-mix(in srgb, var(--accent) 60%, transparent);
 }
 
-#share-unit {
+#readout span {
   color: var(--text-muted);
   font-size: 9.5px;
   line-height: 1;
   letter-spacing: 0.08em;
 }
 
-#share-status {
-  margin-top: 2px;
-  color: var(--text-faint);
-  font-size: 10px;
-  line-height: 1;
-  letter-spacing: 0.06em;
-}
-
-/* Hidden instead of removed after the first search, so the dock keeps its height */
-#dock[data-searched="true"] #share-status {
-  visibility: hidden;
-}
-
-#slider {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  border-radius: 4px;
-  transition: opacity var(--medium);
-}
-
-#dock[data-searched="false"] #slider {
-  opacity: 0.45;
-}
-
-#share-track {
-  position: relative;
-  border-radius: 9px;
-}
-
-/* The track glows once when a search marks classes */
-#slider.flashed #share-track {
-  animation: track-flash 0.9s ease-out;
-}
-
-/* A thin bar along the dock's top edge sweeps while a search or a cloud is on its way */
 #loading {
   position: absolute;
   top: -1px;
@@ -579,362 +1130,35 @@ a {
   animation: sweep 1.1s ease-in-out infinite;
 }
 
-/* SLIDER
-   The thumb glows in the accent, and the track fills up to it */
-#share {
-  appearance: none;
-  display: block;
-  width: 100%;
-  height: 20px;
-  margin: 0;
-  background: transparent;
-  cursor: pointer;
-}
-
-#share::-webkit-slider-runnable-track {
-  height: 3px;
-  border-radius: 2px;
-  background: linear-gradient(
-    90deg,
-    var(--accent) var(--fill),
-    rgb(255 255 255 / 20%) var(--fill)
-  );
-}
-
-#share::-moz-range-track {
-  height: 3px;
-  border-radius: 2px;
-  background: linear-gradient(
-    90deg,
-    var(--accent) var(--fill),
-    rgb(255 255 255 / 20%) var(--fill)
-  );
-}
-
-#share::-webkit-slider-thumb {
-  appearance: none;
-  width: 16px;
-  height: 16px;
-  margin-top: -6.5px;
-  border-radius: 50%;
-  background: #fff;
-  box-shadow:
-    0 0 0 4px color-mix(in srgb, var(--accent) 35%, transparent),
-    0 0 18px 2px var(--accent);
-  transition: transform var(--fast) var(--ease-spring);
-}
-
-#share:active::-webkit-slider-thumb {
-  transform: scale(1.18);
-}
-
-#share::-moz-range-thumb {
-  width: 16px;
-  height: 16px;
-  border: none;
-  border-radius: 50%;
-  background: #fff;
-  box-shadow:
-    0 0 0 4px color-mix(in srgb, var(--accent) 35%, transparent),
-    0 0 18px 2px var(--accent);
-}
-
-/* The share at the thumb, in a tooltip above it while the slider is held or the pointer
-   is on it. It sits over the class marks. */
-#share-bubble {
-  position: absolute;
-  z-index: 6;
-  bottom: calc(100% + 22px);
-  left: var(--fill);
-  transform: translate(-50%, 4px);
-  opacity: 0;
-  pointer-events: none;
-  color: var(--accent);
-  transition:
-    opacity var(--fast),
-    transform var(--fast);
-}
-
-#slider:hover #share-bubble,
-#slider:focus-within #share-bubble,
-#slider[data-dragging="true"] #share-bubble {
-  opacity: 1;
-  transform: translate(-50%, 0);
-}
-
-/* The shares under the slider and the class marks above it. The thumb's
-   centre travels from half a thumb inside one end of the track to half a thumb inside the
-   other, so each label and mark is centred on where the thumb's centre stands at its
-   position. */
-#share-ticks,
-#share-breaks {
-  --thumb-width: 16px;
-  position: relative;
-}
-
-#share-ticks {
-  height: 11px;
-  color: var(--text-faint);
-  font-size: 10px;
-  letter-spacing: 0;
-}
-
-/* The row of marks keeps its height without marks, so the slider doesn't jump when a
-   search has breaks */
-#share-breaks {
-  height: 14px;
-}
-
-#share-ticks > span,
-#share-breaks > div {
-  position: absolute;
-  left: calc(
-    var(--thumb-width) /
-    2 +
-    (100% - var(--thumb-width)) *
-    var(--offset)
-  );
-  transform: translateX(-50%);
-  white-space: nowrap;
-}
-
-/* The first and last labels stay inside the track's ends */
-#share-ticks > span:first-child {
-  transform: translateX(-8px);
-}
-
-#share-ticks > span:last-child {
-  transform: translateX(calc(-100% + 8px));
-}
-
-/* A mark is a glowing triangle pointing down at the track, inside a larger area that
-   takes the click. A click sends a ring out from it. */
-#share-breaks > div {
-  top: -6px;
-  width: 26px;
-  height: 22px;
-}
-
-#share-breaks > div.popped {
-  animation: pop 0.5s var(--ease-spring);
-}
-
-#share-breaks button {
-  position: absolute;
-  inset: 0;
-}
-
-#share-breaks button::before {
-  content: "";
-  position: absolute;
-  left: 5px;
-  right: 5px;
-  top: 6px;
-  bottom: 2px;
-  background: var(--accent);
-  clip-path: polygon(0 0, 100% 0, 50% 100%);
-  filter: drop-shadow(0 0 4px var(--accent));
-  transition:
-    background var(--fast),
-    transform var(--fast) var(--ease-spring);
-  transform-origin: 50% 100%;
-}
-
-#share-breaks button:hover::before,
-#share-breaks button:focus-visible::before {
-  background: #fff;
-  transform: scale(1.2);
-}
-
-#share-breaks .ring {
-  position: absolute;
-  left: 3px;
-  top: 1px;
-  width: 20px;
-  height: 20px;
-  box-sizing: border-box;
-  border: 2px solid var(--accent);
-  border-radius: 50%;
-  opacity: 0;
-  pointer-events: none;
-}
-
-#share-breaks .ring.pinged {
-  animation: ping var(--slow) var(--ease-out);
-}
-
-/* HINT, TOAST, SEARCH AND ABOUT
-   Panels that appear above the dock */
-#hint,
 #toast {
+  z-index: 4;
   bottom: calc(var(--dock-bottom) + var(--dock-height) + 14px);
+  left: 50%;
   height: var(--panel-height);
   padding: 0 18px;
   display: flex;
   align-items: center;
   gap: 12px;
-}
-
-/* The hint lines up with the dock's left edge, and its pointer glides to the button it
-   explains, which the page sets in --pointer-x */
-#hint {
-  left: calc(50% - var(--dock-width) / 2);
-}
-
-#hint strong {
-  font-weight: 600;
-}
-
-#hint .keys {
-  margin-left: 6px;
-  color: var(--text-muted);
-  font-size: 12.5px;
-}
-
-#hint::after {
-  content: "";
-  position: absolute;
-  left: var(--pointer-x, 252px);
-  bottom: -6px;
-  margin-left: -5px;
-  transition: left var(--medium) var(--ease-out);
-  width: 10px;
-  height: 10px;
-  transform: rotate(45deg);
-  border-right: 1px solid var(--panel-line);
-  border-bottom: 1px solid var(--panel-line);
-  background: rgb(9 12 17 / 90%);
-}
-
-.beat {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--accent);
-  animation: beat 1.6s ease-in-out infinite;
-}
-
-#toast {
-  z-index: 4;
-  left: 50%;
   transform: translateX(-50%);
   border-color: color-mix(in srgb, var(--accent) 55%, transparent);
   white-space: nowrap;
 }
 
-/* A toast while the hint shows sits above the hint, so the two never cover each other */
-#hint:not([hidden]) ~ #toast {
-  bottom: calc(
-    var(--dock-bottom) +
-    var(--dock-height) +
-    var(--panel-height) +
-    24px
-  );
-}
-
-/* The search field floats centred above the dock */
-#search {
-  z-index: 4;
-  left: 50%;
-  bottom: calc(var(--dock-bottom) + var(--dock-height) + 14px);
-  transform: translateX(-50%);
-  width: min(520px, 100% - 2 * var(--edge));
-  padding: 8px;
-  background: rgb(9 12 17 / 78%);
-  box-shadow: 0 18px 50px -20px rgb(0 0 0 / 80%);
-}
-
-.search-field {
-  height: 46px;
-  padding: 0 10px 0 14px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
-  border-radius: 4px;
-  background: rgb(0 0 0 / 30%);
-  box-shadow: 0 0 18px -10px var(--accent);
-}
-
-.search-field svg {
-  flex: none;
-  width: 18px;
-  height: 18px;
-  fill: none;
-  stroke: var(--accent);
-  stroke-width: 1.7;
-  stroke-linecap: round;
-}
-
-#search-input {
-  flex: 1;
-  min-width: 0;
-  border: none;
-  outline: none;
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-  font-size: 15px;
-}
-
-#search-input::placeholder {
-  color: var(--text-faint);
-}
-
-.search-field kbd {
-  padding: 3px 6px;
-  border: 1px solid var(--panel-line);
-  border-radius: 3px;
-  color: var(--text-faint);
-  font-size: 9.5px;
-}
-
-#search-results {
-  margin: 8px 0 0;
-  padding: 0;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  list-style: none;
-}
-
-#search-results button {
-  height: 32px;
-  padding: 0 12px;
-  border: 1px solid var(--panel-line);
-  border-radius: 16px;
-  background: rgb(255 255 255 / 4%);
-  color: var(--text-muted);
-  font-size: 13px;
-  transition:
-    background var(--fast),
-    border-color var(--fast),
-    color var(--fast),
-    transform var(--fast) var(--ease-spring);
-}
-
-#search-results button:hover,
-#search-results button[aria-selected="true"] {
-  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-  color: var(--text);
-}
-
-#search-results button:active {
-  transform: scale(0.94);
-}
-
-#search-empty {
-  margin: 10px 4px 2px;
-  color: var(--text-faint);
-}
-
 #about {
+  z-index: 3;
   right: calc(50% - var(--dock-width) / 2);
   bottom: calc(var(--dock-bottom) + var(--dock-height) + 14px);
-  width: 420px;
+  width: 440px;
+  max-height: calc(
+    100% -
+    2 *
+    var(--edge) -
+    var(--dock-bottom) -
+    var(--dock-height)
+  );
+  overflow-y: auto;
   padding: 18px 20px 6px;
+  box-sizing: border-box;
   line-height: 1.5;
 }
 
@@ -955,9 +1179,6 @@ a {
   font-size: 12px;
 }
 
-/* NOTES
-   A note in the middle of the screen, over a dimmed and blurred page, for small screens
-   and for a page whose area can't be loaded */
 :is(#small-screen, #unavailable) {
   position: fixed;
   z-index: 5;
@@ -972,13 +1193,10 @@ a {
   animation: fade-in var(--medium) var(--ease-out) both;
 }
 
-/* A note without a button takes the focus itself when it opens, which needs no ring */
 #unavailable:focus-visible {
   outline: none;
 }
 
-/* The dock's contents can be wider than a small screen. A phone's browser would widen the
-   page to fit them and move the note off centre, so they are cut off at the dock's sides. */
 body[data-small-screen="true"] #dock {
   overflow-x: clip;
 }
@@ -1009,21 +1227,6 @@ body[data-small-screen="true"] #dock {
   font-size: 13px;
 }
 
-/* The sources, small and muted under the dock */
-#attribution {
-  position: absolute;
-  z-index: 2;
-  left: 0;
-  right: 0;
-  bottom: 8px;
-  margin: 0;
-  text-align: center;
-  font-size: 10px;
-  color: var(--text-faint);
-  text-shadow: 0 1px 3px #000;
-}
-
-/* ANIMATIONS */
 @keyframes ping {
   from {
     transform: scale(0.3);
@@ -1079,6 +1282,33 @@ body[data-small-screen="true"] #dock {
   }
 }
 
+@keyframes blink {
+  from {
+    background-color: color-mix(in srgb, var(--accent) 30%, transparent);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 70%, transparent);
+  }
+  to {
+    box-shadow: 0 0 0 12px transparent;
+  }
+}
+
+@keyframes label-pick {
+  30% {
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--color) 35%, transparent);
+  }
+}
+
+@keyframes scroll-text {
+  0%,
+  15% {
+    text-indent: 0;
+  }
+  85%,
+  100% {
+    text-indent: var(--overflow);
+  }
+}
+
 @keyframes fade-in {
   from {
     opacity: 0;
@@ -1102,36 +1332,35 @@ body[data-small-screen="true"] #dock {
   }
 }
 
-/* Visitors who ask their system for less motion get no pulses, sweeps, rings or fades */
 @media (prefers-reduced-motion: reduce) {
   :root,
   .icon,
   .tip,
-  #slider,
-  #share-bubble,
-  #view-name,
-  #legend,
-  #cloud-info,
-  #hint::after,
-  #search-results button {
+  .knob,
+  .cloud-label,
+  #threshold,
+  .picker-name,
+  #map-edge {
     transition: none;
   }
 
   .ripple,
   .ripple::after,
   .press,
-  .beat,
+  .blinked,
+  .scrolling,
+  .cloud-label,
   .map-label span,
   .map-label svg,
   #loading::after,
   #small-screen,
   #unavailable,
-  #share-breaks .ring.pinged,
-  #share-breaks > div.popped,
-  #slider.flashed #share-track,
-  #dock[data-searched="false"] #tool-pixel[aria-pressed="true"],
-  :is(#legend, #hint, #toast, #about, #search, #cloud-info),
-  :is(#legend, #hint, #toast, #about, #search, #cloud-info).leaving {
+  #slider-marks .ring.pinged,
+  #slider-marks > div.popped,
+  #slider.flashed #slider-track,
+  body[data-idle="true"] :is(#tool-polygon, #sidebar-switch button),
+  :is(#legend, #toast, #about, #pixel-tip),
+  :is(#legend, #toast, #about, #pixel-tip).leaving {
     animation: none;
   }
 }

@@ -1,0 +1,173 @@
+import { type App, animate, isOnMap, type Tool } from "./app";
+import { showRipple } from "./feedback";
+import { inspectCloudPoint, inspectMapPoint } from "./inspect";
+import { isNearFirstVertex } from "./map";
+import { getMapPoint, type PointerHandlers, setDragMode } from "./scene";
+import { closeDraft } from "./selected";
+import {
+  CLICK_MAX_MOVE_PX,
+  INSPECT_CURSOR,
+  POLYGON_CLOSE_PX,
+  POLYGON_CURSOR,
+} from "./settings";
+
+let lastControls = "";
+
+export function applyControls(app: App): void {
+  const replacing = app.transition?.kind === "replace";
+  const mode =
+    app.transition && !replacing ? "off" : app.cloud ? "orbit" : "pan";
+  const cursor =
+    mode === "off"
+      ? "default"
+      : mode === "orbit"
+        ? app.hoveredPoint >= 0 || app.hoveredClass
+          ? INSPECT_CURSOR
+          : "grab"
+        : app.tool === "polygon"
+          ? isNearFirstVertex(app)
+            ? "pointer"
+            : POLYGON_CURSOR
+          : INSPECT_CURSOR;
+  const controls = `${mode} ${cursor}`;
+  if (controls !== lastControls) {
+    lastControls = controls;
+    setDragMode(app.scene.deck, mode, cursor);
+  }
+}
+
+export function setTool(app: App, tool: Tool): void {
+  if (tool === "polygon" && app.view === "cloud") {
+    return;
+  }
+  app.tool = tool;
+  if (tool !== "polygon") {
+    app.draft = null;
+  }
+  if (tool !== "inspect") {
+    app.inspection = null;
+  }
+  app.onChange();
+  animate(app);
+}
+
+export function createPointerHandlers(app: App): PointerHandlers {
+  return {
+    onClick: (info) => {
+      if (
+        !app.cloud ||
+        app.transition ||
+        info.layer?.id !== "cloud" ||
+        info.index < 0
+      ) {
+        return;
+      }
+      showRipple(info.x, info.y);
+      inspectCloudPoint(app, info.index);
+    },
+    onHover: (info) => {
+      const settled = app.cloud !== null && !app.transition;
+      const point = settled && info.layer?.id === "cloud" ? info.index : -1;
+      if (point !== app.hoveredPoint) {
+        app.hoveredPoint = point;
+        applyControls(app);
+        app.draw();
+      }
+    },
+  };
+}
+
+function toMap(app: App, x: number, y: number): [number, number] | null {
+  const viewport = app.map.viewport;
+  return viewport ? getMapPoint(viewport, x, y) : null;
+}
+
+export function initPointer(app: App): void {
+  const canvas = () => app.scene.deck.getCanvas();
+  window.addEventListener("pointerdown", (event) => {
+    if (event.target !== canvas() || event.button !== 0 || !isOnMap(app)) {
+      return;
+    }
+    const point = toMap(app, event.clientX, event.clientY);
+    if (point) {
+      app.press = { screen: [event.clientX, event.clientY], point };
+    }
+  });
+  window.addEventListener("pointermove", (event) => {
+    const onCanvas = event.target === canvas();
+    app.pointer = onCanvas ? toMap(app, event.clientX, event.clientY) : null;
+    app.pointerScreen = onCanvas ? [event.clientX, event.clientY] : null;
+    if (isOnMap(app)) {
+      applyControls(app);
+      animate(app);
+    }
+  });
+  window.addEventListener("pointerup", (event) => {
+    const ended = app.press;
+    app.press = null;
+    if (
+      !ended ||
+      !isOnMap(app) ||
+      Math.hypot(
+        event.clientX - ended.screen[0],
+        event.clientY - ended.screen[1],
+      ) >= CLICK_MAX_MOVE_PX
+    ) {
+      return;
+    }
+    if (app.tool === "inspect") {
+      if (inspectMapPoint(app, ended.point)) {
+        showRipple(event.clientX, event.clientY);
+      } else {
+        app.inspection = null;
+        app.onChange();
+      }
+      return;
+    }
+    app.inspection = null;
+    const last = app.draft?.at(-1);
+    const lastScreen = last && app.map.viewport?.project([last[0], last[1], 0]);
+    if (
+      isNearFirstVertex(app) ||
+      (app.draft &&
+        app.draft.length >= 3 &&
+        lastScreen &&
+        Math.hypot(
+          lastScreen[0] - event.clientX,
+          lastScreen[1] - event.clientY,
+        ) < POLYGON_CLOSE_PX)
+    ) {
+      showRipple(event.clientX, event.clientY);
+      closeDraft(app);
+      return;
+    }
+    showRipple(event.clientX, event.clientY, true);
+    app.draft = [...(app.draft ?? []), ended.point];
+    app.onChange();
+    animate(app);
+  });
+  window.addEventListener("keydown", (event) => {
+    if (event.target instanceof HTMLInputElement) {
+      return;
+    }
+    const draft = app.draft;
+    if (event.key === "Escape" && !draft && app.inspection) {
+      app.inspection = null;
+      app.onChange();
+      return;
+    }
+    if (!draft) {
+      return;
+    }
+    if (event.key === "Enter") {
+      closeDraft(app);
+    } else if (event.key === "Escape" || event.key === "Backspace") {
+      app.draft =
+        event.key === "Backspace" && draft.length > 1
+          ? draft.slice(0, -1)
+          : null;
+      app.onChange();
+      animate(app);
+    }
+  });
+}

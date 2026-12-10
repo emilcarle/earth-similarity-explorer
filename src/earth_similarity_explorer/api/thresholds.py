@@ -1,20 +1,19 @@
 """Thresholds of the similarity slider and the class marks of a search.
 
 The release counts the area's pixels once per combination of codes and inverse length.
-For each search, the similarities of these combinations give a histogram of the area's
-pixels by similarity. This histogram gives the threshold at every slider position. The
-thresholds then light the release's labelled pixels. For every class, the F1 at each
+For each search, the slider's positions split the range of these combinations'
+similarities into equal steps. Counting the area's pixels in each step gives the share
+that each position's threshold highlights. The thresholds then light the release's
+labelled pixels. For every class, the F1 at each
 slider position says how well that position finds the class's labelled pixels. A class
 gets a mark at its best position when the search finds the class clearly better than
 lighting pixels at random would.
 
 Terms:
-    slider position: One step of the similarity slider. Position 0 stands for the whole
-        area. Each higher position stands for a smaller share, down to SLIDER_MIN_SHARE
-        in SLIDER_STEPS_PER_DECADE steps per factor of ten.
+    slider position: One step of the similarity slider. Position 0 stands for the
+        area's least similar pixel and position SLIDER_STEPS for its most similar pixel.
+        The positions between them follow in equal steps of similarity.
     share: Fraction of the area's pixels (0 to 1).
-    bin: Narrow range of similarity in the histogram of a search. Arrays with one value
-        per bin run from the least similar bin up.
     threshold: Similarity at or above which a pixel is highlighted.
     class mark: Slider position at which a search finds a class best. The slider marks
         it when the class's chance gain there reaches CLASS_MARK_MIN_GAIN.
@@ -41,9 +40,7 @@ from earth_similarity_explorer.settings import (
     LABELLED_PIXEL_CLASSES_FILE,
     LABELLED_PIXELS_DTYPE,
     LABELLED_PIXELS_FILE,
-    SLIDER_HISTOGRAM_BINS,
-    SLIDER_MIN_SHARE,
-    SLIDER_STEPS_PER_DECADE,
+    SLIDER_STEPS,
 )
 from earth_similarity_explorer.shared import ReleaseMetadata
 
@@ -104,13 +101,10 @@ def read_code_pixel_counts(
     )
 
 
-def get_similarity_histogram(
+def get_slider_thresholds(
     similarities: np.ndarray, pixel_counts: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Count the area's pixels in narrow bins of similarity to the query.
-
-    The SLIDER_HISTOGRAM_BINS bins span the similarities from the smallest to the
-    largest in equal steps.
+    """Return the threshold of each slider position and the share that it highlights.
 
     Args:
         similarities: Similarity of each combination's pixels to the query (float64
@@ -118,50 +112,23 @@ def get_similarity_histogram(
         pixel_counts: Number of pixels in each combination (int64 array, combinations).
 
     Returns:
-        bin_pixels: Number of pixels in each bin (int64 array, bins).
-        bin_edges: Similarity at the edges of the bins from low to high (float64 array,
-            bins + 1).
-    """
-    # Count the pixels of each combination of codes and inverse length in its bin
-    return np.histogram(
-        a=similarities, bins=SLIDER_HISTOGRAM_BINS, weights=pixel_counts
-    )
-
-
-def get_slider_thresholds(
-    bin_pixels: np.ndarray, bin_edges: np.ndarray
-) -> tuple[np.ndarray, np.ndarray]:
-    """Return the threshold of each slider position and the share that it highlights.
-
-    A position's threshold is the strictest bin edge that highlights at least the
-    position's share of the area. The share that the threshold highlights can therefore
-    be a little larger than the position's share.
-
-    Args:
-        bin_pixels: Number of pixels in each bin (int64 array, bins).
-        bin_edges: Similarity at the edges of the bins from low to high (float64 array,
-            bins + 1).
-
-    Returns:
         thresholds: Threshold of each slider position from position 0 up (float64 array,
             positions).
         highlighted_shares: Share of the area that each threshold highlights (float64
             array, positions).
     """
-    # The share each position stands for, from the whole area down to SLIDER_MIN_SHARE
-    # in equal steps on a log scale
-    step_count: int = round(-np.log10(SLIDER_MIN_SHARE) * SLIDER_STEPS_PER_DECADE)
-    position_shares: np.ndarray = np.logspace(
-        start=0, stop=np.log10(SLIDER_MIN_SHARE), num=step_count + 1
+    # Count the pixels in SLIDER_STEPS equal bins from the least to the most similar
+    # The edges of the bins are the slider's thresholds
+    bin_pixels, thresholds = np.histogram(
+        a=similarities, bins=SLIDER_STEPS, weights=pixel_counts
     )
-    # Calculate the share of the area at or above each bin's lower edge, from the most
-    # similar bin down, so the shares grow
-    shares_from_top: np.ndarray = np.cumsum(a=bin_pixels[::-1]) / bin_pixels.sum()
-    lower_edges_from_top: np.ndarray = bin_edges[:-1][::-1]
-    # Find for each position the first bin from the top whose lower edge highlights at
-    # least the position's share
-    bins_reached: np.ndarray = np.searchsorted(a=shares_from_top, v=position_shares)
-    return lower_edges_from_top[bins_reached], shares_from_top[bins_reached]
+    # Count the pixels at or above each bin's lower edge, adding up from the top bin
+    highlighted_pixels: np.ndarray = np.cumsum(a=bin_pixels[::-1])[::-1]
+    # Count the pixels at the largest similarity, which the last threshold highlights
+    top_pixels: int = int(pixel_counts[similarities == thresholds[-1]].sum())
+    return thresholds, np.append(
+        arr=highlighted_pixels, values=top_pixels
+    ) / pixel_counts.sum()
 
 
 def get_combination_similarities(

@@ -1,0 +1,859 @@
+import type { Layer, OrbitViewState } from "@deck.gl/core";
+import { type CloudClass, type CloudResult, fetchCloud } from "./api";
+import {
+  type App,
+  animate,
+  type Cloud,
+  clamp01,
+  clock,
+  easeInOut,
+  flyTo,
+  getLabelClass,
+  getSetName,
+  retire,
+  smoothstep,
+  type Transition,
+  type ViewMode,
+} from "./app";
+import { findMostProbableClasses, loadClassScores } from "./classes";
+import { createPositionTexture, getCloudPlace } from "./cloud";
+import { loadTiles, setMapViewport } from "./map";
+import { buildCloudPoints, type CloudPoints, chooseCloudLevel } from "./points";
+import {
+  areaViewState,
+  buildCloudData,
+  classHazeLayer,
+  cloudAxesLayers,
+  cloudHoverLayer,
+  cloudLayers,
+  cloudPlaneLayers,
+  cloudTickLayers,
+  frameViewState,
+  getViewCorners,
+  type Place,
+} from "./scene";
+import { getSearchProps } from "./search";
+import {
+  buildSelectionPolygons,
+  getRingBounds,
+  getViewRing,
+  isInsideRing,
+  type Ring,
+} from "./selection";
+import {
+  AREA_ID,
+  CLASS_COLORS,
+  CLOUD_AXIS_LABEL_COLOR,
+  CLOUD_CLASS_MIN_EXTENT_SHARE,
+  CLOUD_HAZE_INLIER_SHARE,
+  CLOUD_HAZE_MAX_POINTS,
+  CLOUD_HAZE_RADIUS_SHARE,
+  CLOUD_ROTATION_X,
+  CLOUD_TICK_PERCENT_STEP,
+  FLIGHT_FILL_SHARE,
+  FLIGHT_S,
+  MAP_FADE_S,
+  type Rgb,
+  SELECTION_MAX_POLYGONS,
+  TRANSITION_BURST_PX,
+  TRANSITION_MIN_FLOAT_S,
+  TRANSITION_RETURN_S,
+  TRANSITION_SETTLE_S,
+  TRANSITION_SWIRL_PX,
+} from "./settings";
+import { getRamp, getThreshold } from "./slider";
+import { classLabel, formatPercent, TEXT } from "./text";
+import { getSimilarity } from "./tiles";
+
+export type TransitionState = {
+  settle: number;
+  burst: number;
+  swirl: number;
+  mapOpacity: number;
+  pointOpacity: number;
+  axesOpacity: number;
+  colorMix: number;
+};
+
+function getCloudView(app: App): { ring: Ring; key: string } | null {
+  const viewport = app.map.viewport;
+  const ring = viewport
+    ? getViewRing(getViewCorners(viewport), app.rasterBounds)
+    : null;
+  return ring ? { ring, key: JSON.stringify(ring) } : null;
+}
+
+export function prepareCloudPoints(app: App): Promise<CloudPoints> | null {
+  const view = getCloudView(app);
+  if (!view) {
+    return null;
+  }
+  if (app.preparedPoints?.key !== view.key) {
+    const points = buildCloudPoints(
+      app.metadata,
+      app.projection,
+      AREA_ID,
+      view.ring,
+      chooseCloudLevel(app.metadata, view.ring),
+    );
+    points.catch(() => {
+      if (app.preparedPoints?.points === points) {
+        app.preparedPoints = null;
+      }
+    });
+    app.preparedPoints = { key: view.key, points };
+  }
+  return app.preparedPoints.points;
+}
+
+function findSelectionBits(app: App, points: CloudPoints): Uint16Array {
+  const bits = new Uint16Array(points.count);
+  const ringBounds = app.polygons.map((ring) => getRingBounds([ring]));
+  for (let point = 0; point < points.count; point++) {
+    const place: [number, number] = [
+      points.positions[3 * point],
+      points.positions[3 * point + 1],
+    ];
+    app.polygons.forEach((ring, i) => {
+      const [left, bottom, right, top] = ringBounds[i];
+      if (
+        place[0] >= left &&
+        place[0] <= right &&
+        place[1] >= bottom &&
+        place[1] <= top &&
+        isInsideRing(place, ring)
+      ) {
+        bits[point] |= 1 << i;
+      }
+    });
+    app.classes.forEach(({ scores }, j) => {
+      if (
+        getSimilarity(
+          scores.scores,
+          app.metadata,
+          points.codes[2 * point],
+          points.codes[2 * point + 1],
+          points.inverseLengths[point],
+        ) >= scores.threshold
+      ) {
+        bits[point] |= 1 << (SELECTION_MAX_POLYGONS + j);
+      }
+    });
+  }
+  return bits;
+}
+
+function rebuildCloudData(cloud: Cloud): void {
+  cloud.data = buildCloudData(cloud.points, cloud.selected, cloud.classColors);
+}
+
+export function updateCloudMarks(app: App): void {
+  const { cloud } = app;
+  if (!cloud) {
+    return;
+  }
+  cloud.selectionBits = findSelectionBits(app, cloud.points);
+  cloud.selected = Float32Array.from(cloud.selectionBits, (bits) =>
+    bits > 0 ? 1 : 0,
+  );
+  rebuildCloudData(cloud);
+  animate(app);
+}
+
+export function getCloudClasses(app: App): CloudClass[] {
+  return app.cloud?.positions?.classes ?? [];
+}
+
+async function updateCloudClasses(app: App): Promise<void> {
+  const { cloud } = app;
+  const classes = getCloudClasses(app);
+  if (!cloud) {
+    return;
+  }
+  const scores = await Promise.all(
+    classes.map(({ key }) => loadClassScores(AREA_ID, key, app.metadata)),
+  );
+  if (app.cloud !== cloud || getCloudClasses(app) !== classes) {
+    return;
+  }
+  cloud.winners = findMostProbableClasses(
+    cloud.points,
+    classes.map(({ key }, i) => ({
+      labelClass: getLabelClass(app, key),
+      scores: scores[i],
+    })),
+    app.metadata,
+  );
+  cloud.classColors = new Uint8Array(4 * cloud.points.count);
+  cloud.winners.forEach((winner, point) => {
+    if (winner < classes.length) {
+      cloud.classColors.set([...CLASS_COLORS[winner], 255], 4 * point);
+    }
+  });
+  cloud.classPlaces = null;
+  rebuildCloudData(cloud);
+  app.onChange();
+  animate(app);
+}
+
+function drawTransitionRandoms(): Pick<Transition, "seed" | "swipe"> {
+  const angle = Math.random() * 2 * Math.PI;
+  return {
+    seed: [Math.random(), Math.random(), Math.random(), Math.random()],
+    swipe: [
+      Math.cos(angle) * 0.7,
+      Math.sin(angle) * 0.7,
+      0.4 + Math.random() * 0.5,
+    ],
+  };
+}
+
+function getQuery(app: App): number[] | null {
+  return app.search?.query ?? null;
+}
+
+function showCloud(app: App): void {
+  const { gpu } = app;
+  if (!gpu || app.cloud || app.transition) {
+    return;
+  }
+  const points = prepareCloudPoints(app);
+  const view = getCloudView(app);
+  if (!points || !view) {
+    app.onError(TEXT.outsideView);
+    return;
+  }
+  const query = getQuery(app);
+  const viewPolygons = buildSelectionPolygons([view.ring], app.metadata);
+  const positionsRequest = fetchCloud(
+    AREA_ID,
+    viewPolygons,
+    query,
+    [...app.activeClasses],
+    app.metadata,
+  );
+  const request = ++app.latestCloud;
+  const now = clock();
+  app.mapCamera = app.scene.getCamera();
+  const started: Transition = {
+    kind: "toCloud",
+    start: now,
+    cameraStart: Number.POSITIVE_INFINITY,
+    cameraDuration: TRANSITION_SETTLE_S,
+    fromCamera: app.mapCamera,
+    toCamera: areaViewState(app.rasterBounds, CLOUD_ROTATION_X),
+    burstStart: null,
+    settleStart: null,
+    settleDuration: TRANSITION_SETTLE_S,
+    startCloud: false,
+    endCloud: true,
+    startTexture: null,
+    endTexture: null,
+    startCentre: [0, 0, 0],
+    endCentre: [0, 0, 0],
+    ...drawTransitionRandoms(),
+  };
+  app.transition = started;
+  app.hoveredPoint = -1;
+  app.view = "cloud";
+  app.inspection = null;
+  app.loading = "cloud";
+  if (app.tool === "polygon") {
+    app.tool = "inspect";
+    app.draft = null;
+  }
+  app.onChange();
+  animate(app);
+  let positions: CloudResult | null = null;
+  const settleWhenReady = () => {
+    const { cloud } = app;
+    if (app.transition !== started || !positions || !cloud) {
+      return;
+    }
+    const texture = createPositionTexture(gpu.device, positions.positions);
+    cloud.positions = positions;
+    cloud.positionTexture = texture;
+    started.endTexture = texture;
+    started.endCentre = positions.centre;
+    started.settleStart = Math.max(
+      clock(),
+      (started.burstStart ?? clock()) + TRANSITION_MIN_FLOAT_S,
+    );
+    started.cameraStart = started.settleStart;
+    app.loading = null;
+    updateCloudClasses(app).catch(app.onError);
+    app.onChange();
+  };
+  points
+    .then((result) => {
+      if (request !== app.latestCloud || app.transition !== started) {
+        return;
+      }
+      const selectionBits = findSelectionBits(app, result);
+      const selected = Float32Array.from(selectionBits, (bits) =>
+        bits > 0 ? 1 : 0,
+      );
+      const classColors = new Uint8Array(4 * result.count);
+      app.cloud = {
+        data: buildCloudData(result, selected, classColors),
+        points: result,
+        pixelSize:
+          app.metadata.pixel_size_m *
+          2 ** chooseCloudLevel(app.metadata, view.ring),
+        view: viewPolygons,
+        query,
+        positions: null,
+        positionTexture: null,
+        selectionBits,
+        selected,
+        winners: new Uint8Array(result.count).fill(255),
+        classColors,
+        classPlaces: null,
+      };
+      started.burstStart = clock();
+      settleWhenReady();
+      app.onChange();
+      animate(app);
+    })
+    .catch((error: unknown) => failCloud(app, request, started, error));
+  positionsRequest
+    .then((result) => {
+      if (request === app.latestCloud) {
+        positions = result;
+        settleWhenReady();
+      }
+    })
+    .catch((error: unknown) => failCloud(app, request, started, error));
+}
+
+function failCloud(
+  app: App,
+  request: number,
+  failed: Transition,
+  error: unknown,
+): void {
+  if (request !== app.latestCloud || app.transition !== failed) {
+    return;
+  }
+  app.onError(
+    `${TEXT.cloudFailed} ${error instanceof Error ? error.message : error}`,
+  );
+  app.loading = null;
+  reverseToMap(app);
+}
+
+function reverseToMap(app: App): void {
+  const { transition, mapCamera } = app;
+  if (!transition || !mapCamera) {
+    return;
+  }
+  const now = clock();
+  app.latestCloud++;
+  transition.kind = "reverse";
+  transition.endCloud = false;
+  transition.endTexture = null;
+  transition.settleStart =
+    transition.burstStart === null
+      ? now
+      : Math.max(now, transition.burstStart + TRANSITION_MIN_FLOAT_S);
+  transition.fromCamera = app.scene.getCamera();
+  transition.toCamera = mapCamera;
+  transition.cameraStart = transition.settleStart;
+  leaveCloud(app);
+}
+
+function leaveCloud(app: App): void {
+  app.view = "map";
+  app.inspection = null;
+  if (app.overlay === "classes") {
+    app.overlay = app.mapOverlay;
+  }
+  app.onChange();
+  animate(app);
+}
+
+function showMap(app: App): void {
+  const { cloud, mapCamera } = app;
+  if (!cloud || !mapCamera) {
+    leaveCloud(app);
+    return;
+  }
+  const now = clock();
+  app.latestCloud++;
+  app.loading = null;
+  app.transition = {
+    kind: "return",
+    start: now,
+    cameraStart: now,
+    cameraDuration: TRANSITION_RETURN_S,
+    fromCamera: app.scene.getCamera(),
+    toCamera: mapCamera,
+    burstStart: now,
+    settleStart: now,
+    settleDuration: TRANSITION_RETURN_S,
+    startCloud: true,
+    endCloud: false,
+    startTexture: cloud.positionTexture,
+    endTexture: null,
+    startCentre: cloud.positions?.centre ?? [0, 0, 0],
+    endCentre: [0, 0, 0],
+    ...drawTransitionRandoms(),
+  };
+  app.hoveredPoint = -1;
+  app.hoveredClass = null;
+  const mapViewport = app.scene.makeViewport(mapCamera);
+  if (mapViewport) {
+    setMapViewport(app, mapViewport);
+    loadTiles(app);
+  }
+  leaveCloud(app);
+}
+
+export function finishTransition(app: App): void {
+  const finished = app.transition;
+  if (!finished) {
+    return;
+  }
+  app.transition = null;
+  if (finished.kind === "replace") {
+    retire(app, finished.startTexture);
+  } else {
+    app.scene.setCamera(finished.toCamera);
+  }
+  if (!finished.endCloud) {
+    retire(app, app.cloud?.positionTexture);
+    app.cloud = null;
+    if (app.mapCamera) {
+      app.scene.setCamera(app.mapCamera);
+    }
+  }
+  app.onChange();
+  app.draw();
+  const next = app.pendingView;
+  app.pendingView = null;
+  if (next && next !== app.view) {
+    pickView(app, next);
+  } else if (app.cloud && app.cloud.query !== getQuery(app)) {
+    refreshCloud(app);
+  }
+}
+
+export function pickView(app: App, view: ViewMode): void {
+  const { transition } = app;
+  if (view === app.view && !transition) {
+    return;
+  }
+  if (transition) {
+    if (
+      transition.kind === "toCloud" &&
+      transition.settleStart === null &&
+      view === "map"
+    ) {
+      reverseToMap(app);
+    } else {
+      app.pendingView = view;
+    }
+    return;
+  }
+  if (view === "cloud") {
+    showCloud(app);
+  } else {
+    showMap(app);
+  }
+}
+
+export function refreshCloud(app: App): void {
+  const { cloud, gpu } = app;
+  if (!cloud || !gpu || app.transition) {
+    return;
+  }
+  const query = getQuery(app);
+  const request = ++app.latestCloud;
+  app.loading = "cloud";
+  app.onChange();
+  fetchCloud(AREA_ID, cloud.view, query, [...app.activeClasses], app.metadata)
+    .then((result) => {
+      if (request !== app.latestCloud || app.cloud !== cloud) {
+        return;
+      }
+      app.loading = null;
+      if (query !== cloud.query && !app.transition) {
+        const texture = createPositionTexture(gpu.device, result.positions);
+        const now = clock();
+        const camera = app.scene.getCamera();
+        app.transition = {
+          kind: "replace",
+          start: now,
+          cameraStart: now,
+          cameraDuration: TRANSITION_SETTLE_S,
+          fromCamera: camera,
+          toCamera: camera,
+          burstStart: null,
+          settleStart: now,
+          settleDuration: TRANSITION_SETTLE_S,
+          startCloud: true,
+          endCloud: true,
+          startTexture: cloud.positionTexture,
+          endTexture: texture,
+          startCentre: cloud.positions?.centre ?? result.centre,
+          endCentre: result.centre,
+          ...drawTransitionRandoms(),
+        };
+        cloud.positionTexture = texture;
+        cloud.query = query;
+        app.hoveredPoint = -1;
+      }
+      cloud.positions = result;
+      updateCloudClasses(app).catch(app.onError);
+      app.onChange();
+      animate(app);
+    })
+    .catch((error: unknown) => {
+      if (request === app.latestCloud) {
+        app.loading = null;
+        app.onError(
+          `${TEXT.cloudFailed} ${error instanceof Error ? error.message : error}`,
+        );
+      }
+    });
+}
+
+export function describeTransition(app: App, now: number): TransitionState {
+  const transition = app.transition;
+  if (!transition) {
+    return {
+      settle: 1,
+      burst: 0,
+      swirl: 0,
+      mapOpacity: app.cloud ? 0 : 1,
+      pointOpacity: 1,
+      axesOpacity: 1,
+      colorMix: 1,
+    };
+  }
+  const settle =
+    transition.settleStart === null
+      ? 0
+      : easeInOut(
+          clamp01((now - transition.settleStart) / transition.settleDuration),
+        );
+  if (transition.kind === "replace") {
+    return {
+      settle,
+      burst: 0,
+      swirl: 0,
+      mapOpacity: 0,
+      pointOpacity: 1,
+      axesOpacity: 1,
+      colorMix: 1,
+    };
+  }
+  if (transition.kind === "return") {
+    const t = clamp01((now - transition.start) / transition.settleDuration);
+    const landing = easeInOut(clamp01(t / 0.8));
+    const arc = Math.sin(Math.PI * landing);
+    return {
+      settle: landing,
+      burst: 0.45 * arc,
+      swirl: 0.6 * arc,
+      mapOpacity: smoothstep(0.3, 0.75, t),
+      pointOpacity: 1 - smoothstep(0.7, 0.95, t),
+      axesOpacity: 1 - smoothstep(0, 0.25, t),
+      colorMix: 1 - landing,
+    };
+  }
+  const age =
+    transition.burstStart === null
+      ? 0
+      : Math.max(now - transition.burstStart, 0);
+  const burst =
+    (1 - Math.exp(-age / 0.09)) *
+    (1 - 0.45 * clamp01((age - 0.25) / 0.9)) *
+    (1 - settle);
+  const swirl = (1 - Math.exp(-age / 0.5)) * (1 - settle);
+  const fadingOut =
+    transition.burstStart === null ? 1 : 1 - clamp01(age / MAP_FADE_S);
+  const fadingIn =
+    transition.kind === "toCloud" ? 0 : smoothstep(0.45, 0.9, settle);
+  return {
+    settle,
+    burst,
+    swirl,
+    mapOpacity: Math.max(fadingOut, fadingIn),
+    pointOpacity: transition.endCloud ? 1 : 1 - smoothstep(0.82, 1, settle),
+    axesOpacity: transition.endCloud ? settle : 1 - settle,
+    colorMix:
+      Number(transition.startCloud) +
+      (Number(transition.endCloud) - Number(transition.startCloud)) * settle,
+  };
+}
+
+function getAxisX(app: App, similarity: number): number | null {
+  const positions = app.cloud?.positions;
+  if (!positions || positions.similarityUnit === null) {
+    return null;
+  }
+  return similarity / positions.similarityUnit - positions.centre[0];
+}
+
+function followsSearch(app: App): boolean {
+  return (
+    app.search !== null &&
+    app.cloud?.query === app.search.query &&
+    app.cloud.positions?.similarityUnit !== null
+  );
+}
+
+function listAxisTicks(app: App) {
+  if (!app.search || !followsSearch(app)) {
+    return [];
+  }
+  const [bottom, top] = getRamp(app.search.table);
+  const ticks = [];
+  for (let percent = 0; percent <= 100; percent += CLOUD_TICK_PERCENT_STEP) {
+    const x = getAxisX(app, bottom + (percent / 100) * (top - bottom));
+    if (x !== null && Math.abs(x) <= 1) {
+      ticks.push({
+        x: x * app.cloudHalfWidth,
+        label: formatPercent(percent, 0),
+      });
+    }
+  }
+  return ticks;
+}
+
+export type CloudLabel = {
+  key: string;
+  x: number;
+  y: number;
+  text: string;
+  color: Rgb;
+};
+
+function getClassColor(app: App, index: number): Rgb {
+  return app.overlay === "classes"
+    ? CLASS_COLORS[index]
+    : CLOUD_AXIS_LABEL_COLOR;
+}
+
+export function listCloudLabels(app: App): CloudLabel[] {
+  const viewport = app.scene.makeViewport(app.scene.getCamera());
+  if (!app.cloud || app.transition || !viewport) {
+    return [];
+  }
+  return getCloudClasses(app).map(({ key, position }, i) => {
+    const labelClass = getLabelClass(app, key);
+    const [x, y] = viewport.project(
+      position.map((value) => value * app.cloudHalfWidth),
+    );
+    return {
+      key,
+      x,
+      y,
+      text: classLabel(getSetName(app, labelClass), labelClass.name),
+      color: getClassColor(app, i),
+    };
+  });
+}
+
+function getQuantile(values: number[], share: number): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.floor(share * (sorted.length - 1))];
+}
+
+function findClassPlaces(app: App, cloud: Cloud, key: string): Place[] {
+  if (cloud.classPlaces?.key === key) {
+    return cloud.classPlaces.places;
+  }
+  const index = getCloudClasses(app).findIndex(
+    (cloudClass) => cloudClass.key === key,
+  );
+  const points: number[] = [];
+  cloud.winners.forEach((winner, point) => {
+    if (winner === index) {
+      points.push(point);
+    }
+  });
+  const step = Math.ceil(points.length / CLOUD_HAZE_MAX_POINTS);
+  const places = points
+    .filter((_, i) => i % step === 0)
+    .map((point) => getPointPlace(app, point))
+    .filter((place) => place !== null);
+  const centre = [0, 1, 2].map((axis) =>
+    getQuantile(
+      places.map((place) => place[axis]),
+      0.5,
+    ),
+  );
+  const distances = places.map((place) =>
+    Math.hypot(...place.map((value, axis) => value - centre[axis])),
+  );
+  const limit = getQuantile(distances, CLOUD_HAZE_INLIER_SHARE);
+  const inliers = places.filter((_, i) => distances[i] <= limit);
+  cloud.classPlaces = { key, places: inliers };
+  return inliers;
+}
+
+export function cloudSceneLayers(
+  app: App,
+  state: TransitionState,
+  now: number,
+): Layer[] {
+  const { cloud, transition } = app;
+  if (
+    !cloud ||
+    (transition &&
+      transition.burstStart === null &&
+      transition.kind !== "replace")
+  ) {
+    return [];
+  }
+  const camera = app.scene.getCamera();
+  const fallback = cloud.positionTexture ?? app.gpu?.emptyPositions ?? null;
+  const centre = cloud.positions?.centre ?? [0, 0, 0];
+  const layers: Layer[] = cloudLayers(
+    cloud.data,
+    {
+      ...getSearchProps(app, now),
+      startPositionTexture: transition?.startTexture ?? fallback,
+      endPositionTexture: transition?.endTexture ?? fallback,
+      startCentre: transition?.startCentre ?? centre,
+      endCentre: transition?.endCentre ?? centre,
+      startCloud: transition ? transition.startCloud : true,
+      endCloud: transition ? transition.endCloud : true,
+      settle: state.settle,
+      burst: TRANSITION_BURST_PX * state.burst,
+      swirl: TRANSITION_SWIRL_PX * state.swirl,
+      scatterSize: 2 ** -(camera.zoom as number),
+      time: transition ? now - transition.start : 0,
+      seed: transition?.seed ?? [0, 0, 0, 0],
+      swipe: transition?.swipe ?? [0, 0, 1],
+      colorMix: state.colorMix,
+      halfWidth: app.cloudHalfWidth,
+      pixelSize: cloud.pixelSize,
+      overlay: app.overlay,
+      halo: false,
+    },
+    state.pointOpacity,
+    !transition,
+  );
+  const { positions } = cloud;
+  if (!positions) {
+    return layers;
+  }
+  layers.push(
+    ...cloudAxesLayers(
+      app.cloudHalfWidth,
+      positions.explainedVariance,
+      positions.similarityUnit !== null,
+      state.axesOpacity,
+    ),
+  );
+  if (followsSearch(app) && app.search) {
+    layers.push(
+      ...cloudTickLayers(
+        listAxisTicks(app),
+        app.cloudHalfWidth,
+        state.axesOpacity,
+      ),
+    );
+    const x = getAxisX(app, getThreshold(app.sliderPosition, app.search.table));
+    if (x !== null) {
+      layers.push(
+        ...cloudPlaneLayers(
+          x * app.cloudHalfWidth,
+          app.cloudHalfWidth,
+          getSearchProps(app, now).accentColor,
+          state.axesOpacity,
+        ),
+      );
+    }
+  }
+  if (!transition) {
+    const hovered = getCloudClasses(app).findIndex(
+      (cloudClass) => cloudClass.key === app.hoveredClass,
+    );
+    if (hovered >= 0 && app.hoveredClass) {
+      layers.push(
+        classHazeLayer(
+          findClassPlaces(app, cloud, app.hoveredClass),
+          getClassColor(app, hovered),
+          CLOUD_HAZE_RADIUS_SHARE * app.cloudHalfWidth,
+        ),
+      );
+    }
+    if (app.hoveredPoint >= 0) {
+      layers.push(
+        cloudHoverLayer(
+          getCloudPlace(
+            positions.positions,
+            app.metadata.stage1_codes,
+            cloud.points,
+            app.hoveredPoint,
+            positions.centre,
+            app.cloudHalfWidth,
+          ),
+        ),
+      );
+    }
+  }
+  return layers;
+}
+
+export function getPointPlace(app: App, point: number): Place | null {
+  const { cloud } = app;
+  const positions = cloud?.positions;
+  return cloud && positions
+    ? getCloudPlace(
+        positions.positions,
+        app.metadata.stage1_codes,
+        cloud.points,
+        point,
+        positions.centre,
+        app.cloudHalfWidth,
+      )
+    : null;
+}
+
+function flyToCloudPlaces(app: App, places: Place[]): void {
+  if (places.length === 0) {
+    return;
+  }
+  const low = [0, 1, 2].map((axis) =>
+    Math.min(...places.map((place) => place[axis])),
+  );
+  const high = [0, 1, 2].map((axis) =>
+    Math.max(...places.map((place) => place[axis])),
+  );
+  const extent = Math.max(
+    ...high.map((value, axis) => value - low[axis]),
+    app.cloudHalfWidth * CLOUD_CLASS_MIN_EXTENT_SHARE,
+  );
+  const camera = app.scene.getCamera();
+  const target: OrbitViewState = frameViewState(
+    high.map((value, axis) => (value + low[axis]) / 2) as Place,
+    extent,
+    extent,
+    FLIGHT_FILL_SHARE,
+    { rotationX: camera.rotationX, rotationOrbit: camera.rotationOrbit },
+  );
+  flyTo(app, target, FLIGHT_S);
+}
+
+export function flyToCloudPoints(app: App, bit: number): void {
+  const places: Place[] = [];
+  app.cloud?.selectionBits.forEach((bits, point) => {
+    const place = (bits & (1 << bit)) !== 0 ? getPointPlace(app, point) : null;
+    if (place) {
+      places.push(place);
+    }
+  });
+  flyToCloudPlaces(app, places);
+}
+
+export function flyToCloudClass(app: App, key: string): void {
+  const { cloud } = app;
+  if (cloud && !app.transition) {
+    flyToCloudPlaces(app, findClassPlaces(app, cloud, key));
+  }
+}

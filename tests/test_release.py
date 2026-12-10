@@ -15,6 +15,7 @@ from earth_similarity_explorer.pipeline.stages.release import (
     choose_code_pixel_counts_level,
     count_code_pixels,
     encode_labelled_pixels,
+    get_class_score_ranges,
     get_inverse_length_bytes,
     get_inverse_lengths,
     get_level_count,
@@ -28,6 +29,7 @@ from earth_similarity_explorer.pipeline.stages.release import (
 from earth_similarity_explorer.settings import (
     AREA_STATISTICS_BIN_FILE,
     AREA_STATISTICS_DTYPE,
+    CODE_PIXEL_COUNTS_DTYPE,
     CODE_PIXEL_COUNTS_FILE,
     CODE_TILE_SIZE_PX,
     CODE_TILES_DIR,
@@ -143,6 +145,8 @@ def test_class_keys_join_label_set_and_code_in_class_table_order() -> None:
             "pixels": [500, 300],
             "best_f1": [0.8, 0.6],
             "threshold": [0.1, -0.05],
+            "score_min": [-0.3, -0.4],
+            "score_max": [0.5, 0.6],
             "curve_scores": [np.array([0.0, 0.2]), np.array([-0.1, 0.1])],
             "curve_probabilities": [np.array([0.0, 1.0]), np.array([0.2, 0.9])],
         }
@@ -266,6 +270,39 @@ def test_score_bound_holds_every_score() -> None:
     assert np.abs(queries @ codes.T).max() <= bound
     longest: np.ndarray = codes[np.argmax(a=np.linalg.norm(x=codes, axis=1))]
     assert np.isclose(a=longest @ (longest / np.linalg.norm(x=longest)), b=bound)
+
+
+def test_class_score_range_spans_the_scores_of_the_counted_pixels() -> None:
+    """A class's range runs from its lowest to its highest score of a counted pixel."""
+    # Stage-1 means east and north, stage-2 codes a short east and none, and made-up
+    # inverse lengths for each pair (K1 × K2)
+    stage1_means: np.ndarray = np.zeros(shape=(2, 64), dtype=np.float32)
+    stage1_means[:, :2] = [[1, 0], [0, 1]]
+    stage2_codes: np.ndarray = np.zeros(shape=(2, 64), dtype=np.float32)
+    stage2_codes[0, 0] = 0.1
+    inverse_lengths: np.ndarray = np.array(object=[[0.5, 1.0], [2.0, 1.0]])
+    # The pairs (0, 0), (0, 1) and (1, 1) with one stage-2 bit, so the packed IDs 0, 1
+    # and 3. The inverse length byte and pixel count don't change a score.
+    code_pixel_counts: np.ndarray = np.array(
+        object=[(0, 7, 4), (1, 9, 1), (3, 12, 2)], dtype=CODE_PIXEL_COUNTS_DTYPE
+    )
+    # The signatures of the classes east and west
+    class_signatures: np.ndarray = np.zeros(shape=(2, 64))
+    class_signatures[:, 0] = [1, -1]
+
+    score_mins, score_maxs = get_class_score_ranges(
+        class_signatures=class_signatures,
+        stage1_means=stage1_means,
+        stage2_codes=stage2_codes,
+        inverse_lengths=inverse_lengths,
+        code_pixel_counts=code_pixel_counts,
+        stage2_bits=1,
+    )
+
+    # The pairs score (1 + 0.1) · 0.5, 1 · 1 and 0 · 1 to the east, the negatives to
+    # the west
+    np.testing.assert_allclose(actual=score_mins, desired=[0.0, -1.0])
+    np.testing.assert_allclose(actual=score_maxs, desired=[1.0, 0.0])
 
 
 @pytest.mark.parametrize(

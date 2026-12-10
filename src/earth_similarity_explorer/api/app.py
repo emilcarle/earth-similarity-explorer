@@ -32,13 +32,20 @@ from obstore.store import ObjectStore, from_url
 from pydantic import BaseModel, ConfigDict, Field
 from shapely.geometry.base import BaseGeometry
 
-from earth_similarity_explorer.api.classes import get_class_probabilities
+from earth_similarity_explorer.api.classes import (
+    find_most_probable_classes,
+    get_class_probabilities,
+    get_class_similarities,
+)
 from earth_similarity_explorer.api.cloud import (
     PCA,
     CloudPositions,
     CodePairs,
+    choose_cloud_classes,
     count_code_pairs,
+    draw_pixel_sample,
     fit_pca,
+    get_class_positions,
     get_cloud_axes,
     get_cloud_positions,
 )
@@ -64,7 +71,6 @@ from earth_similarity_explorer.api.thresholds import (
     find_class_marks,
     get_combination_code_weights,
     get_combination_similarities,
-    get_similarity_histogram,
     get_slider_thresholds,
     read_code_pixel_counts,
     read_labelled_pixels,
@@ -76,8 +82,10 @@ from earth_similarity_explorer.settings import (
     BODY_HASH_HEADER,
     CLASS_MEANS_BIN_FILE,
     CLASS_MEANS_DTYPE,
+    CLASS_SCALE_HEADER,
     CLASS_THRESHOLD_HEADER,
     CLOUD_CENTRE_HEADER,
+    CLOUD_CLASSES_HEADER,
     CLOUD_EXPLAINED_VARIANCE_HEADER,
     CLOUD_MIN_PAIRS,
     CLOUD_SIMILARITY_UNIT_HEADER,
@@ -87,7 +95,6 @@ from earth_similarity_explorer.settings import (
     IMMUTABLE_CACHE_CONTROL,
     INVERSE_LENGTH_BYTE_MAX,
     PINNED_RELEASES,
-    PIXEL_INFO_CLASS_COUNT,
     QUERY_HEADER,
     RELEASE_LABELS_FILE,
     RELEASE_METADATA_FILE,
@@ -137,27 +144,29 @@ class Health(BaseModel):
     areas: dict[str, ReleaseSummary]
 
 
-class ClassProbability(BaseModel):
-    """A class and its class probability for a pixel.
+class PixelClass(BaseModel):
+    """A class with its class probability and class similarity for a pixel.
 
     Attributes:
         key: The class's key.
         probability: The class probability, rounded to three decimals.
+        similarity: The class similarity, rounded to three decimals.
     """
 
     key: str
     probability: float
+    similarity: float
 
 
 class PixelInfo(BaseModel):
     """Information on a pixel, which depends only on its codes and inverse length.
 
     Attributes:
-        classes: The PIXEL_INFO_CLASS_COUNT most probable classes of the pixel, most
-            probable first (list of ClassProbability).
+        classes: Every class of the release, most probable first (list of
+            PixelClass).
     """
 
-    classes: list[ClassProbability]
+    classes: list[PixelClass]
 
 
 # REQUEST MODELS
@@ -171,6 +180,8 @@ class CloudView(BaseModel):
             (SelectionPolygons).
         query: Query of the search as its response's header QUERY_HEADER gives it (list
             of 64 floats). None for a cloud without a search.
+        classes: Keys of the classes that the cloud classes are chosen from (list of
+            str).
     """
 
     # Reject NaN and infinite values, which JSON parsing in Python lets through
@@ -180,6 +191,7 @@ class CloudView(BaseModel):
     query: list[float] | None = Field(
         default=None, min_length=len(EMBEDDING_BANDS), max_length=len(EMBEDDING_BANDS)
     )
+    classes: list[str] = []
 
 
 # LOADING
@@ -197,6 +209,8 @@ class LoadedArea:
         combinations: Pixel counts of the area per combination of codes and inverse
             length (PixelCounts).
         labels: Label sets and classes of the release (ReleaseLabels).
+        class_means: Mean of each class's unit approximations (float64 array,
+            classes × 64).
         class_signatures: Signature of each class's mean (float64 array, classes × 64).
         labelled_pixels: The release's labelled pixels with their classes
             (LabelledPixels).
@@ -212,6 +226,7 @@ class LoadedArea:
     covariance: np.ndarray
     combinations: PixelCounts
     labels: ReleaseLabels
+    class_means: np.ndarray
     class_signatures: np.ndarray
     labelled_pixels: LabelledPixels
     global_axes: np.ndarray
@@ -280,7 +295,7 @@ def load_area(release: ObjectStore) -> LoadedArea:
             dtype=CLASS_MEANS_DTYPE,
         ),
         shape=(len(labels.classes), len(EMBEDDING_BANDS)),
-    )
+    ).astype(dtype=np.float64)
     # Find the area's principal axes without reference axes, so each axis points along
     # its largest component
     global_axes, _ = get_cloud_axes(covariance=area_statistics[1:])
@@ -293,9 +308,10 @@ def load_area(release: ObjectStore) -> LoadedArea:
         covariance=area_statistics[1:],
         combinations=read_code_pixel_counts(release=release, metadata=metadata),
         labels=labels,
+        class_means=class_means,
         # Find every class's signature at once, as the labels stage found it
         class_signatures=get_signature(
-            selection_mean=class_means.astype(dtype=np.float64),
+            selection_mean=class_means,
             area_mean=area_statistics[0],
             signature_matrix=class_signature_matrix,
         ),
@@ -344,9 +360,11 @@ app.add_middleware(
         SLIDER_MARKS_HEADER,
         QUERY_HEADER,
         CLASS_THRESHOLD_HEADER,
+        CLASS_SCALE_HEADER,
         CLOUD_EXPLAINED_VARIANCE_HEADER,
         CLOUD_CENTRE_HEADER,
         CLOUD_SIMILARITY_UNIT_HEADER,
+        CLOUD_CLASSES_HEADER,
     ],
 )
 
@@ -401,16 +419,10 @@ def get_highlights(loaded: LoadedArea, selection: Selection) -> list[HighlightQu
     Raises:
         HTTPException: 422 if the release has no class with one of the keys.
     """
-    class_highlights: list[HighlightQuery] = []
-    for key in selection.classes:
-        class_id: int | None = find_class_id(loaded=loaded, key=key)
-        if class_id is None:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail=f"Unknown class: {key}",
-            )
-        class_highlights.append(get_class_highlight(loaded=loaded, class_id=class_id))
-    return selection.similar + class_highlights
+    return selection.similar + [
+        get_class_highlight(loaded=loaded, class_id=class_id)
+        for class_id in find_class_ids(loaded=loaded, keys=selection.classes)
+    ]
 
 
 def read_ground(loaded: LoadedArea, selection: Selection) -> tuple[int, PixelCounts]:
@@ -712,6 +724,31 @@ def find_class_id(loaded: LoadedArea, key: str) -> int | None:
     return class_ids.get(key)
 
 
+def find_class_ids(loaded: LoadedArea, keys: list[str]) -> list[int]:
+    """Return the class IDs of the classes with some keys, in the order of the keys.
+
+    Args:
+        loaded: The area of the classes (LoadedArea).
+        keys: The classes' keys (list of str).
+
+    Returns:
+        The class ID of each key (list of int).
+
+    Raises:
+        HTTPException: 422 if the release has no class with one of the keys.
+    """
+    class_ids: list[int] = []
+    for key in keys:
+        class_id: int | None = find_class_id(loaded=loaded, key=key)
+        if class_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"Unknown class: {key}",
+            )
+        class_ids.append(class_id)
+    return class_ids
+
+
 def get_class_highlight(loaded: LoadedArea, class_id: int) -> HighlightQuery:
     """Return the query and threshold of a class's own search, as the page uses them.
 
@@ -789,9 +826,9 @@ def build_score_response(loaded: LoadedArea, query_vector: np.ndarray) -> Respon
     encoded_stage1_scores, encoded_stage2_scores = encode_code_scores(
         loaded=loaded, query_vector=query_vector
     )
-    # Count the area's pixels by similarity, so each threshold highlights on the page
-    # the share it was found for
-    bin_pixels, bin_edges = get_similarity_histogram(
+    # Step the slider through the similarities that the page decodes, so each threshold
+    # highlights on the page the share it was found for
+    thresholds, highlighted_shares = get_slider_thresholds(
         similarities=get_page_similarities(
             loaded=loaded,
             combinations=loaded.combinations,
@@ -799,9 +836,6 @@ def build_score_response(loaded: LoadedArea, query_vector: np.ndarray) -> Respon
             encoded_stage2_scores=encoded_stage2_scores,
         ),
         pixel_counts=loaded.combinations.pixel_counts,
-    )
-    thresholds, highlighted_shares = get_slider_thresholds(
-        bin_pixels=bin_pixels, bin_edges=bin_edges
     )
     # Light the labelled pixels with the slider's thresholds to find the class marks
     marked_class_ids, mark_positions, mark_f1s = find_class_marks(
@@ -842,8 +876,71 @@ def build_score_response(loaded: LoadedArea, query_vector: np.ndarray) -> Respon
     )
 
 
+def get_cloud_classes(
+    loaded: LoadedArea,
+    pairs: CodePairs,
+    pca: PCA,
+    cloud_positions: CloudPositions,
+    class_ids: list[int],
+) -> list[dict[str, str | float | list[float]]]:
+    """Return the cloud classes of a cloud, the largest share first.
+
+    Args:
+        loaded: The area that the pixels lie in (LoadedArea).
+        pairs: The cloud's code pairs and their pixel counts (CodePairs).
+        pca: The cloud's axes (PCA).
+        cloud_positions: The cloud's radius and centre (CloudPositions).
+        class_ids: IDs of the classes to choose from (list of int).
+
+    Returns:
+        Each cloud class's key, its share of the pixels whose most probable class it is,
+        and its place in the cloud (list of dicts). The share and place are rounded to
+        four decimals.
+    """
+    # Without classes to choose from, the cloud has no cloud classes
+    if not class_ids:
+        return []
+    # Find the most probable class of a sample of the pixels, since scoring every pair
+    # under every class takes about half a second for a large view
+    sample: CodePairs = draw_pixel_sample(pairs=pairs)
+    most_probable: np.ndarray = find_most_probable_classes(
+        class_signatures=loaded.class_signatures[class_ids],
+        classes=[loaded.labels.classes[class_id] for class_id in class_ids],
+        stage1_means=loaded.stage1_means,
+        stage2_codes=loaded.stage2_codes,
+        pairs=sample,
+    )
+    # Calculate the share of the sampled pixels whose most probable class is each class
+    class_shares: np.ndarray = (
+        np.bincount(
+            most_probable, weights=sample.pixel_counts, minlength=len(class_ids)
+        )
+        / sample.pixel_counts.sum()
+    )
+    class_positions: np.ndarray = get_class_positions(
+        class_means=loaded.class_means[class_ids],
+        pca=pca,
+        cloud_positions=cloud_positions,
+    )
+    # Four decimals, a hundredth of a percent and a ten-thousandth of a radius
+    return [
+        {
+            "key": loaded.labels.classes[class_ids[class_position]].key,
+            "share": round(float(class_shares[class_position]), ndigits=4),
+            "position": class_positions[class_position].round(4).tolist(),
+        }
+        for class_position in choose_cloud_classes(
+            class_shares=class_shares, class_positions=class_positions
+        )
+    ]
+
+
 def build_cloud_response(
-    loaded: LoadedArea, pairs: CodePairs, level: int, query_vector: np.ndarray | None
+    loaded: LoadedArea,
+    pairs: CodePairs,
+    level: int,
+    query_vector: np.ndarray | None,
+    class_ids: list[int],
 ) -> Response:
     """Place every code in the cloud of selected pixels and return a binary response.
 
@@ -858,6 +955,8 @@ def build_cloud_response(
         level: Pyramid level at which the pixels were read.
         query_vector: Query of the search that the cloud follows (float64 unit vector,
             64), or None.
+        class_ids: IDs of the classes that the cloud classes are chosen from (list of
+            int).
 
     Returns:
         HTTP response of the type application/octet-stream. Its body holds the cloud
@@ -868,9 +967,12 @@ def build_cloud_response(
             - CLOUD_EXPLAINED_VARIANCE_HEADER: the share of the pixels' variance along
               each axis, rounded to four decimals.
             - CLOUD_CENTRE_HEADER: the cloud's centre along each axis, divided by the
-              axis's radius.
+              cloud radius.
             - CLOUD_SIMILARITY_UNIT_HEADER: only with a query, the similarity as the
               page decodes it per unit along the first axis.
+            - CLOUD_CLASSES_HEADER: the cloud classes as a JSON list, the largest share
+              first. Each gives the class's key, the share of the pixels whose most
+              probable class it is, and the class's place in the cloud.
         The page places a pixel at its inverse length times the sum of its two codes'
         positions, minus the centre. Each value is written so that it reads back as
         exactly the same number.
@@ -910,6 +1012,16 @@ def build_cloud_response(
         CLOUD_CENTRE_HEADER: ",".join(
             str(float(value)) for value in cloud_positions.centre
         ),
+        CLOUD_CLASSES_HEADER: json.dumps(
+            obj=get_cloud_classes(
+                loaded=loaded,
+                pairs=pairs,
+                pca=pca,
+                cloud_positions=cloud_positions,
+                class_ids=class_ids,
+            ),
+            separators=(",", ":"),
+        ),
     }
     # With a query, give the page's similarity per unit along the first axis, so the
     # page can place the slider's threshold in the cloud. The page's similarity is the
@@ -917,7 +1029,7 @@ def build_cloud_response(
     if query_vector is not None:
         headers[CLOUD_SIMILARITY_UNIT_HEADER] = str(
             get_search_scale(loaded=loaded, query_vector=query_vector)
-            * float(cloud_positions.radii[0])
+            * cloud_positions.radius
         )
     return Response(
         content=cloud_positions.code_positions.tobytes(),
@@ -1023,10 +1135,12 @@ def cloud(area: str, cloud_view: CloudView) -> Response:
         The binary response of build_cloud_response.
 
     Raises:
-        HTTPException: 404 if the area isn't loaded and 422 if the view holds fewer
-            than CLOUD_MIN_PAIRS different code pairs of the area.
+        HTTPException: 404 if the area isn't loaded, and 422 if the view holds fewer
+            than CLOUD_MIN_PAIRS different code pairs of the area or the release has no
+            class with one of the keys.
     """
     loaded: LoadedArea = get_area(area=area)
+    class_ids: list[int] = find_class_ids(loaded=loaded, keys=cloud_view.classes)
     # Read the view's pixels at the finest level within the budgets
     view: BaseGeometry = cloud_view.view.geometry
     level: int = choose_selection_level(metadata=loaded.metadata, geometry=view)
@@ -1050,6 +1164,7 @@ def cloud(area: str, cloud_view: CloudView) -> Response:
         ),
         level=level,
         query_vector=query_vector,
+        class_ids=class_ids,
     )
 
 
@@ -1072,8 +1187,10 @@ def class_scores(area: str, key: str, release: str) -> Response:
         HTTP response of the type application/octet-stream. Its body holds the score
         level of every stage-1 code and then of every stage-2 code (little-endian
         uint16 each). The header CLASS_THRESHOLD_HEADER holds the class's threshold as
-        a similarity that the page decodes from these scores, written so that it reads
-        back as exactly the same number.
+        a similarity that the page decodes from these scores. The header
+        CLASS_SCALE_HEADER holds the search's score scale, which turns a similarity
+        that the page decodes back into a score under the class's signature. Both are
+        written so that they read back as exactly the same number.
 
     Raises:
         HTTPException: 404 if the area isn't loaded, the release isn't the pinned one or
@@ -1096,6 +1213,11 @@ def class_scores(area: str, key: str, release: str) -> Response:
         media_type="application/octet-stream",
         headers={
             CLASS_THRESHOLD_HEADER: str(highlight.threshold),
+            CLASS_SCALE_HEADER: str(
+                get_search_scale(
+                    loaded=loaded, query_vector=np.array(object=highlight.query)
+                )
+            ),
             "Cache-Control": IMMUTABLE_CACHE_CONTROL,
         },
     )
@@ -1109,7 +1231,7 @@ def pixel_info(
     inverse_length_byte: Annotated[int, Query(ge=0, le=INVERSE_LENGTH_BYTE_MAX)],
     response: Response,
 ) -> PixelInfo:
-    """Give the information on a pixel of an area, such as its most probable classes.
+    """Give the information on a pixel of an area, such as how likely each class is.
 
     The pixel is given by its packed ID and inverse length byte, as a code tile holds
     them. The answer may be cached for good, since it depends only on the pixel's codes,
@@ -1153,22 +1275,24 @@ def pixel_info(
         inverse_length_bytes=np.array(object=inverse_length_byte),
         metadata=loaded.metadata,
     )
+    # Score the pixel under every class's signature (classes)
+    scores: np.ndarray = loaded.class_signatures @ approximation
     probabilities: np.ndarray = get_class_probabilities(
-        class_signatures=loaded.class_signatures,
-        classes=loaded.labels.classes,
-        approximation=approximation,
+        scores=scores, classes=loaded.labels.classes
     )
-    # Keep the most probable classes, most probable first (the lower class ID first
-    # among equal probabilities)
-    most_probable: np.ndarray = np.argsort(a=-probabilities, kind="stable")[
-        :PIXEL_INFO_CLASS_COUNT
-    ]
+    similarities: np.ndarray = get_class_similarities(
+        scores=scores, classes=loaded.labels.classes
+    )
+    # Sort the classes, most probable first (the lower class ID first among equal
+    # probabilities)
+    most_probable: np.ndarray = np.argsort(a=-probabilities, kind="stable")
     response.headers["Cache-Control"] = IMMUTABLE_CACHE_CONTROL
     return PixelInfo(
         classes=[
-            ClassProbability(
+            PixelClass(
                 key=loaded.labels.classes[class_id].key,
                 probability=round(float(probabilities[class_id]), ndigits=3),
+                similarity=round(float(similarities[class_id]), ndigits=3),
             )
             for class_id in most_probable
         ]

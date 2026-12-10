@@ -219,25 +219,25 @@ SIGNATURE_MIN_DIFFERENCE: float = 0.003
 # The API reads at most this many code tiles side by side, since a tile in a bucket
 # waits tens of milliseconds for its first byte
 TILE_READ_WORKERS: int = 16
-# The PCA of a cloud is fitted to at most this many pixels of the selection, drawn with
-# a fixed seed so the same selection always gives the same cloud
-CLOUD_FIT_SAMPLE_SIZE: int = 50_000
-CLOUD_FIT_SEED: int = 0
+# A cloud's PCA and its cloud classes use at most this many of its pixels, drawn with a
+# fixed seed so the same selection always gives the same cloud
+CLOUD_SAMPLE_SIZE: int = 50_000
+CLOUD_SAMPLE_SEED: int = 0
 # Fewest code pairs a selection needs for a cloud, since a PCA of few vectors is
 # degenerate or unstable
 CLOUD_MIN_PAIRS: int = 20
 # A cloud is scaled so that this percentile of the selected pixels' coordinates lies
 # within ±1, so a few outliers don't squeeze the rest of the cloud together
 CLOUD_RADIUS_PERCENTILE: float = 99.9
+# A cloud shows this many class labels, the largest shares first. A class whose place
+# lies closer than this many cloud radii to a labelled class with a larger share gets no
+# label, so the labels don't cover each other.
+CLOUD_CLASS_COUNT: int = 10
+CLOUD_CLASS_MIN_DISTANCE: float = 0.15
 # A class gets a mark on the slider when the search's best F1 for the class beats the F1
 # of lighting as many labelled pixels at random by at least this much. Lighting at
 # random already gives a large class a high F1.
 CLASS_MARK_MIN_GAIN: float = 0.25
-# The slider's thresholds come from a histogram of the area's similarities with this
-# many bins
-SLIDER_HISTOGRAM_BINS: int = 65_536
-# The information on a pixel lists this many of its most probable classes
-PIXEL_INFO_CLASS_COUNT: int = 10
 # An answer to a GET whose URL names the release never changes, since a published
 # release never changes. Browsers and CloudFront may keep it for a year without asking
 # again.
@@ -265,29 +265,33 @@ SCORE_LEVEL_MAX: int = SHARED_SETTINGS["SCORE_LEVEL_MAX"]
 SELECTION_MAX_POLYGONS: int = SHARED_SETTINGS["SELECTION_MAX_POLYGONS"]
 SELECTION_MAX_VERTICES: int = SHARED_SETTINGS["SELECTION_MAX_VERTICES"]
 # A selection holds at most this many clicked cells, so merging them stays within a few
-# tenths of a second. It holds at most this many similar parts and class parts
-# together, since each of them is a search over the area's code pixel counts.
+# tenths of a second. It holds at most this many similar parts and class parts, which
+# keeps the selection panel short. Each of these parts is also a search over the area's
+# code pixel counts.
 SELECTION_MAX_CELLS: int = SHARED_SETTINGS["SELECTION_MAX_CELLS"]
-SELECTION_MAX_HIGHLIGHTS: int = SHARED_SETTINGS["SELECTION_MAX_HIGHLIGHTS"]
-# The slider's positions stand for shares of the area on a log scale, from the whole
-# area down to SLIDER_MIN_SHARE in SLIDER_STEPS_PER_DECADE steps per factor of ten. The
-# API sends one threshold per position and the page picks them by position.
-SLIDER_MIN_SHARE: float = SHARED_SETTINGS["SLIDER_MIN_SHARE"]
-SLIDER_STEPS_PER_DECADE: int = SHARED_SETTINGS["SLIDER_STEPS_PER_DECADE"]
+SELECTION_MAX_SIMILAR: int = SHARED_SETTINGS["SELECTION_MAX_SIMILAR"]
+SELECTION_MAX_CLASSES: int = SHARED_SETTINGS["SELECTION_MAX_CLASSES"]
+# The slider's positions run in this many equal steps of similarity from the area's
+# least similar pixel to its most similar pixel. The API sends one threshold per
+# position and the page picks them by position.
+SLIDER_STEPS: int = SHARED_SETTINGS["SLIDER_STEPS"]
 # Response headers that name the pyramid level a selection was read at, the class marks
-# of a search, the query of a search, the threshold of a class's own search, the share
-# of a selection's variance along each of its cloud's three axes, the cloud's centre
-# along them, and the page's similarity per unit along a query's axis (lists separated
-# by commas)
+# of a search, the query of a search, the threshold and score scale of a class's own
+# search, the share of a selection's variance along each of its cloud's three axes, the
+# cloud's centre along them, and the page's similarity per unit along a query's axis
+# (lists separated by commas). A last header lists the classes that label a cloud as
+# JSON.
 SELECTION_LEVEL_HEADER: str = SHARED_SETTINGS["SELECTION_LEVEL_HEADER"]
 SLIDER_MARKS_HEADER: str = SHARED_SETTINGS["SLIDER_MARKS_HEADER"]
 QUERY_HEADER: str = SHARED_SETTINGS["QUERY_HEADER"]
 CLASS_THRESHOLD_HEADER: str = SHARED_SETTINGS["CLASS_THRESHOLD_HEADER"]
+CLASS_SCALE_HEADER: str = SHARED_SETTINGS["CLASS_SCALE_HEADER"]
 CLOUD_EXPLAINED_VARIANCE_HEADER: str = SHARED_SETTINGS[
     "CLOUD_EXPLAINED_VARIANCE_HEADER"
 ]
 CLOUD_CENTRE_HEADER: str = SHARED_SETTINGS["CLOUD_CENTRE_HEADER"]
 CLOUD_SIMILARITY_UNIT_HEADER: str = SHARED_SETTINGS["CLOUD_SIMILARITY_UNIT_HEADER"]
+CLOUD_CLASSES_HEADER: str = SHARED_SETTINGS["CLOUD_CLASSES_HEADER"]
 # Request header in which the page sends the SHA-256 of a request body. CloudFront signs
 # its requests to the function, and the signature covers the body only through this
 # header.

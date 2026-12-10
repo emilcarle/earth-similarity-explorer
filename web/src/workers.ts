@@ -1,22 +1,16 @@
-import type { SelectedPixels, SelectionShape } from "./points";
+import type { SelectedPixels } from "./points";
 import type { ReleaseMetadata } from "./release";
 import type { Bounds } from "./scene";
+import type { Ring } from "./selection";
 import { MAX_WORKERS } from "./settings";
-import type { DecodedTile } from "./tiles";
+import type { DecodedTile, ScorePart } from "./tiles";
 
-// Decoding a code tile, drawing its selection mask and finding its selected pixels take
-// tens of milliseconds each, which would make the page stutter on its main thread. A small
-// pool of workers (browser threads without access to the page) does them instead, several
-// tiles at once.
-
-/** The tasks a worker carries out, each with what it is given and what it returns. */
 export type WorkerTasks = {
   decodeTile: { input: { png: ArrayBuffer }; output: DecodedTile };
   selectPixels: {
     input: {
       png: ArrayBuffer;
-      shape: SelectionShape;
-      marks: SelectionShape | null;
+      view: Ring;
       bounds: Bounds;
       metadata: ReleaseMetadata;
     };
@@ -26,7 +20,8 @@ export type WorkerTasks = {
     input: {
       png: ArrayBuffer;
       area: Uint8Array;
-      shape: SelectionShape;
+      rings: Ring[];
+      classes: ScorePart[];
       bounds: Bounds;
       metadata: ReleaseMetadata;
     };
@@ -34,7 +29,6 @@ export type WorkerTasks = {
   };
 };
 
-/** A task sent to a worker, numbered so its answer finds its way back. */
 export type WorkerRequest = {
   [Task in keyof WorkerTasks]: {
     id: number;
@@ -43,14 +37,11 @@ export type WorkerRequest = {
   };
 }[keyof WorkerTasks];
 
-/** A worker's answer to a task, its output or the error it raised. */
 export type WorkerResponse = { id: number; output?: unknown; error?: string };
 
-/** A worker of the pool and the number of its tasks not yet answered. */
 type PoolWorker = { worker: Worker; busy: number };
 
 const pool: PoolWorker[] = [];
-// The tasks sent and not yet answered, by their number
 const waiting = new Map<
   number,
   {
@@ -61,14 +52,12 @@ const waiting = new Map<
 >();
 let nextId = 0;
 
-/** Return the worker with the fewest tasks, starting a new one while the pool has room and every worker is busy. */
 function getIdlestWorker(): PoolWorker {
   const idlest = pool.reduce<PoolWorker | null>(
     (best, candidate) =>
       best === null || candidate.busy < best.busy ? candidate : best,
     null,
   );
-  // One core stays with the page itself
   const poolSize = Math.min(
     MAX_WORKERS,
     Math.max(navigator.hardwareConcurrency - 1, 1),
@@ -82,7 +71,6 @@ function getIdlestWorker(): PoolWorker {
     }),
     busy: 0,
   };
-  // Hand each answer to the task that waits for it
   poolWorker.worker.addEventListener(
     "message",
     (event: MessageEvent<WorkerResponse>) => {
@@ -104,7 +92,6 @@ function getIdlestWorker(): PoolWorker {
   return poolWorker;
 }
 
-/** Carry out a task in a worker. The buffers in transfer move to the worker instead of being copied, and can't be used here afterwards. */
 export function runInWorker<Task extends keyof WorkerTasks>(
   task: Task,
   input: WorkerTasks[Task]["input"],

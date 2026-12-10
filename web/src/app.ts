@@ -1,0 +1,237 @@
+import type { OrbitViewState, Viewport } from "@deck.gl/core";
+import type { Device, Texture } from "@luma.gl/core";
+import type {
+  ClassScores,
+  CloudResult,
+  PixelClass,
+  Scores,
+  SliderTable,
+} from "./api";
+import type { TileCache } from "./cache";
+import type { ImageryTile, Projection } from "./imagery";
+import type { CloudPoints } from "./points";
+import type { LabelClass, ReleaseLabels, ReleaseMetadata } from "./release";
+import type { Bounds, CloudData, Place, Scene } from "./scene";
+import type { Ring, SelectionPolygons } from "./selection";
+import type { Overlay } from "./settings";
+import type { CodeTile } from "./tiles";
+
+export type Tool = "inspect" | "polygon";
+export type ViewMode = "map" | "cloud";
+
+export type Search = {
+  stage1Texture: Texture;
+  stage2Texture: Texture;
+  scores: Scores;
+  table: SliderTable;
+  query: number[];
+};
+
+export type PreviousSearch = {
+  stage1Texture: Texture;
+  stage2Texture: Texture;
+  threshold: number;
+  ramp: [number, number];
+};
+
+export type SelectedClass = {
+  key: string;
+  scores: ClassScores;
+};
+
+export type SelectionMask = {
+  tile: CodeTile;
+  bounds: Bounds;
+  texture: Texture | null;
+  readyAt: number;
+  requested: number;
+  drawn: number;
+};
+
+export type Cloud = {
+  data: CloudData;
+  points: CloudPoints;
+  pixelSize: number;
+  view: SelectionPolygons;
+  query: number[] | null;
+  positions: CloudResult | null;
+  positionTexture: Texture | null;
+  selectionBits: Uint16Array;
+  selected: Float32Array;
+  winners: Uint8Array;
+  classColors: Uint8Array;
+  classPlaces: { key: string; places: Place[] } | null;
+};
+
+export type Transition = {
+  kind: "toCloud" | "reverse" | "return" | "replace";
+  start: number;
+  cameraStart: number;
+  cameraDuration: number;
+  fromCamera: OrbitViewState;
+  toCamera: OrbitViewState;
+  burstStart: number | null;
+  settleStart: number | null;
+  settleDuration: number;
+  startCloud: boolean;
+  endCloud: boolean;
+  startTexture: Texture | null;
+  endTexture: Texture | null;
+  startCentre: Place;
+  endCentre: Place;
+  seed: [number, number, number, number];
+  swipe: [number, number, number];
+};
+
+export type Flight = {
+  from: OrbitViewState;
+  to: OrbitViewState;
+  start: number;
+  duration: number;
+};
+
+export type Inspection = {
+  place: Place;
+  similarity: number | null;
+  classes: PixelClass[] | null;
+};
+
+export type MapState = {
+  level: number;
+  neededCodeTiles: [number, number][];
+  emptyTiles: [number, number][];
+  imageryZoom: number;
+  neededImageryTiles: [number, number][];
+  view: Bounds;
+  viewport: Viewport | null;
+  loadTimer: number | undefined;
+  revealTimer: number | undefined;
+  fadesUntil: number;
+  waitingTiles: Set<CodeTile | ImageryTile>;
+  viewShown: boolean;
+};
+
+export type Gpu = {
+  device: Device;
+  neutralStage1: Texture;
+  neutralStage2: Texture;
+  emptyMask: Texture;
+  emptyPositions: Texture;
+};
+
+export type App = {
+  metadata: ReleaseMetadata;
+  labels: ReleaseLabels;
+  classesByKey: Map<string, LabelClass>;
+  setNames: Map<string, string>;
+  projection: Projection;
+  rasterBounds: Bounds;
+  coarsestLevel: number;
+  releaseTiles: Set<string>;
+  backdropZoom: number;
+  backdropTiles: [number, number][];
+  cloudHalfWidth: number;
+  scene: Scene;
+  gpu: Gpu | null;
+  codeTiles: TileCache<CodeTile>;
+  imageryTiles: TileCache<ImageryTile>;
+  map: MapState;
+  overlay: Overlay;
+  mapOverlay: Overlay;
+  view: ViewMode;
+  tool: Tool;
+  polygons: Ring[];
+  classes: SelectedClass[];
+  activeClasses: Set<string>;
+  draft: Ring | null;
+  pointer: [number, number] | null;
+  pointerScreen: [number, number] | null;
+  press: { screen: [number, number]; point: [number, number] } | null;
+  masks: Map<string, SelectionMask>;
+  latestMask: number;
+  search: Search | null;
+  previous: PreviousSearch | null;
+  fadeStart: number;
+  latestSearch: number;
+  loading: "search" | "cloud" | null;
+  sliderPosition: number;
+  cloud: Cloud | null;
+  transition: Transition | null;
+  pendingView: ViewMode | null;
+  mapCamera: OrbitViewState | null;
+  latestCloud: number;
+  preparedPoints: { key: string; points: Promise<CloudPoints> } | null;
+  hoveredPoint: number;
+  hoveredClass: string | null;
+  flight: Flight | null;
+  inspection: Inspection | null;
+  latestInspection: number;
+  retired: Texture[];
+  frame: number;
+  onFrame: () => void;
+  draw: () => void;
+  onChange: () => void;
+  onError: (error: unknown) => void;
+};
+
+export function clock(): number {
+  return performance.now() / 1000;
+}
+
+export function easeInOut(t: number): number {
+  return t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2;
+}
+
+export function clamp01(t: number): number {
+  return Math.min(Math.max(t, 0), 1);
+}
+
+export function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = clamp01((x - edge0) / (edge1 - edge0));
+  return t * t * (3 - 2 * t);
+}
+
+export function animate(app: App): void {
+  if (app.frame === 0) {
+    app.frame = requestAnimationFrame(() => {
+      app.frame = 0;
+      app.onFrame();
+    });
+  }
+}
+
+export function retire(app: App, texture: Texture | null | undefined): void {
+  if (texture) {
+    app.retired.push(texture);
+    animate(app);
+  }
+}
+
+export function hasSelection(app: App): boolean {
+  return app.polygons.length > 0 || app.classes.length > 0;
+}
+
+export function isSettledCloud(app: App): boolean {
+  return app.cloud !== null && app.transition === null;
+}
+
+export function isOnMap(app: App): boolean {
+  return app.cloud === null && app.transition === null;
+}
+
+export function flyTo(app: App, to: OrbitViewState, duration: number): void {
+  app.flight = { from: app.scene.getCamera(), to, start: clock(), duration };
+  animate(app);
+}
+
+export function getLabelClass(app: App, key: string): LabelClass {
+  const labelClass = app.classesByKey.get(key);
+  if (!labelClass) {
+    throw new Error(key);
+  }
+  return labelClass;
+}
+
+export function getSetName(app: App, labelClass: LabelClass): string {
+  return app.setNames.get(labelClass.label_set) ?? labelClass.label_set;
+}

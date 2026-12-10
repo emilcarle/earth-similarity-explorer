@@ -12,12 +12,14 @@ Terms:
         pixels once the query's direction is removed. Without a query, the three are the
         largest principal axes. Each pixel enters as its unit approximation.
     cloud radius: The CLOUD_RADIUS_PERCENTILE percentile of the selected pixels'
-        distances from the cloud's centre along some axes, so nearly all of them lie
-        within ±1 radius. The principal axes share one radius. A query's axis has a
-        radius of its own, since the pixels vary little along it.
-    cloud position: A code's coordinates along the three cloud axes, each divided by
-        its axis's radius. A pixel's place in the cloud is its inverse length times the
+        distances from the cloud's centre along the three cloud axes, so nearly all of
+        them lie within ±1 radius. The three axes share it.
+    cloud position: A code's coordinates along the three cloud axes, divided by the
+        cloud radius. A pixel's place in the cloud is its inverse length times the
         sum of its two codes' positions, minus the centre's position.
+    cloud class: A class that labels a cloud, since it is the most probable class of
+        many of the cloud's pixels. Its label sits where the class's mean falls in the
+        cloud.
 
 Terms of the codebook are defined in pipeline.codebook, those of the release in shared
 and those of the selection in api.selection.
@@ -28,9 +30,11 @@ from dataclasses import dataclass
 import numpy as np
 
 from earth_similarity_explorer.settings import (
-    CLOUD_FIT_SAMPLE_SIZE,
-    CLOUD_FIT_SEED,
+    CLOUD_CLASS_COUNT,
+    CLOUD_CLASS_MIN_DISTANCE,
     CLOUD_RADIUS_PERCENTILE,
+    CLOUD_SAMPLE_SEED,
+    CLOUD_SAMPLE_SIZE,
     POSITION_DTYPE,
 )
 
@@ -65,13 +69,11 @@ class PCA:
         axes: The cloud axes as unit vectors in rows (float64 array, 3 × 64).
         explained_variance: Share of the total variance along each axis (float64 array,
             3).
-        has_query_axis: Whether the first axis is a query.
     """
 
     mean: np.ndarray
     axes: np.ndarray
     explained_variance: np.ndarray
-    has_query_axis: bool
 
 
 @dataclass(frozen=True)
@@ -81,14 +83,14 @@ class CloudPositions:
     Attributes:
         code_positions: Cloud position of every stage-1 code and then of every stage-2
             code (float array of POSITION_DTYPE, (K1 + K2) × 3).
-        centre: The cloud's centre along each axis divided by the axis's radius
+        centre: The cloud's centre along each axis divided by the cloud radius
             (float64 array, 3).
-        radii: Radius of each axis (float64 array, 3).
+        radius: The cloud radius.
     """
 
     code_positions: np.ndarray
     centre: np.ndarray
-    radii: np.ndarray
+    radius: float
 
 
 # CODE PAIRS
@@ -130,6 +132,40 @@ def count_code_pairs(
         stage2_codes=pair_ids % stage2_count,
         inverse_lengths=inverse_lengths[first_row_of_pair],
         pixel_counts=pair_pixel_counts.astype(dtype=np.int64),
+    )
+
+
+def draw_pixel_sample(pairs: CodePairs) -> CodePairs:
+    """Draw a sample of a selection's pixels, or keep them all if there are few.
+
+    A selection of more than CLOUD_SAMPLE_SIZE pixels gives a sample of that many pixels
+    drawn with a fixed seed. Each drawn pair then counts by its number of draws.
+
+    Args:
+        pairs: The selection's code pairs and their pixel counts (CodePairs).
+
+    Returns:
+        The sampled code pairs and their pixel counts (CodePairs).
+    """
+    # Keep every pair when the selection has at most CLOUD_SAMPLE_SIZE pixels
+    if pairs.pixel_counts.sum() <= CLOUD_SAMPLE_SIZE:
+        return pairs
+    # Otherwise draw CLOUD_SAMPLE_SIZE pixels (fixed seed, so the same selection always
+    # gets the same sample) and count each drawn pair by its draws
+    # Drawing pairs by their pixels keeps the weight of the few pairs that hold most
+    # pixels of a uniform cover like water, which a draw of pairs would miss by chance
+    rng: np.random.Generator = np.random.default_rng(seed=CLOUD_SAMPLE_SEED)
+    drawn_pairs: np.ndarray = rng.choice(
+        a=len(pairs.pixel_counts),
+        size=CLOUD_SAMPLE_SIZE,
+        p=pairs.pixel_counts / pairs.pixel_counts.sum(),
+    )
+    sample, draws = np.unique(ar=drawn_pairs, return_counts=True)
+    return CodePairs(
+        stage1_codes=pairs.stage1_codes[sample],
+        stage2_codes=pairs.stage2_codes[sample],
+        inverse_lengths=pairs.inverse_lengths[sample],
+        pixel_counts=draws,
     )
 
 
@@ -206,10 +242,8 @@ def fit_pca(
 ) -> PCA:
     """Fit the cloud axes and the cloud's centre to a selection's code pairs.
 
-    Each code pair counts by its number of pixels. For a selection of more than
-    CLOUD_FIT_SAMPLE_SIZE pixels, the fit uses a random sample of that many pixels drawn
-    with a fixed seed. Each drawn pair then counts by its number of draws. The axes are
-    signed as get_cloud_axes describes.
+    The fit uses the pixel sample of draw_pixel_sample, in which each code pair counts
+    by its number of pixels. The axes are signed as get_cloud_axes describes.
 
     Args:
         stage1_means: Stage-1 means (float32 array, K1 × 64).
@@ -223,36 +257,19 @@ def fit_pca(
     Returns:
         The cloud axes, the cloud's centre and the explained variance (PCA).
     """
-    # Fit on every pair, weighted by its pixels, when the selection has at most
-    # CLOUD_FIT_SAMPLE_SIZE pixels
-    if pairs.pixel_counts.sum() <= CLOUD_FIT_SAMPLE_SIZE:
-        sample: np.ndarray = np.arange(len(pairs.pixel_counts))
-        weights: np.ndarray = pairs.pixel_counts
-    # Otherwise draw CLOUD_FIT_SAMPLE_SIZE pixels (fixed seed, so the same selection
-    # always gets the same axes) and weight each drawn pair by its draws
-    # Drawing pairs by their pixels keeps the weight of the few pairs that hold most
-    # pixels of a uniform cover like water, which a draw of pairs would miss by chance
-    else:
-        rng: np.random.Generator = np.random.default_rng(seed=CLOUD_FIT_SEED)
-        drawn_pairs: np.ndarray = rng.choice(
-            a=len(pairs.pixel_counts),
-            size=CLOUD_FIT_SAMPLE_SIZE,
-            p=pairs.pixel_counts / pairs.pixel_counts.sum(),
-        )
-        sample, weights = np.unique(ar=drawn_pairs, return_counts=True)
+    sample: CodePairs = draw_pixel_sample(pairs=pairs)
     # Build the unit approximations of the sampled pairs (inverse length times stage-1
     # mean plus stage-2 code, N × 64) only for the sample, since all pairs of the whole
     # area take 160 MB
-    vectors: np.ndarray = pairs.inverse_lengths[sample, np.newaxis] * (
-        stage1_means[pairs.stage1_codes[sample]]
-        + stage2_codes[pairs.stage2_codes[sample]]
+    vectors: np.ndarray = sample.inverse_lengths[:, np.newaxis] * (
+        stage1_means[sample.stage1_codes] + stage2_codes[sample.stage2_codes]
     )
     # Calculate the weighted mean (by pixel count) for each band (64)
     # The mean vector is the centre of the cloud
-    mean: np.ndarray = np.average(a=vectors, axis=0, weights=weights)
+    mean: np.ndarray = np.average(a=vectors, axis=0, weights=sample.pixel_counts)
     # Calculate the weighted covariance (by pixel count) between the bands (64 × 64)
     covariance: np.ndarray = np.cov(
-        m=vectors, rowvar=False, aweights=weights, bias=True
+        m=vectors, rowvar=False, aweights=sample.pixel_counts, bias=True
     )
     # Find the cloud axes, the query first if there is one
     axes, explained_variance = get_cloud_axes(
@@ -262,7 +279,6 @@ def fit_pca(
         mean=mean,
         axes=axes,
         explained_variance=explained_variance,
-        has_query_axis=query is not None,
     )
 
 
@@ -279,7 +295,7 @@ def get_cloud_positions(
         pairs: The selection's code pairs and their pixel counts (CodePairs).
 
     Returns:
-        The codes' positions, the centre and the radii (CloudPositions).
+        The codes' positions, the centre and the cloud radius (CloudPositions).
     """
     # Measure every stage-1 mean and every stage-2 code along each axis
     # ((K1 + K2) × 3)
@@ -304,29 +320,70 @@ def get_cloud_positions(
     pixel_distances: np.ndarray = np.repeat(
         a=np.abs(pair_coordinates), repeats=pairs.pixel_counts, axis=0
     )
-    # Calculate the radius of the principal axes as the CLOUD_RADIUS_PERCENTILE of the
-    # pixels' distances along them
-    # One radius for these axes keeps the cloud's proportions, and a percentile keeps a
-    # few outliers from squeezing the rest of the cloud together
-    first_principal_axis: int = 1 if pca.has_query_axis else 0
-    principal_radius: float = float(
-        np.percentile(
-            a=pixel_distances[:, first_principal_axis:], q=CLOUD_RADIUS_PERCENTILE
-        )
-    )
-    # Give a query's axis a radius of its own, since the pixels vary so little along it
-    # that it would look flat
-    first_radius: float = (
-        float(np.percentile(a=pixel_distances[:, 0], q=CLOUD_RADIUS_PERCENTILE))
-        if pca.has_query_axis
-        else principal_radius
-    )
-    radii: np.ndarray = np.array(
-        object=[first_radius, principal_radius, principal_radius]
-    )
-    # Divide the codes and the centre by each axis's radius
+    # Calculate the radius as the CLOUD_RADIUS_PERCENTILE of the pixels' distances
+    # along all three axes
+    # One radius for all axes keeps the cloud's proportions, so a query's axis shows
+    # how little the pixels vary in similarity, and a percentile keeps a few outliers
+    # from squeezing the rest of the cloud together
+    radius: float = float(np.percentile(a=pixel_distances, q=CLOUD_RADIUS_PERCENTILE))
+    # Divide the codes and the centre by the radius
     return CloudPositions(
-        code_positions=(code_coordinates / radii).astype(dtype=POSITION_DTYPE),
-        centre=centre / radii,
-        radii=radii,
+        code_positions=(code_coordinates / radius).astype(dtype=POSITION_DTYPE),
+        centre=centre / radius,
+        radius=radius,
     )
+
+
+# CLASSES
+def choose_cloud_classes(
+    class_shares: np.ndarray, class_positions: np.ndarray
+) -> list[int]:
+    """Choose the cloud classes, the class with the largest share first.
+
+    A class is left out when it lies closer than CLOUD_CLASS_MIN_DISTANCE to a chosen
+    class, so that the labels of two classes don't cover each other. A cloud has at
+    most CLOUD_CLASS_COUNT cloud classes, and each is the most probable class of some
+    pixels.
+
+    Args:
+        class_shares: Share of the cloud's pixels whose most probable class is each
+            class (float64 array, classes).
+        class_positions: Place of each class in the cloud (float64 array, classes × 3).
+
+    Returns:
+        Position of each cloud class in class_shares (list of int, cloud classes).
+    """
+    chosen: list[int] = []
+    # Go through the classes by share, the largest first (the lower position first
+    # among equal shares)
+    for candidate in np.argsort(a=-class_shares, kind="stable"):
+        # Stop at the cap or at the first class that no pixel favours
+        if len(chosen) == CLOUD_CLASS_COUNT or class_shares[candidate] == 0:
+            break
+        # Calculate the distance from the class to each chosen class (chosen classes)
+        distances: np.ndarray = np.linalg.norm(
+            class_positions[chosen] - class_positions[candidate], axis=1
+        )
+        # Keep the class when no chosen class lies too close to it
+        if np.all(distances >= CLOUD_CLASS_MIN_DISTANCE):
+            chosen.append(int(candidate))
+    return chosen
+
+
+def get_class_positions(
+    class_means: np.ndarray, pca: PCA, cloud_positions: CloudPositions
+) -> np.ndarray:
+    """Place each class's mean in a cloud as the page places a pixel.
+
+    Args:
+        class_means: Mean of each class's unit approximations (float64 array,
+            classes × 64).
+        pca: The cloud's axes (PCA).
+        cloud_positions: The cloud's radius and centre (CloudPositions).
+
+    Returns:
+        Place of each class in the cloud (float64 array, classes × 3).
+    """
+    # Measure each mean along the cloud axes, divide by the radius and subtract the
+    # centre (classes × 3)
+    return (class_means @ pca.axes.T) / cloud_positions.radius - cloud_positions.centre
