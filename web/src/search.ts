@@ -68,7 +68,6 @@ function showScores(app: App, result: SearchResult): void {
     table: result.table,
     query: result.query,
     parts: result.parts,
-    alpha: result.alpha,
   };
   app.onChange();
   animate(app);

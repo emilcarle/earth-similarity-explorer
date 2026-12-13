@@ -5,7 +5,6 @@ import {
   CLOUD_CENTRE_HEADER,
   CLOUD_EXPLAINED_VARIANCE_HEADER,
   CLOUD_SIMILARITY_UNIT_HEADER,
-  SELECTION_ALPHA_HEADER,
   SELECTION_PARTS_HEADER,
   SLIDER_MARKS_HEADER,
   SLIDER_POSITIONS,
@@ -58,12 +57,11 @@ test.each([
   },
 );
 
-test("a search response names each part's pixels and weight by kind, and the signature's alpha", async () => {
+test("a search response names each part's pixels and weight by kind", async () => {
   const response = new Response(buildBody(), {
     headers: {
       [SELECTION_PARTS_HEADER]:
         '{"cells":[{"pixels":1,"weight":0.5}],"polygons":[],"similar":[],"classes":[{"pixels":800,"weight":0.5}]}',
-      [SELECTION_ALPHA_HEADER]: "0.09486832980505139",
     },
   });
 
@@ -72,7 +70,6 @@ test("a search response names each part's pixels and weight by kind, and the sig
   expect(result.parts.cells).toEqual([{ pixels: 1, weight: 0.5 }]);
   expect(result.parts.polygons).toEqual([]);
   expect(result.parts.classes).toEqual([{ pixels: 800, weight: 0.5 }]);
-  expect(result.alpha).toBe(0.09486832980505139);
 });
 
 test.each([

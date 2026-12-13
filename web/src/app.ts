@@ -27,7 +27,6 @@ export type Search = {
   table: SliderTable;
   query: number[];
   parts: SelectionParts;
-  alpha: number;
 };
 
 export type PreviousSearch = {
@@ -136,7 +135,6 @@ export type Inspection = {
   screen: [number, number] | null;
   similarity: number | null;
   signature: number[] | null;
-  alpha: number | null;
   // The pixel's class similarities, or the share of a part's pixels per class
   classes: ClassValue[] | null;
   loaded: boolean;

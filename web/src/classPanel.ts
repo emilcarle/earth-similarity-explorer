@@ -91,14 +91,16 @@ export function initClassPanel(app: App, handlers: ClassPanelHandlers): void {
       open.type = "button";
       open.append(
         createElement("span", "chevron"),
-        createElement("span", "set-name", set.name),
+        createElement("span", "set-name mono", set.name),
         createElement("span", "set-count mono"),
       );
       open.addEventListener("click", () =>
         openClassSet(openSet === set.id ? null : set.id),
       );
-      const toggle = createElement("button", "set-toggle mono");
+      // A swatch that is empty, half lit or lit as none, some or all classes are active
+      const toggle = createElement("button", "set-toggle small-button");
       toggle.type = "button";
+      toggle.append(createElement("span", "set-swatch"));
       toggle.dataset.set = set.id;
       toggle.addEventListener("click", () => handlers.onToggleSet(set.id));
       head.append(open, toggle);
@@ -160,10 +162,13 @@ export function showClassPanel(app: App): void {
     if (count) {
       count.textContent = groupCount(activeCount, keys.length);
     }
-    const toggle = set.querySelector(".set-toggle");
+    set.dataset.active =
+      activeCount === 0 ? "none" : activeCount === keys.length ? "all" : "some";
+    const toggle = set.querySelector<HTMLElement>(".set-toggle");
     if (toggle) {
-      toggle.textContent =
-        activeCount === keys.length ? TEXT.setNone : TEXT.setAll;
+      const label = activeCount === keys.length ? TEXT.setNone : TEXT.setAll;
+      toggle.title = label;
+      toggle.setAttribute("aria-label", label);
     }
   }
 }

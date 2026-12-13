@@ -19,15 +19,8 @@ import {
   SELECTION_MAX_CLASSES,
   SELECTION_MAX_POLYGONS,
 } from "./settings";
-import { buildAlphaScale, drawSignature } from "./signature";
-import {
-  formatAlpha,
-  formatPercent,
-  groupCount,
-  pixelCount,
-  polygonName,
-  TEXT,
-} from "./text";
+import { drawSignature } from "./signature";
+import { groupCount, partWeight, pixelCount, polygonName, TEXT } from "./text";
 
 export type SignatureHandlers = {
   onZoomPolygon: (index: number) => void;
@@ -54,7 +47,7 @@ const REMOVE_ICON =
   '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17" /></svg>';
 const INSPECT_ICON =
   '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="5.5" /><path d="M15 15l4.5 4.5" /></svg>';
-const PREVIEW_SIZE: [number, number] = [96, 22];
+const PREVIEW_SIZE: [number, number] = [116, 24];
 const CHART_SIZE: [number, number] = [380, 64];
 
 let shownPreview = "";
@@ -107,16 +100,10 @@ function buildItem(item: Item, handlers: SignatureHandlers): HTMLElement {
   scrollOnHover(row, text);
   zoom.append(names);
   zoom.addEventListener("click", item.onZoom);
-  const weight = createElement("span", "item-weight mono");
-  const bar = createElement("span", "weight-bar");
-  bar.style.setProperty("--weight", String(item.weight?.weight ?? 0));
-  weight.append(
-    bar,
-    createElement(
-      "span",
-      "",
-      item.weight ? formatPercent(item.weight.weight * 100, 0) : "…",
-    ),
+  const weight = createElement(
+    "span",
+    "item-weight mono",
+    item.weight ? partWeight(item.weight.weight) : "…",
   );
   const inspect = buildIconButton(
     "item-inspect small-button",
@@ -228,27 +215,29 @@ function listGroups(app: App, handlers: SignatureHandlers): HTMLElement[] {
   return groups;
 }
 
-/** Show the signature on the toolbar's button: its line and its alpha. */
+/** Draw the search's signature on the toolbar's button and in the panel. */
 function showPreview(app: App): void {
-  const { search } = app;
-  const key = JSON.stringify([search?.query ?? null, search?.alpha ?? null]);
+  const query = app.search?.query ?? null;
+  const key = JSON.stringify(query);
   if (key === shownPreview) {
     return;
   }
   shownPreview = key;
   getElement("signature-preview").replaceChildren(
-    drawSignature(search?.query ?? null, ...PREVIEW_SIZE),
+    drawSignature(query, ...PREVIEW_SIZE),
   );
-  getElement("signature-alpha").textContent = search
-    ? formatAlpha(search.alpha)
-    : "";
   getElement("signature-chart").replaceChildren(
-    drawSignature(search?.query ?? null, ...CHART_SIZE),
-    buildAlphaScale(search?.alpha ?? null, app.metadata, [
-      TEXT.alphaClass,
-      TEXT.alphaPlace,
-    ]),
+    drawSignature(query, ...CHART_SIZE),
   );
+}
+
+/** Centre the panel over the button, within the toolbar's left and right ends. */
+function placePanel(panel: HTMLElement, button: HTMLElement): void {
+  const toolbar = getElement("dock").getBoundingClientRect();
+  const box = button.getBoundingClientRect();
+  const width = panel.getBoundingClientRect().width;
+  const centred = box.left + box.width / 2 - width / 2;
+  panel.style.left = `${Math.min(Math.max(centred, toolbar.left), toolbar.right - width)}px`;
 }
 
 export function initSignaturePanel(): void {
@@ -257,9 +246,10 @@ export function initSignaturePanel(): void {
   button.addEventListener("click", () => {
     const opening =
       panel.hidden !== false || panel.classList.contains("leaving");
-    // Line the panel up with the button's left edge
-    panel.style.left = `${button.getBoundingClientRect().left}px`;
     showPanel(panel, opening);
+    if (opening) {
+      placePanel(panel, button);
+    }
     button.setAttribute("aria-expanded", String(opening));
     button.setAttribute("aria-pressed", String(opening));
   });

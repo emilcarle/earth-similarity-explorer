@@ -17,7 +17,6 @@ export const SELECTION_MAX_CELLS = sharedSettings.SELECTION_MAX_CELLS;
 export const SLIDER_STEPS = sharedSettings.SLIDER_STEPS;
 export const SELECTION_LEVEL_HEADER = sharedSettings.SELECTION_LEVEL_HEADER;
 export const SELECTION_PARTS_HEADER = sharedSettings.SELECTION_PARTS_HEADER;
-export const SELECTION_ALPHA_HEADER = sharedSettings.SELECTION_ALPHA_HEADER;
 export const SLIDER_MARKS_HEADER = sharedSettings.SLIDER_MARKS_HEADER;
 export const QUERY_HEADER = sharedSettings.QUERY_HEADER;
 export const CLASS_THRESHOLD_HEADER = sharedSettings.CLASS_THRESHOLD_HEADER;

@@ -1,4 +1,4 @@
-import { type App, animate, isOnMap, type Tool } from "./app";
+import { type App, animate, isOnMap, isSettledCloud, type Tool } from "./app";
 import { collapseClassSets } from "./classPanel";
 import { findPointCell } from "./cloudView";
 import { showRipple } from "./feedback";
@@ -23,6 +23,8 @@ function dismissTooltip(app: App): void {
 }
 
 let lastControls = "";
+// Where a press on the cloud began, to tell a click from a turn of the cloud
+let cloudPress: [number, number] | null = null;
 
 export function applyControls(app: App): void {
   const replacing = app.transition?.kind === "replace";
@@ -72,11 +74,11 @@ export function createPointerHandlers(app: App): PointerHandlers {
       if (!app.cloud || app.transition) {
         return;
       }
-      collapseClassSets();
+      // A click beside the points is handled at once on pointerup
       if (info.layer?.id !== "cloud" || info.index < 0) {
-        dismissTooltip(app);
         return;
       }
+      collapseClassSets();
       if (app.tool === "pixel") {
         const cell = findPointCell(app, info.index);
         if (cell) {
@@ -108,7 +110,11 @@ function toMap(app: App, x: number, y: number): [number, number] | null {
 export function initPointer(app: App): void {
   const canvas = () => app.scene.deck.getCanvas();
   window.addEventListener("pointerdown", (event) => {
-    if (event.target !== canvas() || event.button !== 0 || !isOnMap(app)) {
+    if (event.target !== canvas() || event.button !== 0) {
+      return;
+    }
+    cloudPress = isSettledCloud(app) ? [event.clientX, event.clientY] : null;
+    if (!isOnMap(app)) {
       return;
     }
     const point = toMap(app, event.clientX, event.clientY);
@@ -126,6 +132,20 @@ export function initPointer(app: App): void {
     }
   });
   window.addEventListener("pointerup", (event) => {
+    // A click on the cloud beside its points and labels closes the tooltip at once
+    const cloudClick = cloudPress;
+    cloudPress = null;
+    if (
+      cloudClick &&
+      isSettledCloud(app) &&
+      app.hoveredPoint < 0 &&
+      !app.hoveredClass &&
+      Math.hypot(event.clientX - cloudClick[0], event.clientY - cloudClick[1]) <
+        CLICK_MAX_MOVE_PX
+    ) {
+      collapseClassSets();
+      dismissTooltip(app);
+    }
     const ended = app.press;
     app.press = null;
     if (

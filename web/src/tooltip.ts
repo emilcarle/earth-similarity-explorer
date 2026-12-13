@@ -11,7 +11,6 @@ import { TOOLTIP_GROW_MS } from "./settings";
 import { drawSignature } from "./signature";
 import {
   classFacts,
-  formatAlpha,
   formatPercent,
   partFacts,
   polygonName,
@@ -123,18 +122,20 @@ function replaceContent(body: HTMLElement, children: HTMLElement[]): void {
 export function showTooltip(app: App): void {
   const panel = getElement("tooltip");
   const { inspection } = app;
-  showPanel(panel, inspection !== null);
+  // A closed tooltip vanishes at once, without fading out
   if (!inspection) {
+    panel.hidden = true;
+    panel.classList.remove("leaving");
     shownTooltip = "";
     return;
   }
+  showPanel(panel, true);
   const [setName, title] = getTitle(app, inspection);
   const facts = getFacts(app, inspection);
   const classes = listTooltipClasses(app);
   const key = JSON.stringify([
     app.latestInspection,
     inspection.signature,
-    inspection.alpha,
     inspection.loaded,
     title,
     facts,
@@ -151,14 +152,7 @@ export function showTooltip(app: App): void {
   }
   shownTooltip = key;
   const signature = createElement("div", "tooltip-signature");
-  signature.append(
-    drawSignature(inspection.signature, ...LINE_SIZE),
-    createElement(
-      "span",
-      "tooltip-alpha mono",
-      inspection.alpha === null ? "" : formatAlpha(inspection.alpha),
-    ),
-  );
+  signature.append(drawSignature(inspection.signature, ...LINE_SIZE));
   const head = createElement("div", "tooltip-head");
   if (setName) {
     head.append(createElement("span", "label-set", setName));

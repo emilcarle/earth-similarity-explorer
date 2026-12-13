@@ -31,16 +31,11 @@ export type TooltipAnchor =
   | { place: Place; screen?: never }
   | { screen: [number, number]; place?: never };
 
-type PartSignature = { signature: number[]; alpha: number };
-
 // The signature of each polygon or set of clicked pixels searched on its own, by its body
-const partSignatures = new Map<string, Promise<PartSignature>>();
+const partSignatures = new Map<string, Promise<number[]>>();
 
 /** Search a polygon or the clicked pixels on their own, once, for their signature. */
-function loadPartSignature(
-  app: App,
-  target: InspectTarget,
-): Promise<PartSignature> {
+function loadPartSignature(app: App, target: InspectTarget): Promise<number[]> {
   const polygons =
     target.kind === "polygon"
       ? buildSelectionPolygons([app.polygons[target.index]], app.metadata)
@@ -64,7 +59,7 @@ function loadPartSignature(
     cells,
     [],
     app.metadata,
-  ).then(({ query, alpha }) => ({ signature: query, alpha }));
+  ).then(({ query }) => query);
   // Forget a failed search, so the next inspection tries again
   load.catch(() => partSignatures.delete(key));
   partSignatures.set(key, load);
@@ -85,7 +80,6 @@ function openInspection(
     screen: anchor.screen ?? null,
     similarity: null,
     signature: null,
-    alpha: null,
     classes: null,
     loaded: false,
     ...known,
@@ -154,7 +148,6 @@ function inspectPixel(
     { place },
     {
       similarity: getPixelSimilarity(app, id, inverseLengthByte),
-      alpha: app.metadata.ground_signature_alpha,
     },
   );
   fillInspection(
@@ -185,7 +178,6 @@ export function inspectPart(
     const selected = app.classes.find(({ key }) => key === target.key);
     openInspection(app, target, anchor, {
       signature: selected?.scores.signature ?? null,
-      alpha: app.metadata.class_signature_alpha,
       classes: [],
       loaded: true,
     });
@@ -199,11 +191,7 @@ export function inspectPart(
     Promise.all([
       loadPartSignature(app, target),
       findClassMakeup(app, ring),
-    ]).then(([{ signature, alpha }, classes]) => ({
-      signature,
-      alpha,
-      classes,
-    })),
+    ]).then(([signature, classes]) => ({ signature, classes })),
   );
 }
 

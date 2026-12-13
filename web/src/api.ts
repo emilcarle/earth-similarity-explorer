@@ -11,7 +11,6 @@ import {
   CLOUD_SIMILARITY_UNIT_HEADER,
   PINNED_RELEASES,
   QUERY_HEADER,
-  SELECTION_ALPHA_HEADER,
   SELECTION_PARTS_HEADER,
   SLIDER_MARKS_HEADER,
   SLIDER_POSITIONS,
@@ -53,7 +52,6 @@ export type SearchResult = {
   table: SliderTable;
   query: number[];
   parts: SelectionParts;
-  alpha: number;
 };
 
 /** A clicked cell as the API takes it: pyramid level, column and row. */
@@ -190,7 +188,6 @@ export async function readSearchResult(
       classes: [],
       ...JSON.parse(response.headers.get(SELECTION_PARTS_HEADER) ?? "{}"),
     },
-    alpha: Number(response.headers.get(SELECTION_ALPHA_HEADER)),
   };
 }
 

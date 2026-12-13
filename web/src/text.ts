@@ -4,7 +4,7 @@ export const TEXT = {
   pageTitle: "Earth Similarity Explorer",
   title: "Earth Similarity Explorer",
   subtitle: "Upper Bavaria, 2024",
-  classesHeading: "Classes",
+  classesHeading: "Datasets and Classes",
   polygons: "Polygons",
   cells: "Pixels",
   classes: "Classes",
@@ -12,19 +12,16 @@ export const TEXT = {
   clearItem: "Remove",
   inspectItem: "Inspect",
   emptySelection:
-    "Nothing selected yet. Click pixels, draw polygons, or add classes from the Classes panel.",
-  signature: "Signature",
+    "Nothing selected yet. Click pixels, draw polygons, or add classes from the Datasets and Classes panel.",
+  signature: "Search signature",
   signatureTip: "Show the search signature",
   signatureHeading: "Search signature",
   signatureIntro:
     "The search ranks every pixel by this signature. Polygons, pixels and classes weigh the same, and so does each part of a kind.",
-  noSignature: "No signature yet",
-  alphaClass: "Class",
-  alphaPlace: "Place",
   addClass: "Add to selection",
   classAdded: "In the selection",
-  setAll: "All",
-  setNone: "None",
+  setAll: "Activate every class of this set",
+  setNone: "Deactivate every class of this set",
   classF1: "F1",
   viewToggle: "View",
   mapView: "Map View",
@@ -55,7 +52,7 @@ export const TEXT = {
     "Every 10 m pixel of Upper Bavaria carries 64 numbers that describe its surface through the year, from Google's AlphaEarth satellite embeddings of 2024. Click pixels, draw polygons, or add land cover and crop classes, and the map highlights similar places.",
     "A place is similar when it shares what sets your selection apart from Upper Bavaria as a whole. A difference counts more the less the area varies in it, so a trait that few places have weighs more than one that most places share. Pixels, polygons and classes weigh the same in the search, and so does each part of a kind. The Signature panel shows the search's signature, the direction in the 64 numbers that it ranks by, and the weight of each part.",
     "The slider sets the similarity threshold on a linear scale from 100 % (the area's most similar pixel) to 0 % (its least similar). Marks above it point out where the highlight best matches a land cover or crop class from the maps below, with its F1 score there (1 for a perfect match).",
-    "The overlays colour the map and the cloud alike: true colour, desaturated imagery, a similarity heatmap, each pixel's most probable class among the active classes, and how probable that class is (its association). Choose the active classes in the Classes tab. Inspect a pixel to see the classes it most likely belongs to.",
+    "The overlays colour the map and the cloud alike: true colour, desaturated imagery, a similarity heatmap, each pixel's most probable class among the active classes, and how probable that class is (its association). Choose the active classes in the Datasets and Classes panel. Inspect a pixel to see the classes it most likely belongs to.",
     "The Cloud places the pixels in view in three dimensions. With a selection, the first axis is each pixel's similarity, from 100 % on the left to 0 % on the right like the slider, and a plane marks the slider's threshold. The other axes are the directions in which the pixels differ most apart from their similarity (a principal component analysis), and without a selection all three are. Points close together in the cloud are often similar, but not always, since three directions keep only part of the 64 numbers.",
   ],
   aboutSources:
@@ -148,8 +145,8 @@ export function classFacts(f1: number, weight: number | null): string {
     : `F1 ${f1.toFixed(2)} · weight ${formatPercent(weight * 100, 0)}`;
 }
 
-export function formatAlpha(alpha: number): string {
-  return `α ${Number(alpha.toPrecision(2))}`;
+export function partWeight(weight: number): string {
+  return `${formatPercent(weight * 100, 0)} weight`;
 }
 
 export function tooltipSimilarity(percent: string): string {
