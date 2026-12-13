@@ -17,9 +17,8 @@ Terms:
     cloud position: A code's coordinates along the three cloud axes, divided by the
         cloud radius. A pixel's place in the cloud is its inverse length times the
         sum of its two codes' positions, minus the centre's position.
-    cloud class: A class that labels a cloud, since it is the most probable class of
-        many of the cloud's pixels. Its label sits where the class's mean falls in the
-        cloud.
+    cloud class: A class that is the most probable class of some of a cloud's pixels.
+        It lies where the class's mean falls in the cloud.
 
 Terms of the codebook are defined in pipeline.codebook, those of the release in shared
 and those of the selection in api.selection.
@@ -30,8 +29,6 @@ from dataclasses import dataclass
 import numpy as np
 
 from earth_similarity_explorer.settings import (
-    CLOUD_CLASS_COUNT,
-    CLOUD_CLASS_MIN_DISTANCE,
     CLOUD_RADIUS_PERCENTILE,
     CLOUD_SAMPLE_SEED,
     CLOUD_SAMPLE_SIZE,
@@ -335,41 +332,6 @@ def get_cloud_positions(
 
 
 # CLASSES
-def choose_cloud_classes(
-    class_shares: np.ndarray, class_positions: np.ndarray
-) -> list[int]:
-    """Choose the cloud classes, the class with the largest share first.
-
-    A class is left out when it lies closer than CLOUD_CLASS_MIN_DISTANCE to a chosen
-    class, so that the labels of two classes don't cover each other. A cloud has at
-    most CLOUD_CLASS_COUNT cloud classes, and each is the most probable class of some
-    pixels.
-
-    Args:
-        class_shares: Share of the cloud's pixels whose most probable class is each
-            class (float64 array, classes).
-        class_positions: Place of each class in the cloud (float64 array, classes × 3).
-
-    Returns:
-        Position of each cloud class in class_shares (list of int, cloud classes).
-    """
-    chosen: list[int] = []
-    # Go through the classes by share, the largest first (the lower position first
-    # among equal shares)
-    for candidate in np.argsort(a=-class_shares, kind="stable"):
-        # Stop at the cap or at the first class that no pixel favours
-        if len(chosen) == CLOUD_CLASS_COUNT or class_shares[candidate] == 0:
-            break
-        # Calculate the distance from the class to each chosen class (chosen classes)
-        distances: np.ndarray = np.linalg.norm(
-            class_positions[chosen] - class_positions[candidate], axis=1
-        )
-        # Keep the class when no chosen class lies too close to it
-        if np.all(distances >= CLOUD_CLASS_MIN_DISTANCE):
-            chosen.append(int(candidate))
-    return chosen
-
-
 def get_class_positions(
     class_means: np.ndarray, pca: PCA, cloud_positions: CloudPositions
 ) -> np.ndarray:

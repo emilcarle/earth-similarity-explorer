@@ -8,7 +8,6 @@ from earth_similarity_explorer.api.cloud import (
     PCA,
     CloudPositions,
     CodePairs,
-    choose_cloud_classes,
     count_code_pairs,
     fit_pca,
     get_class_positions,
@@ -304,35 +303,6 @@ def test_cloud_places_every_code_scaled_by_the_radius_with_stage1_codes_first() 
     assert cloud.code_positions.dtype == np.float32
     np.testing.assert_allclose(actual=cloud.code_positions, desired=expected, atol=1e-3)
     np.testing.assert_allclose(actual=cloud.centre, desired=[0.4, 0, 0], atol=1e-3)
-
-
-def test_cloud_classes_come_largest_first_apart_from_each_other_up_to_the_cap(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Cloud classes come largest first, keep their distance and stop at the cap."""
-    monkeypatch.setattr(target=cloud_module, name="CLOUD_CLASS_MIN_DISTANCE", value=0.1)
-    monkeypatch.setattr(target=cloud_module, name="CLOUD_CLASS_COUNT", value=3)
-
-    # Classes 0 and 1 lie 0.05 apart, and class 4 has no pixels
-    cloud_classes: list[int] = choose_cloud_classes(
-        class_shares=np.array(object=[0.4, 0.3, 0.2, 0.1, 0]),
-        class_positions=np.array(
-            object=[[0, 0, 0], [0.05, 0, 0], [0.5, 0, 0], [0, 0.5, 0], [0, 0, 0.5]]
-        ),
-    )
-
-    # Class 1 lies too close to class 0, so classes 2 and 3 fill the cap
-    assert cloud_classes == [0, 2, 3]
-
-
-def test_cloud_classes_skip_classes_that_no_pixel_favours() -> None:
-    """A class that is the most probable class of no pixel is no cloud class."""
-    cloud_classes: list[int] = choose_cloud_classes(
-        class_shares=np.array(object=[0.7, 0, 0.3]),
-        class_positions=np.array(object=[[0, 0, 0], [1, 0, 0], [0, 1, 0]]),
-    )
-
-    assert cloud_classes == [0, 2]
 
 
 def test_a_class_lies_where_a_pixel_at_its_mean_would_lie() -> None:

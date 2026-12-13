@@ -512,9 +512,12 @@ def test_cloud_places_a_selections_pixels_by_their_similarity_on_the_first_axis(
     )
 
     # Place each selected pixel as the page will, at its inverse length times the sum
-    # of its two codes' positions, minus the centre
+    # of its two codes' positions, minus the centre. The positions come first in the
+    # body, three values per code, and the cloud classes follow.
     positions: np.ndarray = np.frombuffer(
-        buffer=response.content, dtype=POSITION_DTYPE
+        buffer=response.content,
+        dtype=POSITION_DTYPE,
+        count=3 * (loaded.metadata.stage1_codes + loaded.metadata.stage2_codes),
     ).reshape(-1, 3)
     centre: np.ndarray = np.array(
         object=response.headers[CLOUD_CENTRE_HEADER].split(","), dtype=float

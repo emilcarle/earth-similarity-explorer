@@ -6,7 +6,6 @@ import {
   CLASS_SCALE_HEADER,
   CLASS_THRESHOLD_HEADER,
   CLOUD_CENTRE_HEADER,
-  CLOUD_CLASSES_HEADER,
   CLOUD_EXPLAINED_VARIANCE_HEADER,
   CLOUD_SIMILARITY_UNIT_HEADER,
   PINNED_RELEASES,
@@ -166,20 +165,21 @@ export async function readCloudResult(
   release: ReleaseMetadata,
 ): Promise<CloudResult> {
   const buffer = await response.arrayBuffer();
-  if (
-    buffer.byteLength !==
-    3 * 4 * (release.stage1_codes + release.stage2_codes)
-  ) {
+  // Three float32 values per code come first, then the cloud classes as JSON
+  const positionBytes = 3 * 4 * (release.stage1_codes + release.stage2_codes);
+  if (buffer.byteLength < positionBytes) {
     throw new Error(TEXT.cloudMismatch);
   }
   const [x, y, z] = readNumbers(response, CLOUD_CENTRE_HEADER);
   const similarityUnit = response.headers.get(CLOUD_SIMILARITY_UNIT_HEADER);
   return {
-    positions: new Float32Array(buffer),
+    positions: new Float32Array(buffer.slice(0, positionBytes)),
     centre: [x, y, z],
     explainedVariance: readNumbers(response, CLOUD_EXPLAINED_VARIANCE_HEADER),
     similarityUnit: similarityUnit === null ? null : Number(similarityUnit),
-    classes: JSON.parse(response.headers.get(CLOUD_CLASSES_HEADER) ?? "[]"),
+    classes: JSON.parse(
+      new TextDecoder().decode(new Uint8Array(buffer, positionBytes)),
+    ),
   };
 }
 
@@ -187,10 +187,9 @@ export async function fetchCloud(
   area: string,
   view: SelectionPolygons,
   query: number[] | null,
-  classes: string[],
   release: ReleaseMetadata,
 ): Promise<CloudResult> {
-  const response = await post(`/areas/${area}/cloud`, { view, query, classes });
+  const response = await post(`/areas/${area}/cloud`, { view, query });
   return readCloudResult(response, release);
 }
 

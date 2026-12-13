@@ -3,7 +3,6 @@ import { readCloudResult, readSearchResult } from "../src/api";
 import type { ReleaseMetadata } from "../src/release";
 import {
   CLOUD_CENTRE_HEADER,
-  CLOUD_CLASSES_HEADER,
   CLOUD_EXPLAINED_VARIANCE_HEADER,
   CLOUD_SIMILARITY_UNIT_HEADER,
   SLIDER_MARKS_HEADER,
@@ -65,15 +64,15 @@ test.each([
   async (_, unitHeader, similarityUnit) => {
     const positions = Float32Array.from({ length: 15 }, (_, i) => i / 4);
     const classes = [{ key: "set:1", share: 0.4, position: [0.1, -0.2, 0] }];
+    const body = new Blob([positions, JSON.stringify(classes)]);
     const headers: Record<string, string> = {
       [CLOUD_CENTRE_HEADER]: "0.25,-0.5,0",
       [CLOUD_EXPLAINED_VARIANCE_HEADER]: "0.2998,0.1355,0.0989",
-      [CLOUD_CLASSES_HEADER]: JSON.stringify(classes),
     };
     if (unitHeader !== null) {
       headers[CLOUD_SIMILARITY_UNIT_HEADER] = unitHeader;
     }
-    const response = new Response(positions, { headers });
+    const response = new Response(body, { headers });
 
     const result = await readCloudResult(response, release);
 

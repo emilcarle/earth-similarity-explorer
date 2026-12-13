@@ -229,7 +229,6 @@ function showCloud(app: App): void {
     AREA_ID,
     viewPolygons,
     query,
-    [...app.activeClasses],
     app.metadata,
   );
   const request = ++app.latestCloud;
@@ -471,7 +470,7 @@ export function refreshCloud(app: App): void {
   const request = ++app.latestCloud;
   app.loading = "cloud";
   app.onChange();
-  fetchCloud(AREA_ID, cloud.view, query, [...app.activeClasses], app.metadata)
+  fetchCloud(AREA_ID, cloud.view, query, app.metadata)
     .then((result) => {
       if (request !== app.latestCloud || app.cloud !== cloud) {
         return;

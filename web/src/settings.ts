@@ -23,7 +23,6 @@ export const CLOUD_EXPLAINED_VARIANCE_HEADER =
 export const CLOUD_CENTRE_HEADER = sharedSettings.CLOUD_CENTRE_HEADER;
 export const CLOUD_SIMILARITY_UNIT_HEADER =
   sharedSettings.CLOUD_SIMILARITY_UNIT_HEADER;
-export const CLOUD_CLASSES_HEADER = sharedSettings.CLOUD_CLASSES_HEADER;
 export const BODY_HASH_HEADER = sharedSettings.BODY_HASH_HEADER;
 export const PINNED_RELEASES: Record<string, string> =
   sharedSettings.PINNED_RELEASES;
