@@ -5,7 +5,6 @@ import {
   BODY_HASH_HEADER,
   CLASS_SCALE_HEADER,
   CLASS_SIGNATURE_HEADER,
-  CLASS_THRESHOLD_HEADER,
   CLOUD_CENTRE_HEADER,
   CLOUD_EXPLAINED_VARIANCE_HEADER,
   CLOUD_SIMILARITY_UNIT_HEADER,
@@ -75,7 +74,6 @@ export type CloudResult = {
 
 export type ClassScores = {
   scores: Scores;
-  threshold: number;
   scale: number;
   signature: number[] | null;
 };
@@ -250,7 +248,6 @@ export async function fetchClassScores(
   );
   return {
     scores: readScores(await response.arrayBuffer(), release),
-    threshold: Number(response.headers.get(CLASS_THRESHOLD_HEADER)),
     scale: Number(response.headers.get(CLASS_SCALE_HEADER)),
     signature: readOptionalNumbers(response, CLASS_SIGNATURE_HEADER),
   };

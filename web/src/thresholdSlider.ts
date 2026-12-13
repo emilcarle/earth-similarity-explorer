@@ -122,6 +122,7 @@ function showMarks(app: App): void {
   const marks = listSliderMarks(
     app.search?.table ?? null,
     app.activeClasses,
+    new Set(app.classes.map(({ key }) => key)),
     classNames,
   );
   const key = JSON.stringify(marks);

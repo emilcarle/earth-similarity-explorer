@@ -28,7 +28,6 @@ export type SignatureHandlers = {
   onClearPolygons: () => void;
   onZoomCells: () => void;
   onClearCells: () => void;
-  onZoomClass: (key: string) => void;
   onRemoveClass: (key: string) => void;
   onClearClasses: () => void;
   onInspect: (target: InspectTarget, screen: [number, number]) => void;
@@ -39,7 +38,7 @@ type Item = {
   name: string;
   weight: PartWeight | null;
   target: InspectTarget;
-  onZoom: () => void;
+  onZoom: (() => void) | null;
   onRemove: () => void;
 };
 
@@ -89,8 +88,11 @@ function getPartWeights(app: App): {
 
 function buildItem(item: Item, handlers: SignatureHandlers): HTMLElement {
   const row = createElement("li", "item");
-  const zoom = createElement("button", "item-name");
-  zoom.type = "button";
+  // A part that the map can fly to names itself on a button
+  const zoom = createElement(item.onZoom ? "button" : "span", "item-name");
+  if (zoom instanceof HTMLButtonElement) {
+    zoom.type = "button";
+  }
   const names = createElement("span", "item-names");
   if (item.setName) {
     names.append(createElement("span", "label-set", item.setName));
@@ -99,7 +101,9 @@ function buildItem(item: Item, handlers: SignatureHandlers): HTMLElement {
   names.append(text);
   scrollOnHover(row, text);
   zoom.append(names);
-  zoom.addEventListener("click", item.onZoom);
+  if (item.onZoom) {
+    zoom.addEventListener("click", item.onZoom);
+  }
   const weight = createElement(
     "span",
     "item-weight mono",
@@ -203,7 +207,7 @@ function listGroups(app: App, handlers: SignatureHandlers): HTMLElement[] {
             name: labelClass.name,
             weight: weights.classes[index],
             target: { kind: "class", key },
-            onZoom: () => handlers.onZoomClass(key),
+            onZoom: null,
             onRemove: () => handlers.onRemoveClass(key),
           };
         }),

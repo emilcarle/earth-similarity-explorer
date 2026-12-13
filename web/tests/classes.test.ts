@@ -53,7 +53,6 @@ test("each pixel takes the slot of its most probable class and that class's prob
       stage1: Uint16Array.from(stage1, levelOf),
       stage2: Uint16Array.from([levelOf(0)]),
     },
-    threshold: 0,
     scale: 1,
     signature: null,
   });

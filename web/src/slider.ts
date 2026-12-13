@@ -65,16 +65,28 @@ export function getSimilarityPosition(
   return ((similarity - bottom) / (top - bottom)) * SLIDER_STEPS;
 }
 
+/**
+ * List the slider's marks of the active classes and the selected classes.
+ *
+ * A mark within SLIDER_MARK_MERGE_POSITIONS of a group's leading mark joins that group
+ * and shows at the leader's position. Selected classes lead first, then the best F1.
+ */
 export function listSliderMarks(
   table: SliderTable | null,
   activeKeys: Set<string>,
+  selectedKeys: Set<string>,
   classNames: Map<string, string>,
 ): SliderMark[] {
   const groups: ClassMark[][] = [];
-  const byF1 = (table?.marks ?? [])
-    .filter((mark) => activeKeys.has(mark.key))
-    .sort((a, b) => b.f1 - a.f1);
-  for (const mark of byF1) {
+  // Rank the selected classes first, so each keeps its mark at its own position
+  const ranked = (table?.marks ?? [])
+    .filter((mark) => activeKeys.has(mark.key) || selectedKeys.has(mark.key))
+    .sort(
+      (a, b) =>
+        Number(selectedKeys.has(b.key)) - Number(selectedKeys.has(a.key)) ||
+        b.f1 - a.f1,
+    );
+  for (const mark of ranked) {
     const group = groups.find(
       ([best]) =>
         Math.abs(best.position - mark.position) <= SLIDER_MARK_MERGE_POSITIONS,

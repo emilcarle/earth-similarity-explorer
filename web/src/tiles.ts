@@ -28,11 +28,6 @@ export type DecodedTile = {
   area: Uint8Array;
 };
 
-export type ScorePart = {
-  scores: Scores;
-  threshold: number;
-};
-
 export function getTileKey(level: number, col: number, row: number): string {
   return `${level}/${col}_${row}`;
 }
@@ -226,37 +221,6 @@ export function getSimilarity(
       decodeScore(scores.stage2[stage2Code], metadata.stage2_score_bound)) *
     inverseLength
   );
-}
-
-export function findHighlightedPixels(
-  png: ArrayBuffer,
-  parts: ScorePart[],
-  metadata: ReleaseMetadata,
-): Uint8Array {
-  const image = decode(png);
-  const highlighted = new Uint8Array(image.width * image.height);
-  for (let pixel = 0; pixel < highlighted.length; pixel++) {
-    const i = pixel * image.channels;
-    const id = readPackedId(image.data, i);
-    if (id === NO_CODE_ID) {
-      continue;
-    }
-    const [stage1Code, stage2Code] = splitPackedId(id, metadata);
-    const inverseLength = getInverseLength(image.data[i + 3], metadata);
-    highlighted[pixel] = parts.some(
-      ({ scores, threshold }) =>
-        getSimilarity(
-          scores,
-          metadata,
-          stage1Code,
-          stage2Code,
-          inverseLength,
-        ) >= threshold,
-    )
-      ? 1
-      : 0;
-  }
-  return highlighted;
 }
 
 export function readTilePixel(

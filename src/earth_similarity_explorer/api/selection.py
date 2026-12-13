@@ -136,8 +136,8 @@ class HighlightQuery(BaseModel):
     All values are finite.
 
     Attributes:
-        query: Query of the search, as a search's header QUERY_HEADER gives it or as a
-            class's signature (list of 64 floats).
+        query: Query of the search, as a search's header QUERY_HEADER gives it (list of
+            64 floats).
         threshold: Similarity at or above which the page highlights a pixel.
     """
 

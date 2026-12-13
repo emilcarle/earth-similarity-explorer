@@ -1,5 +1,5 @@
 import { type App, animate, type Cell, flyTo } from "./app";
-import { findClassBounds, loadClassScores } from "./classes";
+import { loadClassScores } from "./classes";
 import { changeActiveClasses } from "./classOverlay";
 import { flyToCloudPoints, refreshCloud, updateCloudMarks } from "./cloudView";
 import { type Bounds, frameViewState } from "./scene";
@@ -14,7 +14,6 @@ import {
   SELECTION_MAX_CLASSES,
 } from "./settings";
 import { cellLimit, classLimit, TEXT } from "./text";
-import { getTileBounds, getTileKey } from "./tiles";
 
 async function changeSelection(app: App): Promise<void> {
   // A tooltip on a part of the selection may describe a part that changed
@@ -174,41 +173,5 @@ export function zoomToCells(app: App): void {
       app,
       getRingBounds(app.cells.map((cell) => getCellRing(app.metadata, cell))),
     );
-  }
-}
-
-export function zoomToClass(app: App, key: string): void {
-  const index = app.classes.findIndex((selected) => selected.key === key);
-  if (index < 0) {
-    return;
-  }
-  if (app.cloud) {
-    flyToCloudPoints(app, CELLS_BIT + 1 + index);
-    return;
-  }
-  if (app.transition) {
-    return;
-  }
-  const level = app.coarsestLevel;
-  const bounds = app.metadata.tiles[level]
-    .map(([col, row]) => {
-      const tile = app.codeTiles.get(getTileKey(level, col, row));
-      return tile
-        ? findClassBounds(
-            tile.png,
-            app.classes[index].scores,
-            getTileBounds(app.metadata, level, col, row),
-            app.metadata,
-          )
-        : null;
-    })
-    .filter((tileBounds) => tileBounds !== null);
-  if (bounds.length > 0) {
-    flyToBounds(app, [
-      Math.min(...bounds.map((b) => b[0])),
-      Math.min(...bounds.map((b) => b[1])),
-      Math.max(...bounds.map((b) => b[2])),
-      Math.max(...bounds.map((b) => b[3])),
-    ]);
   }
 }

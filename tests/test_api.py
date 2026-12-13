@@ -25,7 +25,6 @@ from earth_similarity_explorer.settings import (
     CLASS_MEANS_DTYPE,
     CLASS_SCALE_HEADER,
     CLASS_SIGNATURE_HEADER,
-    CLASS_THRESHOLD_HEADER,
     CLOUD_CENTRE_HEADER,
     CLOUD_EXPLAINED_VARIANCE_HEADER,
     CLOUD_SIMILARITY_UNIT_HEADER,
@@ -336,7 +335,6 @@ def test_the_site_may_send_searches_with_the_body_hash_and_read_their_headers(
         SELECTION_ALPHA_HEADER,
         SLIDER_MARKS_HEADER,
         QUERY_HEADER,
-        CLASS_THRESHOLD_HEADER,
         CLASS_SCALE_HEADER,
         CLASS_SIGNATURE_HEADER,
         CLOUD_EXPLAINED_VARIANCE_HEADER,
@@ -970,16 +968,16 @@ def test_pixel_info_gives_no_signature_for_a_pixel_near_the_area_mean(
     assert len(response.json()["classes"]) == 2
 
 
-def test_class_scores_rank_the_codes_by_the_class_signature_with_its_scaled_threshold(
+def test_class_scores_rank_the_codes_by_the_class_signature_with_its_score_scale(
     client: TestClient,
 ) -> None:
-    """A class sends its signature and its scores and threshold scaled."""
+    """A class sends its signature, its scaled scores and the score scale."""
     response: Response = client.get(
         url="/areas/test/classes/test-set:R", params={"release": "v1"}
     )
 
     # R's signature points north-east, so its scores reach only 1/√2 of the bounds and
-    # the search stretches them and the threshold 0.5 by √2
+    # the search stretches them by √2
     scores: np.ndarray = np.frombuffer(buffer=response.content, dtype=SCORE_DTYPE)
     np.testing.assert_allclose(
         actual=decode_scores(encoded_scores=scores[:3].tobytes(), score_bound=1.0),
@@ -990,9 +988,6 @@ def test_class_scores_rank_the_codes_by_the_class_signature_with_its_scaled_thre
         actual=decode_scores(encoded_scores=scores[3:].tobytes(), score_bound=0.1),
         desired=[0.1, 0.1],
         atol=1e-5,
-    )
-    assert float(response.headers[CLASS_THRESHOLD_HEADER]) == pytest.approx(
-        expected=0.5 * np.sqrt(2)
     )
     assert float(response.headers[CLASS_SCALE_HEADER]) == pytest.approx(
         expected=np.sqrt(2)

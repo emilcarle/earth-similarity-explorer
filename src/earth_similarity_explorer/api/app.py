@@ -85,7 +85,6 @@ from earth_similarity_explorer.settings import (
     CLASS_MEANS_DTYPE,
     CLASS_SCALE_HEADER,
     CLASS_SIGNATURE_HEADER,
-    CLASS_THRESHOLD_HEADER,
     CLOUD_CENTRE_HEADER,
     CLOUD_EXPLAINED_VARIANCE_HEADER,
     CLOUD_MIN_PAIRS,
@@ -364,7 +363,6 @@ app.add_middleware(
         SELECTION_ALPHA_HEADER,
         SLIDER_MARKS_HEADER,
         QUERY_HEADER,
-        CLASS_THRESHOLD_HEADER,
         CLASS_SCALE_HEADER,
         CLASS_SIGNATURE_HEADER,
         CLOUD_EXPLAINED_VARIANCE_HEADER,
@@ -761,27 +759,6 @@ def find_class_ids(loaded: LoadedArea, keys: list[str]) -> list[int]:
     return class_ids
 
 
-def get_class_highlight(loaded: LoadedArea, class_id: int) -> HighlightQuery:
-    """Return the query and threshold of a class's own search, as the page uses them.
-
-    Args:
-        loaded: The area of the class (LoadedArea).
-        class_id: The class's ID.
-
-    Returns:
-        The class's signature as the query and its threshold as a similarity that the
-        page decodes from the scores (HighlightQuery).
-    """
-    signature: np.ndarray = loaded.class_signatures[class_id]
-    # Stretch the class's threshold by the search's score scale, as the scores are
-    # stretched, so the page compares both in the same unit
-    scale: float = get_search_scale(loaded=loaded, query_vector=signature)
-    return HighlightQuery(
-        query=signature.tolist(),
-        threshold=loaded.labels.classes[class_id].threshold * scale,
-    )
-
-
 def is_highlighted(
     loaded: LoadedArea, highlight: HighlightQuery, combinations: PixelCounts
 ) -> np.ndarray:
@@ -814,12 +791,16 @@ def is_highlighted(
     )
 
 
-def build_score_response(loaded: LoadedArea, query_vector: np.ndarray) -> Response:
+def build_score_response(
+    loaded: LoadedArea, query_vector: np.ndarray, selected_class_ids: list[int]
+) -> Response:
     """Score every code against a query and return the scores as a binary response.
 
     Args:
         loaded: The area to search (LoadedArea).
         query_vector: Query of any length (float array, 64).
+        selected_class_ids: Class IDs of the classes that the selection holds, which
+            always get a mark (list of int).
 
     Returns:
         HTTP response of the type application/octet-stream. Its body holds three parts
@@ -860,6 +841,7 @@ def build_score_response(loaded: LoadedArea, query_vector: np.ndarray) -> Respon
         class_ids=loaded.labelled_pixels.class_ids,
         class_count=len(loaded.labels.classes),
         thresholds=thresholds,
+        selected_class_ids=selected_class_ids,
     )
     # Name each mark's class by its key, which stays the same across releases
     class_marks: list[dict[str, str | int | float]] = [
@@ -1157,6 +1139,7 @@ def similar_to_selection(area: str, selection: Selection) -> Response:
         query_vector=get_selection_signature(
             loaded=loaded, selection_mean=selection_mean, alpha=alpha
         ),
+        selected_class_ids=class_ids,
     )
     # List each part's pixels and part weight under its kind, in the selection's order
     parts: dict[str, list[dict[str, int | float]]] = {
@@ -1227,10 +1210,9 @@ def cloud(area: str, cloud_view: CloudView) -> Response:
 
 @app.get(path="/areas/{area}/classes/{key}")
 def class_scores(area: str, key: str, release: str) -> Response:
-    """Score every code of an area in a class's own search, to draw the class's pixels.
+    """Score every code of an area in a class's own search.
 
-    The class's own search ranks the area's pixels by the class's signature. The pixels
-    at or above the class's threshold are the class's pixels in a selection. The answer
+    The class's own search ranks the area's pixels by the class's signature. The answer
     may be cached for good, since it depends only on the class and the release.
 
     \f
@@ -1243,13 +1225,11 @@ def class_scores(area: str, key: str, release: str) -> Response:
     Returns:
         HTTP response of the type application/octet-stream. Its body holds the score
         level of every stage-1 code and then of every stage-2 code (little-endian
-        uint16 each). The header CLASS_THRESHOLD_HEADER holds the class's threshold as
-        a similarity that the page decodes from these scores. The header
-        CLASS_SCALE_HEADER holds the search's score scale, which turns a similarity
-        that the page decodes back into a score under the class's signature. The
-        header CLASS_SIGNATURE_HEADER lists the 64 values of the class's signature,
-        separated by commas. All are written so that they read back as exactly the
-        same number.
+        uint16 each). The header CLASS_SCALE_HEADER holds the search's score scale,
+        which turns a similarity that the page decodes back into a score under the
+        class's signature. The header CLASS_SIGNATURE_HEADER lists the 64 values of the
+        class's signature, separated by commas. Both are written so that they read back
+        as exactly the same number.
 
     Raises:
         HTTPException: 404 if the area isn't loaded, the release isn't the pinned one or
@@ -1263,21 +1243,18 @@ def class_scores(area: str, key: str, release: str) -> Response:
             status_code=status.HTTP_404_NOT_FOUND, detail=f"Unknown class: {key}"
         )
     # Score every code against the class's signature
-    highlight: HighlightQuery = get_class_highlight(loaded=loaded, class_id=class_id)
+    signature: np.ndarray = loaded.class_signatures[class_id]
     encoded_stage1_scores, encoded_stage2_scores = encode_code_scores(
-        loaded=loaded, query_vector=np.array(object=highlight.query)
+        loaded=loaded, query_vector=signature
     )
     return Response(
         content=encoded_stage1_scores + encoded_stage2_scores,
         media_type="application/octet-stream",
         headers={
-            CLASS_THRESHOLD_HEADER: str(highlight.threshold),
             CLASS_SCALE_HEADER: str(
-                get_search_scale(
-                    loaded=loaded, query_vector=np.array(object=highlight.query)
-                )
+                get_search_scale(loaded=loaded, query_vector=signature)
             ),
-            CLASS_SIGNATURE_HEADER: ",".join(str(value) for value in highlight.query),
+            CLASS_SIGNATURE_HEADER: ",".join(str(float(value)) for value in signature),
             "Cache-Control": IMMUTABLE_CACHE_CONTROL,
         },
     )

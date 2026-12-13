@@ -73,7 +73,6 @@ import {
   toggleActiveClass,
   toggleLabelSet,
   zoomToCells,
-  zoomToClass,
   zoomToPolygon,
 } from "./selected";
 import {
@@ -300,7 +299,6 @@ async function main(): Promise<void> {
     onClearPolygons: () => clearPolygons(app),
     onZoomCells: () => zoomToCells(app),
     onClearCells: () => clearCells(app),
-    onZoomClass: (key) => zoomToClass(app, key),
     onRemoveClass: (key) => removeClass(app, key),
     onClearClasses: () => clearClasses(app),
     onInspect: (target, screen) => inspectPart(app, target, { screen }),

@@ -15,7 +15,6 @@
   "CLOUD_CENTRE_HEADER": "Cloud-Centre",
   "CLOUD_SIMILARITY_UNIT_HEADER": "Cloud-Similarity-Unit",
   "QUERY_HEADER": "Query",
-  "CLASS_THRESHOLD_HEADER": "Class-Threshold",
   "CLASS_SCALE_HEADER": "Class-Scale",
   "CLASS_SIGNATURE_HEADER": "Class-Signature",
   "BODY_HASH_HEADER": "x-amz-content-sha256",

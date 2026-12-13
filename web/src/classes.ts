@@ -1,7 +1,6 @@
 import { decode } from "fast-png";
 import { type ClassScores, fetchClassScores } from "./api";
 import type { LabelClass, ReleaseMetadata } from "./release";
-import type { Bounds } from "./scene";
 import {
   CLASS_CURVE_STEPS,
   CLASS_LOADS_AT_ONCE,
@@ -10,12 +9,7 @@ import {
   NO_CODE_ID,
   SCORE_LEVEL_MAX,
 } from "./settings";
-import {
-  findHighlightedPixels,
-  getInverseLength,
-  readPackedId,
-  splitPackedId,
-} from "./tiles";
+import { getInverseLength, readPackedId, splitPackedId } from "./tiles";
 
 /** A shown class's decoded scores and probability curve, as the workers read them. */
 export type ClassTable = {
@@ -332,33 +326,4 @@ export function assignClassSlots(
     used.add(free);
   }
   return slots;
-}
-
-/** Return the bounds of a tile's pixels that a class's own search highlights. */
-export function findClassBounds(
-  png: ArrayBuffer,
-  scores: ClassScores,
-  tileBounds: Bounds,
-  metadata: ReleaseMetadata,
-): Bounds | null {
-  const highlighted = findHighlightedPixels(png, [scores], metadata);
-  const size = metadata.tile_size_px;
-  const pixelSize = (tileBounds[2] - tileBounds[0]) / size;
-  let bounds: Bounds | null = null;
-  for (let pixel = 0; pixel < highlighted.length; pixel++) {
-    if (highlighted[pixel] === 0) {
-      continue;
-    }
-    const left = tileBounds[0] + (pixel % size) * pixelSize;
-    const top = tileBounds[3] - Math.floor(pixel / size) * pixelSize;
-    bounds = bounds
-      ? [
-          Math.min(bounds[0], left),
-          Math.min(bounds[1], top - pixelSize),
-          Math.max(bounds[2], left + pixelSize),
-          Math.max(bounds[3], top),
-        ]
-      : [left, top - pixelSize, left + pixelSize, top];
-  }
-  return bounds;
 }

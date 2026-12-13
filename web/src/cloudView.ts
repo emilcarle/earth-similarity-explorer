@@ -75,7 +75,6 @@ import {
 } from "./settings";
 import { getRamp, getThreshold } from "./slider";
 import { formatPercent, TEXT } from "./text";
-import { getSimilarity } from "./tiles";
 
 export type TransitionState = {
   settle: number;
@@ -123,8 +122,7 @@ export function prepareCloudPoints(app: App): Promise<CloudPoints> | null {
 /**
  * Mark each point with a bit for every part of the selection that holds it.
  *
- * Polygon i sets bit i, the clicked pixels set CELLS_BIT and class j sets the bit after
- * CELLS_BIT plus j.
+ * Polygon i sets bit i and the clicked pixels set CELLS_BIT.
  */
 function findSelectionBits(app: App, points: CloudPoints): Uint16Array {
   const bits = new Uint16Array(points.count);
@@ -159,29 +157,13 @@ function findSelectionBits(app: App, points: CloudPoints): Uint16Array {
     if (isInCell) {
       bits[point] |= 1 << CELLS_BIT;
     }
-    app.classes.forEach(({ scores }, j) => {
-      if (
-        getSimilarity(
-          scores.scores,
-          app.metadata,
-          points.codes[2 * point],
-          points.codes[2 * point + 1],
-          points.inverseLengths[point],
-        ) >= scores.threshold
-      ) {
-        bits[point] |= 1 << (CELLS_BIT + 1 + j);
-      }
-    });
   }
   return bits;
 }
 
 /** Mark the points that polygons or clicked pixels hold, which glow white. */
 function findSelectedPoints(selectionBits: Uint16Array): Float32Array {
-  const groundBits = (1 << (CELLS_BIT + 1)) - 1;
-  return Float32Array.from(selectionBits, (bits) =>
-    (bits & groundBits) > 0 ? 1 : 0,
-  );
+  return Float32Array.from(selectionBits, (bits) => (bits > 0 ? 1 : 0));
 }
 
 function rebuildCloudData(cloud: Cloud): void {

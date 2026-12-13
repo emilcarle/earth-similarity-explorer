@@ -58,9 +58,31 @@ test("marks of active classes close together share the mark of the best class, w
     ["c", "C"],
   ]);
 
-  const marks = listSliderMarks(table, new Set(["a", "b", "c"]), names);
+  const marks = listSliderMarks(
+    table,
+    new Set(["a", "b", "c"]),
+    new Set(),
+    names,
+  );
 
   expect(marks.map(({ position }) => position)).toEqual([100, 605]);
   expect(marks[1].text).toBe("B (F1 0.80), A (F1 0.50) at 60.5 %");
-  expect(listSliderMarks(null, new Set(["a"]), names)).toEqual([]);
+  expect(listSliderMarks(null, new Set(["a"]), new Set(), names)).toEqual([]);
+});
+
+test("a selected class's mark shows while the class is inactive and leads its group", () => {
+  const table = buildTable([
+    { key: "a", position: 600, f1: 0.1 },
+    { key: "b", position: 605, f1: 0.8 },
+    { key: "c", position: 100, f1: 0.9 },
+  ]);
+  const names = new Map([
+    ["a", "A"],
+    ["b", "B"],
+  ]);
+
+  const marks = listSliderMarks(table, new Set(["b"]), new Set(["a"]), names);
+
+  expect(marks.map(({ position }) => position)).toEqual([600]);
+  expect(marks[0].text).toBe("A (F1 0.10), B (F1 0.80) at 60.0 %");
 });
