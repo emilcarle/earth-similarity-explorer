@@ -30,7 +30,7 @@ export function getSearchProps(app: App, now: number): SearchProps {
     previousSearched: previous !== null,
     fade: easeInOut(clamp01((now - app.fadeStart) / HIGHLIGHT_FADE_S)),
     accentColor: OVERLAY_ACCENTS[app.overlay],
-    heatmap: app.overlay === "similarity",
+    overlay: app.overlay,
   };
 }
 

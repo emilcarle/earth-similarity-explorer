@@ -27,7 +27,6 @@ from earth_similarity_explorer.settings import (
     CLASS_SCALE_HEADER,
     CLASS_THRESHOLD_HEADER,
     CLOUD_CENTRE_HEADER,
-    CLOUD_CLASSES_HEADER,
     CLOUD_EXPLAINED_VARIANCE_HEADER,
     CLOUD_SIMILARITY_UNIT_HEADER,
     CODE_PIXEL_COUNTS_DTYPE,
@@ -71,11 +70,42 @@ TOP_ROW: dict = {
     "type": "MultiPolygon",
     "coordinates": [[[[0, 10], [20, 10], [20, 20], [0, 20], [0, 10]]]],
 }
+# The whole tile, which selects the area's three pixels
+WHOLE_TILE: dict = {
+    "type": "MultiPolygon",
+    "coordinates": [[[[0, 0], [20, 0], [20, 20], [0, 20], [0, 0]]]],
+}
+# The right column of the tile, which selects the pixels (1, 1) and (2, 0)
+RIGHT_COLUMN: dict = {
+    "type": "MultiPolygon",
+    "coordinates": [[[[10, 0], [20, 0], [20, 20], [10, 20], [10, 0]]]],
+}
 # The query of the top row's search, which points north-east
 NORTH_EAST: list[float] = [2**-0.5, 2**-0.5] + [0.0] * 62
 
 # The inverse length that the fixture's inverse length byte 12 stands for
 INVERSE_LENGTH: float = 0.9 + 12 / 255 * 0.2
+
+
+# HELPER FUNCTIONS
+def read_cloud_body(response: Response) -> tuple[np.ndarray, list[dict]]:
+    """Split the body of a cloud of the test area into code positions and classes.
+
+    Args:
+        response: Response to a cloud request for the test area.
+
+    Returns:
+        positions: Cloud position of each of the area's 5 codes (float32 array, codes ×
+            3).
+        cloud_classes: The cloud classes as the API lists them (list of dicts).
+    """
+    # The 3 stage-1 and 2 stage-2 codes take three float32 values each
+    position_bytes: int = 5 * 3 * np.dtype(POSITION_DTYPE).itemsize
+    positions: np.ndarray = np.frombuffer(
+        buffer=response.content[:position_bytes], dtype=POSITION_DTYPE
+    ).reshape(5, 3)
+    cloud_classes: list[dict] = json.loads(s=response.content[position_bytes:])
+    return positions, cloud_classes
 
 
 # FIXTURES
@@ -295,7 +325,6 @@ def test_the_site_may_send_searches_with_the_body_hash_and_read_their_headers(
         CLOUD_EXPLAINED_VARIANCE_HEADER,
         CLOUD_CENTRE_HEADER,
         CLOUD_SIMILARITY_UNIT_HEADER,
-        CLOUD_CLASSES_HEADER,
     }
 
 
@@ -653,9 +682,7 @@ def test_cloud_without_a_query_places_the_selected_pixels_filling_the_radius(
     assert CLOUD_SIMILARITY_UNIT_HEADER not in response.headers
     # 3 stage-1 positions and then 2 stage-2 positions. Each pixel lies at its inverse
     # length times the sum of its codes' positions, minus the centre.
-    positions: np.ndarray = np.frombuffer(
-        buffer=response.content, dtype=POSITION_DTYPE
-    ).reshape(5, 3)
+    positions, _ = read_cloud_body(response=response)
     centre: np.ndarray = np.array(
         object=response.headers[CLOUD_CENTRE_HEADER].split(","), dtype=float
     )
@@ -674,10 +701,6 @@ def test_cloud_with_a_query_places_each_pixel_by_its_similarity_on_the_first_axi
     """With a query, a pixel's place on the first axis is its similarity on the page."""
     # The tile holds three pairs, below the minimum of real selections
     monkeypatch.setattr(target=app_module, name="CLOUD_MIN_PAIRS", value=2)
-    whole_tile: dict = {
-        "type": "MultiPolygon",
-        "coordinates": [[[[0, 0], [20, 0], [20, 20], [0, 20], [0, 0]]]],
-    }
     # The top row's search, and the similarity of the tile's pairs (0, 0), (1, 1) and
     # (2, 0) as the page finds it from the scores
     search: Response = client.post(
@@ -700,12 +723,10 @@ def test_cloud_with_a_query_places_each_pixel_by_its_similarity_on_the_first_axi
     ]
 
     response: Response = client.post(
-        url="/areas/test/cloud", json={"view": whole_tile, "query": query}
+        url="/areas/test/cloud", json={"view": WHOLE_TILE, "query": query}
     )
 
-    positions: np.ndarray = np.frombuffer(
-        buffer=response.content, dtype=POSITION_DTYPE
-    ).reshape(5, 3)
+    positions, _ = read_cloud_body(response=response)
     centre: np.ndarray = np.array(
         object=response.headers[CLOUD_CENTRE_HEADER].split(","), dtype=float
     )
@@ -721,43 +742,41 @@ def test_cloud_with_a_query_places_each_pixel_by_its_similarity_on_the_first_axi
     assert first_axis_places.mean() == pytest.approx(expected=0, abs=1e-6)
 
 
-def test_cloud_names_its_classes_with_their_share_and_the_place_of_their_mean(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    argnames=("view", "expected_shares"),
+    argvalues=[
+        # The pixel (0, 0) favours R. W wins the tie at the pixel (1, 1) as the first
+        # class and is most probable at the pixel (2, 0).
+        (WHOLE_TILE, [("test-set:W", 0.6667), ("test-set:R", 0.3333)]),
+        # No pixel of the right column favours R, so R comes last with no share
+        (RIGHT_COLUMN, [("test-set:W", 1.0), ("test-set:R", 0.0)]),
+    ],
+    ids=["both-classes", "one-class"],
+)
+def test_cloud_lists_every_class_largest_share_first(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    view: dict,
+    expected_shares: list[tuple[str, float]],
 ) -> None:
-    """A cloud class gives its share of the pixels and the place of its mean."""
-    # The top row selects two pairs, below the minimum of real selections
+    """A cloud lists every class, the largest share first, at the place of its mean."""
+    # Both views select fewer pairs than the minimum of real selections
     monkeypatch.setattr(target=app_module, name="CLOUD_MIN_PAIRS", value=2)
 
-    # Class W is the only class to choose from, so it is every pixel's most probable
-    # class
-    response: Response = client.post(
-        url="/areas/test/cloud", json={"view": TOP_ROW, "classes": ["test-set:W"]}
-    )
+    response: Response = client.post(url="/areas/test/cloud", json={"view": view})
 
-    cloud_classes: list[dict] = json.loads(s=response.headers[CLOUD_CLASSES_HEADER])
-    assert [(entry["key"], entry["share"]) for entry in cloud_classes] == [
-        ("test-set:W", 1.0)
-    ]
+    positions, cloud_classes = read_cloud_body(response=response)
+    assert [(entry["key"], entry["share"]) for entry in cloud_classes] == (
+        expected_shares
+    )
     # The mean of W equals the stage-1 mean that points west, so W lies where that code
     # lies, minus the centre
-    positions: np.ndarray = np.frombuffer(
-        buffer=response.content, dtype=POSITION_DTYPE
-    ).reshape(5, 3)
     centre: np.ndarray = np.array(
         object=response.headers[CLOUD_CENTRE_HEADER].split(","), dtype=float
     )
     np.testing.assert_allclose(
         actual=cloud_classes[0]["position"], desired=positions[2] - centre, atol=1e-4
     )
-
-
-def test_cloud_refuses_classes_that_the_release_lacks(client: TestClient) -> None:
-    """A cloud asked to choose from an unknown class is refused."""
-    response: Response = client.post(
-        url="/areas/test/cloud", json={"view": TOP_ROW, "classes": ["test-set:X"]}
-    )
-
-    assert response.status_code == 422
 
 
 def test_cloud_refuses_selections_with_fewer_code_pairs_than_the_minimum(
@@ -767,12 +786,7 @@ def test_cloud_refuses_selections_with_fewer_code_pairs_than_the_minimum(
     # The whole tile holds only three pairs
     response: Response = client.post(
         url="/areas/test/cloud",
-        json={
-            "view": {
-                "type": "MultiPolygon",
-                "coordinates": [[[[0, 0], [20, 0], [20, 20], [0, 20], [0, 0]]]],
-            }
-        },
+        json={"view": WHOLE_TILE},
     )
 
     assert response.status_code == 422

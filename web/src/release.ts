@@ -38,6 +38,7 @@ export type LabelClass = {
   key: string;
   label_set: string;
   name: string;
+  pixels: number;
   best_f1: number;
   curve_scores: number[];
   curve_probabilities: number[];

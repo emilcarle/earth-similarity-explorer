@@ -4,13 +4,19 @@ import type { Device, Texture } from "@luma.gl/core";
 import type { ShaderModule } from "@luma.gl/shadertools";
 import type { ReleaseMetadata } from "./release";
 import {
+  ASSOCIATION_RAMP,
   BACKGROUND_COLOR,
+  CLASS_COLORS,
+  CLASS_OPACITY,
   CODE_TEXTURE_WIDTH,
   HEATMAP_OPACITY,
   HEATMAP_RAMP,
   HIGHLIGHT_OPACITY,
   MAX_TILE_PIXELS_PER_AXIS,
+  NO_CLASS,
   NO_CODE_ID,
+  OVERLAYS,
+  type Overlay,
   type Rgb,
   SCORE_LEVEL_MAX,
   SELECTED_GLOW_OPACITY,
@@ -33,10 +39,11 @@ export type SearchProps = {
   previousSearched: boolean;
   fade: number;
   accentColor: Rgb;
-  heatmap: boolean;
+  overlay: Overlay;
 };
 
 export type CodeExtensionProps = SearchProps & {
+  classTexture: Texture | null;
   selectionMasks: (Texture | null)[];
   contentOpacity: number;
   selectionOpacity: number;
@@ -65,13 +72,14 @@ type CodeUniforms = {
   stage2Bits: number;
   searched: number;
   previousSearched: number;
-  heatmap: number;
+  overlay: number;
   masked: number;
   contentOpacity: number;
   selectionOpacity: number;
 };
 type CodeBindings = {
   codes_tileTexture: Texture;
+  codes_classTexture: Texture;
   codes_stage1Scores: Texture;
   codes_stage2Scores: Texture;
   codes_previousStage1Scores: Texture;
@@ -91,13 +99,33 @@ export function toGlslColor(rgb: Rgb): string {
   return `vec3(${rgb.map((channel) => (channel / 255).toFixed(4)).join(", ")})`;
 }
 
-export const rampGlsl = `\
-vec3 heatmapRamp(float t) {
-  const vec3 stops[${HEATMAP_RAMP.length}] = vec3[${HEATMAP_RAMP.length}](${HEATMAP_RAMP.map(toGlslColor).join(", ")});
-  float scaled = clamp(t, 0.0, 1.0) * float(${HEATMAP_RAMP.length - 1});
-  int below = min(int(floor(scaled)), ${HEATMAP_RAMP.length - 2});
+/** Write a GLSL function that reads a colour ramp at a share between 0 and 1. */
+function rampFunctionGlsl(name: string, stops: Rgb[]): string {
+  return `\
+vec3 ${name}(float t) {
+  const vec3 stops[${stops.length}] = vec3[${stops.length}](${stops.map(toGlslColor).join(", ")});
+  float scaled = clamp(t, 0.0, 1.0) * float(${stops.length - 1});
+  int below = min(int(floor(scaled)), ${stops.length - 2});
   return mix(stops[below], stops[below + 1], scaled - float(below));
 }
+`;
+}
+
+/** Write a GLSL constant for each overlay's number, as the shaders receive it. */
+function overlayConstantsGlsl(): string {
+  return OVERLAYS.map(
+    (overlay, i) =>
+      `const int OVERLAY_${overlay.replace(/[A-Z]/g, (letter) => `_${letter}`).toUpperCase()} = ${i};`,
+  ).join("\n");
+}
+
+export const sharedGlsl = `\
+${overlayConstantsGlsl()}
+const int NO_CLASS = ${NO_CLASS};
+const vec3 CLASS_COLORS[${CLASS_COLORS.length}] = vec3[${CLASS_COLORS.length}](${CLASS_COLORS.map(toGlslColor).join(", ")});
+
+${rampFunctionGlsl("heatmapRamp", HEATMAP_RAMP)}
+${rampFunctionGlsl("associationRamp", ASSOCIATION_RAMP)}
 
 float scoreAt(highp usampler2D scores, int code, float bound) {
   uint level = texelFetch(scores, ivec2(code % ${CODE_TEXTURE_WIDTH}, code / ${CODE_TEXTURE_WIDTH}), 0).r;
@@ -125,13 +153,14 @@ layout(std140) uniform codesUniforms {
   int stage2Bits;
   int searched;
   int previousSearched;
-  int heatmap;
+  int overlay;
   int masked;
   float contentOpacity;
   float selectionOpacity;
 } codes;
 
 uniform sampler2D codes_tileTexture;
+uniform highp usampler2D codes_classTexture;
 uniform highp usampler2D codes_mask0;
 uniform highp usampler2D codes_mask1;
 uniform highp usampler2D codes_mask2;
@@ -146,7 +175,7 @@ uniform highp usampler2D codes_stage2Scores;
 uniform highp usampler2D codes_previousStage1Scores;
 uniform highp usampler2D codes_previousStage2Scores;
 
-${rampGlsl}
+${sharedGlsl}
 
 const int codes_OUTSIDE = 0;
 const int codes_AREA = 1;
@@ -192,15 +221,29 @@ bool codes_isSelected(ivec2 pixel, ivec2 size) {
   }
 }
 
-vec4 codes_color(int shown, bool scored, float similarity, float bottom, float top) {
+// Read the most probable shown class and its probability byte at a tile position
+uvec2 codes_classAt(vec2 position) {
+  ivec2 size = textureSize(codes_classTexture, 0);
+  return texelFetch(codes_classTexture, clamp(ivec2(floor(position)), ivec2(0), size - 1), 0).rg;
+}
+
+vec4 codes_color(int shown, bool scored, float similarity, float bottom, float top, uvec2 pixelClass) {
   if (shown == codes_OUTSIDE) {
     return codes.backgroundColor;
   }
+  // Imagery overlays tint the highlight, the others fill it with the accent
   if (shown == codes_HIGHLIGHTED) {
-    return vec4(codes.accentColor.rgb, codes.heatmap == 1 ? ${HEATMAP_OPACITY.toFixed(3)} : ${HIGHLIGHT_OPACITY.toFixed(3)});
+    bool imagery = codes.overlay == OVERLAY_TRUE_COLOUR || codes.overlay == OVERLAY_DESATURATED;
+    return vec4(codes.accentColor.rgb, imagery ? ${HIGHLIGHT_OPACITY.toFixed(3)} : ${HEATMAP_OPACITY.toFixed(3)});
   }
-  if (codes.heatmap == 1 && scored) {
+  if (codes.overlay == OVERLAY_SIMILARITY && scored) {
     return vec4(heatmapRamp((similarity - bottom) / (top - bottom)), ${HEATMAP_OPACITY.toFixed(3)});
+  }
+  if (pixelClass.r != uint(NO_CLASS) && codes.overlay == OVERLAY_CLASSES) {
+    return vec4(CLASS_COLORS[pixelClass.r], ${CLASS_OPACITY.toFixed(3)});
+  }
+  if (pixelClass.r != uint(NO_CLASS) && codes.overlay == OVERLAY_ASSOCIATION) {
+    return vec4(associationRamp(float(pixelClass.g) / 255.0), ${HEATMAP_OPACITY.toFixed(3)});
   }
   return vec4(0.0);
 }
@@ -276,9 +319,10 @@ const codesModule = {
           }
         }
       }
+      uvec2 pixelClass = codes_classAt(position);
       vec4 shownColor = codes_mix(
-        codes_color(previousShown, codes.previousSearched == 1, previousSimilarity, codes.previousRampBottom, codes.previousRampTop),
-        codes_color(shown, codes.searched == 1, similarity, codes.rampBottom, codes.rampTop),
+        codes_color(previousShown, codes.previousSearched == 1, previousSimilarity, codes.previousRampBottom, codes.previousRampTop, pixelClass),
+        codes_color(shown, codes.searched == 1, similarity, codes.rampBottom, codes.rampTop, pixelClass),
         codes.fade
       );
       if (shown != codes_OUTSIDE) {
@@ -326,7 +370,7 @@ const codesModule = {
     stage2Bits: "i32",
     searched: "i32",
     previousSearched: "i32",
-    heatmap: "i32",
+    overlay: "i32",
     masked: "i32",
     contentOpacity: "f32",
     selectionOpacity: "f32",
@@ -356,13 +400,14 @@ export const searchDefaults: SearchProps = {
   previousSearched: false,
   fade: 1,
   accentColor: [255, 255, 255],
-  heatmap: false,
+  overlay: "trueColour",
 };
 
 export class CodeExtension extends LayerExtension {
   static extensionName = "CodeExtension";
   static defaultProps = {
     ...searchDefaults,
+    classTexture: null,
     selectionMasks: [],
     contentOpacity: 1,
     selectionOpacity: 1,
@@ -377,9 +422,20 @@ export class CodeExtension extends LayerExtension {
 
   draw(this: Layer<CodeExtensionProps & { image: Texture }>) {
     const props = this.props;
-    const { release, stage1ScoreTexture, stage2ScoreTexture, emptyMask } =
-      props;
-    if (!release || !stage1ScoreTexture || !stage2ScoreTexture || !emptyMask) {
+    const {
+      release,
+      stage1ScoreTexture,
+      stage2ScoreTexture,
+      emptyMask,
+      classTexture,
+    } = props;
+    if (
+      !release ||
+      !stage1ScoreTexture ||
+      !stage2ScoreTexture ||
+      !emptyMask ||
+      !classTexture
+    ) {
       return;
     }
     const masks = Array.from(
@@ -389,6 +445,7 @@ export class CodeExtension extends LayerExtension {
     this.setShaderModuleProps({
       codes: {
         codes_tileTexture: props.image,
+        codes_classTexture: classTexture,
         codes_stage1Scores: stage1ScoreTexture,
         codes_stage2Scores: stage2ScoreTexture,
         codes_previousStage1Scores:
@@ -418,7 +475,7 @@ export class CodeExtension extends LayerExtension {
         stage2Bits: release.stage2_bits,
         searched: props.searched ? 1 : 0,
         previousSearched: props.previousSearched ? 1 : 0,
-        heatmap: props.heatmap ? 1 : 0,
+        overlay: OVERLAYS.indexOf(props.overlay),
         masked: props.selectionMasks.some((mask) => mask !== null) ? 1 : 0,
         contentOpacity: props.contentOpacity,
         selectionOpacity: props.selectionOpacity,
@@ -463,5 +520,23 @@ export function createScoreTexture(
     sampler: { minFilter: "nearest", magFilter: "nearest" },
   });
   texture.writeData(data);
+  return texture;
+}
+
+/** Upload a tile's most probable shown classes, two bytes per pixel. */
+export function createClassTexture(
+  device: Device,
+  pixelClasses: Uint8Array,
+  width: number,
+  height: number,
+): Texture {
+  const texture = device.createTexture({
+    format: "rg8uint",
+    width,
+    height,
+    mipLevels: 1,
+    sampler: { minFilter: "nearest", magFilter: "nearest" },
+  });
+  texture.writeData(pixelClasses);
   return texture;
 }

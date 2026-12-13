@@ -229,11 +229,6 @@ CLOUD_MIN_PAIRS: int = 20
 # A cloud is scaled so that this percentile of the selected pixels' coordinates lies
 # within ±1, so a few outliers don't squeeze the rest of the cloud together
 CLOUD_RADIUS_PERCENTILE: float = 99.9
-# A cloud shows this many class labels, the largest shares first. A class whose place
-# lies closer than this many cloud radii to a labelled class with a larger share gets no
-# label, so the labels don't cover each other.
-CLOUD_CLASS_COUNT: int = 10
-CLOUD_CLASS_MIN_DISTANCE: float = 0.15
 # A class gets a mark on the slider when the search's best F1 for the class beats the F1
 # of lighting as many labelled pixels at random by at least this much. Lighting at
 # random already gives a large class a high F1.
@@ -291,7 +286,6 @@ CLOUD_EXPLAINED_VARIANCE_HEADER: str = SHARED_SETTINGS[
 ]
 CLOUD_CENTRE_HEADER: str = SHARED_SETTINGS["CLOUD_CENTRE_HEADER"]
 CLOUD_SIMILARITY_UNIT_HEADER: str = SHARED_SETTINGS["CLOUD_SIMILARITY_UNIT_HEADER"]
-CLOUD_CLASSES_HEADER: str = SHARED_SETTINGS["CLOUD_CLASSES_HEADER"]
 # Request header in which the page sends the SHA-256 of a request body. CloudFront signs
 # its requests to the function, and the signature covers the body only through this
 # header.

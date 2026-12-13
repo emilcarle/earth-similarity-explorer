@@ -41,7 +41,6 @@ from earth_similarity_explorer.api.cloud import (
     PCA,
     CloudPositions,
     CodePairs,
-    choose_cloud_classes,
     count_code_pairs,
     draw_pixel_sample,
     fit_pca,
@@ -85,7 +84,6 @@ from earth_similarity_explorer.settings import (
     CLASS_SCALE_HEADER,
     CLASS_THRESHOLD_HEADER,
     CLOUD_CENTRE_HEADER,
-    CLOUD_CLASSES_HEADER,
     CLOUD_EXPLAINED_VARIANCE_HEADER,
     CLOUD_MIN_PAIRS,
     CLOUD_SIMILARITY_UNIT_HEADER,
@@ -180,8 +178,6 @@ class CloudView(BaseModel):
             (SelectionPolygons).
         query: Query of the search as its response's header QUERY_HEADER gives it (list
             of 64 floats). None for a cloud without a search.
-        classes: Keys of the classes that the cloud classes are chosen from (list of
-            str).
     """
 
     # Reject NaN and infinite values, which JSON parsing in Python lets through
@@ -191,7 +187,6 @@ class CloudView(BaseModel):
     query: list[float] | None = Field(
         default=None, min_length=len(EMBEDDING_BANDS), max_length=len(EMBEDDING_BANDS)
     )
-    classes: list[str] = []
 
 
 # LOADING
@@ -364,7 +359,6 @@ app.add_middleware(
         CLOUD_EXPLAINED_VARIANCE_HEADER,
         CLOUD_CENTRE_HEADER,
         CLOUD_SIMILARITY_UNIT_HEADER,
-        CLOUD_CLASSES_HEADER,
     ],
 )
 
@@ -881,31 +875,29 @@ def get_cloud_classes(
     pairs: CodePairs,
     pca: PCA,
     cloud_positions: CloudPositions,
-    class_ids: list[int],
 ) -> list[dict[str, str | float | list[float]]]:
-    """Return the cloud classes of a cloud, the largest share first.
+    """Return every class of the release with its share and place in a cloud.
+
+    Every class competes to be a pixel's most probable class. The classes come with the
+    largest share first, and classes that no pixel favours come last.
 
     Args:
         loaded: The area that the pixels lie in (LoadedArea).
         pairs: The cloud's code pairs and their pixel counts (CodePairs).
         pca: The cloud's axes (PCA).
         cloud_positions: The cloud's radius and centre (CloudPositions).
-        class_ids: IDs of the classes to choose from (list of int).
 
     Returns:
-        Each cloud class's key, its share of the pixels whose most probable class it is,
-        and its place in the cloud (list of dicts). The share and place are rounded to
-        four decimals.
+        Each class's key, its share of the pixels whose most probable class it is, and
+        its place in the cloud (list of dicts). The share and place are rounded to four
+        decimals.
     """
-    # Without classes to choose from, the cloud has no cloud classes
-    if not class_ids:
-        return []
     # Find the most probable class of a sample of the pixels, since scoring every pair
     # under every class takes about half a second for a large view
     sample: CodePairs = draw_pixel_sample(pairs=pairs)
     most_probable: np.ndarray = find_most_probable_classes(
-        class_signatures=loaded.class_signatures[class_ids],
-        classes=[loaded.labels.classes[class_id] for class_id in class_ids],
+        class_signatures=loaded.class_signatures,
+        classes=loaded.labels.classes,
         stage1_means=loaded.stage1_means,
         stage2_codes=loaded.stage2_codes,
         pairs=sample,
@@ -913,25 +905,26 @@ def get_cloud_classes(
     # Calculate the share of the sampled pixels whose most probable class is each class
     class_shares: np.ndarray = (
         np.bincount(
-            most_probable, weights=sample.pixel_counts, minlength=len(class_ids)
+            most_probable,
+            weights=sample.pixel_counts,
+            minlength=len(loaded.labels.classes),
         )
         / sample.pixel_counts.sum()
     )
     class_positions: np.ndarray = get_class_positions(
-        class_means=loaded.class_means[class_ids],
-        pca=pca,
-        cloud_positions=cloud_positions,
+        class_means=loaded.class_means, pca=pca, cloud_positions=cloud_positions
     )
+    # Order the classes by share, the largest first (the lower class ID first among
+    # equal shares)
+    ranked_ids: np.ndarray = np.argsort(a=-class_shares, kind="stable")
     # Four decimals, a hundredth of a percent and a ten-thousandth of a radius
     return [
         {
-            "key": loaded.labels.classes[class_ids[class_position]].key,
-            "share": round(float(class_shares[class_position]), ndigits=4),
-            "position": class_positions[class_position].round(4).tolist(),
+            "key": loaded.labels.classes[class_id].key,
+            "share": round(float(class_shares[class_id]), ndigits=4),
+            "position": class_positions[class_id].round(4).tolist(),
         }
-        for class_position in choose_cloud_classes(
-            class_shares=class_shares, class_positions=class_positions
-        )
+        for class_id in ranked_ids
     ]
 
 
@@ -940,7 +933,6 @@ def build_cloud_response(
     pairs: CodePairs,
     level: int,
     query_vector: np.ndarray | None,
-    class_ids: list[int],
 ) -> Response:
     """Place every code in the cloud of selected pixels and return a binary response.
 
@@ -955,14 +947,14 @@ def build_cloud_response(
         level: Pyramid level at which the pixels were read.
         query_vector: Query of the search that the cloud follows (float64 unit vector,
             64), or None.
-        class_ids: IDs of the classes that the cloud classes are chosen from (list of
-            int).
 
     Returns:
         HTTP response of the type application/octet-stream. Its body holds the cloud
         position of every stage-1 code and then of every stage-2 code (three
-        little-endian float32 values x, y and z per code). Its headers name the
-        following, each list separated by commas.
+        little-endian float32 values x, y and z per code). Every class follows in a
+        JSON list in UTF-8, the largest share first. Each gives the class's key, the
+        share of the pixels whose most probable class it is, and the class's place in
+        the cloud. The headers name the following, each list separated by commas.
             - SELECTION_LEVEL_HEADER: the pyramid level at which the pixels were read.
             - CLOUD_EXPLAINED_VARIANCE_HEADER: the share of the pixels' variance along
               each axis, rounded to four decimals.
@@ -970,9 +962,6 @@ def build_cloud_response(
               cloud radius.
             - CLOUD_SIMILARITY_UNIT_HEADER: only with a query, the similarity as the
               page decodes it per unit along the first axis.
-            - CLOUD_CLASSES_HEADER: the cloud classes as a JSON list, the largest share
-              first. Each gives the class's key, the share of the pixels whose most
-              probable class it is, and the class's place in the cloud.
         The page places a pixel at its inverse length times the sum of its two codes'
         positions, minus the centre. Each value is written so that it reads back as
         exactly the same number.
@@ -1012,16 +1001,6 @@ def build_cloud_response(
         CLOUD_CENTRE_HEADER: ",".join(
             str(float(value)) for value in cloud_positions.centre
         ),
-        CLOUD_CLASSES_HEADER: json.dumps(
-            obj=get_cloud_classes(
-                loaded=loaded,
-                pairs=pairs,
-                pca=pca,
-                cloud_positions=cloud_positions,
-                class_ids=class_ids,
-            ),
-            separators=(",", ":"),
-        ),
     }
     # With a query, give the page's similarity per unit along the first axis, so the
     # page can place the slider's threshold in the cloud. The page's similarity is the
@@ -1031,8 +1010,17 @@ def build_cloud_response(
             get_search_scale(loaded=loaded, query_vector=query_vector)
             * cloud_positions.radius
         )
+    # Append the cloud classes to the positions, since a header limits how many classes
+    # fit
+    cloud_classes: str = json.dumps(
+        obj=get_cloud_classes(
+            loaded=loaded, pairs=pairs, pca=pca, cloud_positions=cloud_positions
+        ),
+        separators=(",", ":"),
+    )
     return Response(
-        content=cloud_positions.code_positions.tobytes(),
+        content=cloud_positions.code_positions.tobytes()
+        + cloud_classes.encode(encoding="utf-8"),
         media_type="application/octet-stream",
         headers=headers,
     )
@@ -1136,11 +1124,9 @@ def cloud(area: str, cloud_view: CloudView) -> Response:
 
     Raises:
         HTTPException: 404 if the area isn't loaded, and 422 if the view holds fewer
-            than CLOUD_MIN_PAIRS different code pairs of the area or the release has no
-            class with one of the keys.
+            than CLOUD_MIN_PAIRS different code pairs of the area.
     """
     loaded: LoadedArea = get_area(area=area)
-    class_ids: list[int] = find_class_ids(loaded=loaded, keys=cloud_view.classes)
     # Read the view's pixels at the finest level within the budgets
     view: BaseGeometry = cloud_view.view.geometry
     level: int = choose_selection_level(metadata=loaded.metadata, geometry=view)
@@ -1164,7 +1150,6 @@ def cloud(area: str, cloud_view: CloudView) -> Response:
         ),
         level=level,
         query_vector=query_vector,
-        class_ids=class_ids,
     )
 
 

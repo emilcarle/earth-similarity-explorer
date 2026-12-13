@@ -11,6 +11,7 @@ export type SidebarHandlers = {
   onRemoveClass: (key: string) => void;
   onClearClasses: () => void;
   onToggleClass: (key: string) => void;
+  onToggleSet: (setId: string) => void;
   onAddClass: (key: string) => void;
 };
 
@@ -184,7 +185,17 @@ export function initSidebar(app: App, handlers: SidebarHandlers): void {
             return row;
           }),
       );
-      group.append(createElement("summary", "set-name", set.name), list);
+      const summary = createElement("summary", "set-name");
+      const toggle = createElement("button", "set-toggle mono");
+      toggle.type = "button";
+      toggle.dataset.set = set.id;
+      // A click on the toggle switches the classes without folding the set
+      toggle.addEventListener("click", (event) => {
+        event.preventDefault();
+        handlers.onToggleSet(set.id);
+      });
+      summary.append(createElement("span", "", set.name), toggle);
+      group.append(summary, list);
       return group;
     }),
   );
@@ -212,5 +223,13 @@ export function showSidebar(app: App, handlers: SidebarHandlers): void {
       add.disabled = selected || full;
       add.dataset.selected = String(selected);
     }
+  }
+  for (const toggle of document.querySelectorAll<HTMLButtonElement>(
+    ".set-toggle",
+  )) {
+    const allActive = app.labels.classes
+      .filter(({ label_set }) => label_set === toggle.dataset.set)
+      .every(({ key }) => app.activeClasses.has(key));
+    toggle.textContent = allActive ? TEXT.setNone : TEXT.setAll;
   }
 }

@@ -30,3 +30,6 @@ infrastructure/.aws-sam/
 web/node_modules/
 # Screenshots Vitest takes of failed browser tests
 web/.vitest/
+
+# Knowledge graph of the code, rebuilt locally by graphify's git hooks
+graphify-out/

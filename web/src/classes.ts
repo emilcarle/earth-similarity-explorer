@@ -1,12 +1,57 @@
+import { decode } from "fast-png";
 import { type ClassScores, fetchClassScores } from "./api";
-import type { CloudPoints } from "./points";
 import type { LabelClass, ReleaseMetadata } from "./release";
 import type { Bounds } from "./scene";
-import { SCORE_LEVEL_MAX } from "./settings";
-import { findHighlightedPixels } from "./tiles";
+import {
+  CLASS_CURVE_STEPS,
+  CLASS_LOADS_AT_ONCE,
+  MAX_SHOWN_CLASSES,
+  NO_CLASS,
+  NO_CODE_ID,
+  SCORE_LEVEL_MAX,
+} from "./settings";
+import {
+  findHighlightedPixels,
+  getInverseLength,
+  readPackedId,
+  splitPackedId,
+} from "./tiles";
+
+/** A shown class's decoded scores and probability curve, as the workers read them. */
+export type ClassTable = {
+  slot: number;
+  stage1: Float32Array;
+  stage2: Float32Array;
+  curveBottom: number;
+  curveTop: number;
+  curve: Float32Array;
+};
 
 const loads = new Map<string, Promise<ClassScores>>();
+const waitingLoads: (() => void)[] = [];
+let runningLoads = 0;
 
+/** Wait until fewer than CLASS_LOADS_AT_ONCE class loads are running. */
+async function startLoad(): Promise<void> {
+  if (runningLoads < CLASS_LOADS_AT_ONCE) {
+    runningLoads++;
+    return;
+  }
+  // The finished load hands its turn to this one
+  await new Promise<void>((resolve) => waitingLoads.push(resolve));
+}
+
+/** Hand the finished load's turn to the next waiting load. */
+function finishLoad(): void {
+  const next = waitingLoads.shift();
+  if (next) {
+    next();
+  } else {
+    runningLoads--;
+  }
+}
+
+/** Load a class's own search once, at most CLASS_LOADS_AT_ONCE classes at a time. */
 export function loadClassScores(
   area: string,
   key: string,
@@ -16,12 +61,21 @@ export function loadClassScores(
   if (cached) {
     return cached;
   }
-  const load = fetchClassScores(area, key, metadata);
+  const load = (async () => {
+    await startLoad();
+    try {
+      return await fetchClassScores(area, key, metadata);
+    } finally {
+      finishLoad();
+    }
+  })();
+  // Forget a failed load, so the next request tries again
   load.catch(() => loads.delete(key));
   loads.set(key, load);
   return load;
 }
 
+/** Return a class's probability at a score, read from the class's curve. */
 export function getClassProbability(
   labelClass: LabelClass,
   score: number,
@@ -49,43 +103,238 @@ export function getClassProbability(
   return probabilities[low] + t * (probabilities[high] - probabilities[low]);
 }
 
-function decodeLevels(levels: Uint16Array, bound: number): Float32Array {
-  return Float32Array.from(
-    levels,
-    (level) => (level / SCORE_LEVEL_MAX) * 2 * bound - bound,
+/** Decode a class's score levels and divide them by the class's score scale. */
+function decodeClassScores(
+  levels: Uint16Array,
+  bound: number,
+  scale: number,
+): Float32Array {
+  const scores = new Float32Array(levels.length);
+  // A plain loop, since Float32Array.from with a callback takes several times as long
+  for (let code = 0; code < levels.length; code++) {
+    scores[code] =
+      ((levels[code] / SCORE_LEVEL_MAX) * 2 * bound - bound) / scale;
+  }
+  return scores;
+}
+
+/** Build a shown class's table, with its decoded scores and its curve at even steps. */
+export function buildClassTable(
+  labelClass: LabelClass,
+  scores: ClassScores,
+  slot: number,
+  metadata: ReleaseMetadata,
+): ClassTable {
+  const curveBottom = labelClass.curve_scores[0];
+  const curveTop = labelClass.curve_scores[labelClass.curve_scores.length - 1];
+  // Read the curve at CLASS_CURVE_STEPS scores from its first point to its last
+  const curve = Float32Array.from({ length: CLASS_CURVE_STEPS }, (_, step) =>
+    getClassProbability(
+      labelClass,
+      curveBottom + (step / (CLASS_CURVE_STEPS - 1)) * (curveTop - curveBottom),
+    ),
+  );
+  return {
+    slot,
+    stage1: decodeClassScores(
+      scores.scores.stage1,
+      metadata.stage1_score_bound,
+      scores.scale,
+    ),
+    stage2: decodeClassScores(
+      scores.scores.stage2,
+      metadata.stage2_score_bound,
+      scores.scale,
+    ),
+    curveBottom,
+    curveTop,
+    curve,
+  };
+}
+
+/** Read a class's probability at a score from the class's evenly spaced curve. */
+function readCurve(table: ClassTable, score: number): number {
+  const span = table.curveTop - table.curveBottom;
+  // Place the score on the curve's steps, flat beyond its ends
+  const share =
+    span > 0 ? Math.min(Math.max((score - table.curveBottom) / span, 0), 1) : 0;
+  const step = share * (CLASS_CURVE_STEPS - 1);
+  const low = Math.min(Math.floor(step), CLASS_CURVE_STEPS - 2);
+  // Interpolate linearly between the two steps around the score
+  return (
+    table.curve[low] + (step - low) * (table.curve[low + 1] - table.curve[low])
   );
 }
 
-export function findMostProbableClasses(
-  points: CloudPoints,
-  classes: { labelClass: LabelClass; scores: ClassScores }[],
-  metadata: ReleaseMetadata,
-): Uint8Array {
-  const decoded = classes.map(({ scores }) => ({
-    stage1: decodeLevels(scores.scores.stage1, metadata.stage1_score_bound),
-    stage2: decodeLevels(scores.scores.stage2, metadata.stage2_score_bound),
-    scale: scores.scale,
-  }));
-  const winners = new Uint8Array(points.count).fill(255);
-  for (let point = 0; point < points.count; point++) {
-    const stage1Code = points.codes[2 * point];
-    const stage2Code = points.codes[2 * point + 1];
-    const inverseLength = points.inverseLengths[point];
-    let best = -1;
-    classes.forEach(({ labelClass }, i) => {
-      const { stage1, stage2, scale } = decoded[i];
-      const score =
-        ((stage1[stage1Code] + stage2[stage2Code]) * inverseLength) / scale;
-      const probability = getClassProbability(labelClass, score);
-      if (probability > best) {
-        best = probability;
-        winners[point] = i;
-      }
-    });
+/**
+ * Write a pixel's most probable shown class and its probability into pixelClasses.
+ *
+ * The first of several equally probable classes wins.
+ */
+function writePixelClass(
+  tables: ClassTable[],
+  stage1Code: number,
+  stage2Code: number,
+  inverseLength: number,
+  pixelClasses: Uint8Array,
+  pixel: number,
+): void {
+  let bestSlot = NO_CLASS;
+  let bestProbability = 0;
+  // Keep the class that is more probable than every class before it
+  for (const table of tables) {
+    const probability = readCurve(
+      table,
+      (table.stage1[stage1Code] + table.stage2[stage2Code]) * inverseLength,
+    );
+    if (bestSlot === NO_CLASS || probability > bestProbability) {
+      bestSlot = table.slot;
+      bestProbability = probability;
+    }
   }
-  return winners;
+  pixelClasses[2 * pixel] = bestSlot;
+  pixelClasses[2 * pixel + 1] = Math.round(bestProbability * 255);
 }
 
+/** Copy a pixel's class and probability to another pixel of the same code pair. */
+function copyPixelClass(
+  pixelClasses: Uint8Array,
+  from: number,
+  to: number,
+): void {
+  pixelClasses[2 * to] = pixelClasses[2 * from];
+  pixelClasses[2 * to + 1] = pixelClasses[2 * from + 1];
+}
+
+/**
+ * Find each pixel's most probable shown class and that class's probability.
+ *
+ * Returns two bytes per pixel, the class's slot and its probability times 255.
+ */
+export function findPixelClasses(
+  tables: ClassTable[],
+  codes: Float32Array,
+  inverseLengths: Float32Array,
+  metadata: ReleaseMetadata,
+): Uint8Array {
+  const pixelClasses = new Uint8Array(2 * inverseLengths.length);
+  const firstPixels = new Map<number, number>();
+  for (let pixel = 0; pixel < inverseLengths.length; pixel++) {
+    const stage1Code = codes[2 * pixel];
+    const stage2Code = codes[2 * pixel + 1];
+    // Pixels of the same pair share their class, since a pair's inverse length
+    // depends only on its codes
+    const pair = (stage1Code << metadata.stage2_bits) | stage2Code;
+    const first = firstPixels.get(pair);
+    if (first !== undefined) {
+      copyPixelClass(pixelClasses, first, pixel);
+      continue;
+    }
+    firstPixels.set(pair, pixel);
+    writePixelClass(
+      tables,
+      stage1Code,
+      stage2Code,
+      inverseLengths[pixel],
+      pixelClasses,
+      pixel,
+    );
+  }
+  return pixelClasses;
+}
+
+/** Find the most probable shown class of each pixel of a code tile, in pixel order. */
+export function findTileClasses(
+  png: ArrayBuffer,
+  tables: ClassTable[],
+  metadata: ReleaseMetadata,
+): Uint8Array {
+  const image = decode(png);
+  const pixelCount = image.width * image.height;
+  const pixelClasses = new Uint8Array(2 * pixelCount);
+  const firstPixels = new Map<number, number>();
+  for (let pixel = 0; pixel < pixelCount; pixel++) {
+    const i = pixel * image.channels;
+    const id = readPackedId(image.data, i);
+    // Pixels outside the area have no class
+    if (id === NO_CODE_ID) {
+      pixelClasses[2 * pixel] = NO_CLASS;
+      continue;
+    }
+    // Pixels of the same pair share their class, since a pair's inverse length
+    // depends only on its codes
+    const first = firstPixels.get(id);
+    if (first !== undefined) {
+      copyPixelClass(pixelClasses, first, pixel);
+      continue;
+    }
+    firstPixels.set(id, pixel);
+    const [stage1Code, stage2Code] = splitPackedId(id, metadata);
+    writePixelClass(
+      tables,
+      stage1Code,
+      stage2Code,
+      getInverseLength(image.data[i + 3], metadata),
+      pixelClasses,
+      pixel,
+    );
+  }
+  return pixelClasses;
+}
+
+/** Return the share of the pixels whose most probable class has each slot. */
+export function getClassShares(pixelClasses: Uint8Array): Float64Array {
+  const shares = new Float64Array(MAX_SHOWN_CLASSES);
+  const pixelCount = pixelClasses.length / 2;
+  for (let pixel = 0; pixel < pixelCount; pixel++) {
+    const slot = pixelClasses[2 * pixel];
+    if (slot !== NO_CLASS) {
+      shares[slot] += 1 / pixelCount;
+    }
+  }
+  return shares;
+}
+
+/**
+ * Give each active class a colour slot.
+ *
+ * A class that stays active keeps its slot. The newly active classes take the first
+ * free slots, the largest class first, while slots are left.
+ */
+export function assignClassSlots(
+  previous: Map<string, number>,
+  activeClasses: LabelClass[],
+): Map<string, number> {
+  const slots = new Map<string, number>();
+  // Keep the slot of each class that stays active
+  for (const { key } of activeClasses) {
+    const slot = previous.get(key);
+    if (slot !== undefined) {
+      slots.set(key, slot);
+    }
+  }
+  // Give the newly active classes the first free slots, the largest class first, so
+  // the most common classes get the palette's most distinct colours
+  const used = new Set(slots.values());
+  const bySize = [...activeClasses].sort((a, b) => b.pixels - a.pixels);
+  for (const { key } of bySize) {
+    if (slots.has(key)) {
+      continue;
+    }
+    const free = Array.from(
+      { length: MAX_SHOWN_CLASSES },
+      (_, slot) => slot,
+    ).find((slot) => !used.has(slot));
+    if (free === undefined) {
+      break;
+    }
+    slots.set(key, free);
+    used.add(free);
+  }
+  return slots;
+}
+
+/** Return the bounds of a tile's pixels that a class's own search highlights. */
 export function findClassBounds(
   png: ArrayBuffer,
   scores: ClassScores,

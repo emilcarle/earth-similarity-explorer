@@ -1,3 +1,4 @@
+import { findPixelClasses, findTileClasses } from "./classes";
 import { findSelectedPixels } from "./points";
 import { drawPolygonMask } from "./selection";
 import { decodeCodeTile, findHighlightedPixels } from "./tiles";
@@ -27,6 +28,16 @@ function runTask(request: WorkerRequest): {
     for (let pixel = 0; pixel < output.length; pixel++) {
       output[pixel] &= area[pixel];
     }
+    return { output, transfer: [output.buffer as ArrayBuffer] };
+  }
+  if (request.task === "findTileClasses") {
+    const { png, tables, metadata } = request.input;
+    const output = findTileClasses(png, tables, metadata);
+    return { output, transfer: [output.buffer as ArrayBuffer] };
+  }
+  if (request.task === "findPointClasses") {
+    const { codes, inverseLengths, tables, metadata } = request.input;
+    const output = findPixelClasses(tables, codes, inverseLengths, metadata);
     return { output, transfer: [output.buffer as ArrayBuffer] };
   }
   const { png, view, bounds, metadata } = request.input;

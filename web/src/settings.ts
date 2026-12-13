@@ -6,6 +6,7 @@ export const API_URL = import.meta.env.VITE_API_URL ?? "/api";
 export const RELEASE_URL =
   import.meta.env.VITE_RELEASE_URL ?? "/release/{area}";
 export const AREA_ID = "upper-bavaria";
+export const DEFAULT_LABEL_SET = "lbm-de-2024-land-cover";
 
 export const NO_CODE_ID = 2 ** sharedSettings.CODE_ID_BITS - 1;
 export const SCORE_LEVEL_MAX = sharedSettings.SCORE_LEVEL_MAX;
@@ -23,7 +24,6 @@ export const CLOUD_EXPLAINED_VARIANCE_HEADER =
 export const CLOUD_CENTRE_HEADER = sharedSettings.CLOUD_CENTRE_HEADER;
 export const CLOUD_SIMILARITY_UNIT_HEADER =
   sharedSettings.CLOUD_SIMILARITY_UNIT_HEADER;
-export const CLOUD_CLASSES_HEADER = sharedSettings.CLOUD_CLASSES_HEADER;
 export const BODY_HASH_HEADER = sharedSettings.BODY_HASH_HEADER;
 export const PINNED_RELEASES: Record<string, string> =
   sharedSettings.PINNED_RELEASES;
@@ -96,35 +96,72 @@ export const CLOUD_HAZE_INLIER_SHARE = 0.85;
 export const CLOUD_HAZE_RADIUS_SHARE = 0.06;
 export const CLOUD_HAZE_ALPHA = 22;
 export const CLOUD_CLASS_MIN_EXTENT_SHARE = 0.1;
+export const CLOUD_LABEL_MIN_SIZE_PX = 10;
+export const CLOUD_LABEL_MAX_SIZE_PX = 18;
 export const CLOUD_AXIS_FONT = '"JetBrains Mono", monospace';
 export const CLOUD_PLANE_FILL_ALPHA = 40;
 export const CLOUD_PLANE_LINE_ALPHA = 170;
 
-export type Overlay = "trueColour" | "desaturated" | "similarity" | "classes";
+export type Overlay =
+  | "trueColour"
+  | "desaturated"
+  | "similarity"
+  | "classes"
+  | "association";
 export const OVERLAYS: Overlay[] = [
   "trueColour",
   "desaturated",
   "similarity",
   "classes",
+  "association",
 ];
+export const CLASS_OVERLAYS: Overlay[] = ["classes", "association"];
 export const OVERLAY_ACCENTS: Record<Overlay, Rgb> = {
   trueColour: [255, 95, 162],
   desaturated: [255, 194, 74],
   similarity: [70, 217, 255],
   classes: [96, 226, 128],
+  association: [255, 112, 84],
 };
+// Made with the glasbey package, kept apart from the background, white, a dark grey
+// and the Classes accent. A colour slot takes the first free colour.
 export const CLASS_COLORS: Rgb[] = [
-  [255, 99, 71],
-  [64, 156, 255],
-  [255, 214, 51],
-  [204, 102, 255],
-  [255, 150, 40],
-  [255, 120, 200],
-  [150, 210, 255],
-  [190, 130, 80],
-  [140, 110, 230],
-  [255, 170, 150],
+  [255, 73, 0],
+  [202, 40, 255],
+  [12, 138, 255],
+  [158, 134, 0],
+  [255, 166, 182],
+  [255, 215, 0],
+  [0, 243, 255],
+  [49, 154, 134],
+  [194, 174, 255],
+  [239, 0, 130],
+  [0, 162, 0],
+  [150, 105, 255],
+  [255, 154, 97],
+  [186, 109, 101],
+  [174, 125, 182],
+  [154, 194, 0],
+  [150, 255, 0],
+  [247, 130, 255],
+  [0, 178, 215],
+  [121, 170, 105],
+  [210, 231, 150],
+  [198, 105, 0],
+  [162, 243, 210],
+  [255, 101, 117],
+  [0, 206, 174],
+  [162, 210, 255],
+  [134, 146, 198],
+  [255, 194, 255],
+  [251, 16, 219],
+  [198, 174, 97],
 ];
+export const MAX_SHOWN_CLASSES = CLASS_COLORS.length;
+export const NO_CLASS = 255;
+export const CLASS_CURVE_STEPS = 256;
+export const CLASS_LOADS_AT_ONCE = 3;
+export const CLASS_OPACITY = 0.75;
 export const HIGHLIGHT_OPACITY = 0.5;
 export const SELECTION_COLOR: Rgb = [255, 255, 255];
 export const SELECTED_OPACITY = 0.45;
@@ -140,6 +177,13 @@ export const HEATMAP_RAMP: Rgb[] = [
   [252, 253, 191],
 ];
 export const HEATMAP_OPACITY = 0.95;
+export const ASSOCIATION_RAMP: Rgb[] = [
+  [0, 34, 78],
+  [59, 73, 108],
+  [125, 124, 120],
+  [188, 175, 111],
+  [254, 232, 56],
+];
 export const DESATURATED_BRIGHTNESS = 0.55;
 export const SELECTOR_COLOR: Rgb = [255, 255, 255];
 export const SELECTOR_WIDTH_PX = 1.5;

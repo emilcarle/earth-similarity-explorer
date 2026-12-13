@@ -1,5 +1,6 @@
 import { type App, animate, flyTo, hasSelection } from "./app";
 import { findClassBounds, loadClassScores } from "./classes";
+import { changeActiveClasses } from "./classOverlay";
 import { flyToCloudPoints, refreshCloud, updateCloudMarks } from "./cloudView";
 import { clearMasks, redrawMasks } from "./masks";
 import { type Bounds, frameViewState } from "./scene";
@@ -95,14 +96,30 @@ export function clearSelection(app: App): void {
   changeSelection(app);
 }
 
+/** Switch a class on or off for the class overlays, tooltips and cloud labels. */
 export function toggleActiveClass(app: App, key: string): void {
   if (app.activeClasses.has(key)) {
     app.activeClasses.delete(key);
   } else {
     app.activeClasses.add(key);
   }
-  app.onChange();
-  refreshCloud(app);
+  changeActiveClasses(app);
+}
+
+/** Switch off every class of a label set if all are on, and otherwise switch all on. */
+export function toggleLabelSet(app: App, setId: string): void {
+  const keys = app.labels.classes
+    .filter(({ label_set }) => label_set === setId)
+    .map(({ key }) => key);
+  const allActive = keys.every((key) => app.activeClasses.has(key));
+  for (const key of keys) {
+    if (allActive) {
+      app.activeClasses.delete(key);
+    } else {
+      app.activeClasses.add(key);
+    }
+  }
+  changeActiveClasses(app);
 }
 
 function flyToBounds(app: App, [left, bottom, right, top]: Bounds): void {

@@ -1,3 +1,4 @@
+import type { ClassTable } from "./classes";
 import type { SelectedPixels } from "./points";
 import type { ReleaseMetadata } from "./release";
 import type { Bounds } from "./scene";
@@ -23,6 +24,23 @@ export type WorkerTasks = {
       rings: Ring[];
       classes: ScorePart[];
       bounds: Bounds;
+      metadata: ReleaseMetadata;
+    };
+    output: Uint8Array;
+  };
+  findTileClasses: {
+    input: {
+      png: ArrayBuffer;
+      tables: ClassTable[];
+      metadata: ReleaseMetadata;
+    };
+    output: Uint8Array;
+  };
+  findPointClasses: {
+    input: {
+      codes: Float32Array;
+      inverseLengths: Float32Array;
+      tables: ClassTable[];
       metadata: ReleaseMetadata;
     };
     output: Uint8Array;

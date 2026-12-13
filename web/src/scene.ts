@@ -429,7 +429,7 @@ export type CloudData = {
 export function buildCloudData(
   points: CloudPoints,
   selected: Float32Array,
-  classColors: Uint8Array,
+  pointClasses: Uint8Array,
 ): CloudData {
   return {
     length: points.count,
@@ -440,7 +440,7 @@ export function buildCloudData(
       getInverseLength: { value: points.inverseLengths, size: 1 },
       getStackOffset: { value: points.stackOffsets, size: 3 },
       getSelected: { value: selected, size: 1 },
-      getClassColor: { value: classColors, size: 4, normalized: true },
+      getClasses: { value: pointClasses, size: 2, normalized: true },
     },
   };
 }

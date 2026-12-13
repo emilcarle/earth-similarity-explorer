@@ -1,5 +1,5 @@
 import type { Layer, OrbitViewState } from "@deck.gl/core";
-import { type CloudClass, type CloudResult, fetchCloud } from "./api";
+import { type CloudResult, fetchCloud } from "./api";
 import {
   type App,
   animate,
@@ -15,7 +15,7 @@ import {
   type Transition,
   type ViewMode,
 } from "./app";
-import { findMostProbableClasses, loadClassScores } from "./classes";
+import { refreshClasses } from "./classOverlay";
 import { createPositionTexture, getCloudPlace } from "./cloud";
 import { loadTiles, setMapViewport } from "./map";
 import { buildCloudPoints, type CloudPoints, chooseCloudLevel } from "./points";
@@ -48,11 +48,15 @@ import {
   CLOUD_HAZE_INLIER_SHARE,
   CLOUD_HAZE_MAX_POINTS,
   CLOUD_HAZE_RADIUS_SHARE,
+  CLOUD_LABEL_MAX_SIZE_PX,
+  CLOUD_LABEL_MIN_SIZE_PX,
   CLOUD_ROTATION_X,
   CLOUD_TICK_PERCENT_STEP,
   FLIGHT_FILL_SHARE,
   FLIGHT_S,
   MAP_FADE_S,
+  MAX_SHOWN_CLASSES,
+  NO_CLASS,
   type Rgb,
   SELECTION_MAX_POLYGONS,
   TRANSITION_BURST_PX,
@@ -144,7 +148,7 @@ function findSelectionBits(app: App, points: CloudPoints): Uint16Array {
 }
 
 function rebuildCloudData(cloud: Cloud): void {
-  cloud.data = buildCloudData(cloud.points, cloud.selected, cloud.classColors);
+  cloud.data = buildCloudData(cloud.points, cloud.selected, cloud.pointClasses);
 }
 
 export function updateCloudMarks(app: App): void {
@@ -157,42 +161,6 @@ export function updateCloudMarks(app: App): void {
     bits > 0 ? 1 : 0,
   );
   rebuildCloudData(cloud);
-  animate(app);
-}
-
-export function getCloudClasses(app: App): CloudClass[] {
-  return app.cloud?.positions?.classes ?? [];
-}
-
-async function updateCloudClasses(app: App): Promise<void> {
-  const { cloud } = app;
-  const classes = getCloudClasses(app);
-  if (!cloud) {
-    return;
-  }
-  const scores = await Promise.all(
-    classes.map(({ key }) => loadClassScores(AREA_ID, key, app.metadata)),
-  );
-  if (app.cloud !== cloud || getCloudClasses(app) !== classes) {
-    return;
-  }
-  cloud.winners = findMostProbableClasses(
-    cloud.points,
-    classes.map(({ key }, i) => ({
-      labelClass: getLabelClass(app, key),
-      scores: scores[i],
-    })),
-    app.metadata,
-  );
-  cloud.classColors = new Uint8Array(4 * cloud.points.count);
-  cloud.winners.forEach((winner, point) => {
-    if (winner < classes.length) {
-      cloud.classColors.set([...CLASS_COLORS[winner], 255], 4 * point);
-    }
-  });
-  cloud.classPlaces = null;
-  rebuildCloudData(cloud);
-  app.onChange();
   animate(app);
 }
 
@@ -229,7 +197,6 @@ function showCloud(app: App): void {
     AREA_ID,
     viewPolygons,
     query,
-    [...app.activeClasses],
     app.metadata,
   );
   const request = ++app.latestCloud;
@@ -281,7 +248,7 @@ function showCloud(app: App): void {
     );
     started.cameraStart = started.settleStart;
     app.loading = null;
-    updateCloudClasses(app).catch(app.onError);
+    refreshClasses(app);
     app.onChange();
   };
   points
@@ -293,9 +260,9 @@ function showCloud(app: App): void {
       const selected = Float32Array.from(selectionBits, (bits) =>
         bits > 0 ? 1 : 0,
       );
-      const classColors = new Uint8Array(4 * result.count);
+      const pointClasses = new Uint8Array(2 * result.count).fill(NO_CLASS);
       app.cloud = {
-        data: buildCloudData(result, selected, classColors),
+        data: buildCloudData(result, selected, pointClasses),
         points: result,
         pixelSize:
           app.metadata.pixel_size_m *
@@ -306,11 +273,14 @@ function showCloud(app: App): void {
         positionTexture: null,
         selectionBits,
         selected,
-        winners: new Uint8Array(result.count).fill(255),
-        classColors,
+        pointClasses,
+        classShares: new Float64Array(MAX_SHOWN_CLASSES),
+        classKey: null,
+        shownClasses: [],
         classPlaces: null,
       };
       started.burstStart = clock();
+      refreshClasses(app);
       settleWhenReady();
       app.onChange();
       animate(app);
@@ -365,9 +335,6 @@ function reverseToMap(app: App): void {
 function leaveCloud(app: App): void {
   app.view = "map";
   app.inspection = null;
-  if (app.overlay === "classes") {
-    app.overlay = app.mapOverlay;
-  }
   app.onChange();
   animate(app);
 }
@@ -471,7 +438,7 @@ export function refreshCloud(app: App): void {
   const request = ++app.latestCloud;
   app.loading = "cloud";
   app.onChange();
-  fetchCloud(AREA_ID, cloud.view, query, [...app.activeClasses], app.metadata)
+  fetchCloud(AREA_ID, cloud.view, query, app.metadata)
     .then((result) => {
       if (request !== app.latestCloud || app.cloud !== cloud) {
         return;
@@ -504,7 +471,7 @@ export function refreshCloud(app: App): void {
         app.hoveredPoint = -1;
       }
       cloud.positions = result;
-      updateCloudClasses(app).catch(app.onError);
+      refreshClasses(app);
       app.onChange();
       animate(app);
     })
@@ -628,31 +595,65 @@ export type CloudLabel = {
   y: number;
   text: string;
   color: Rgb;
+  size: number;
+  layer: number;
+  dimmed: boolean;
 };
 
-function getClassColor(app: App, index: number): Rgb {
+/** Return the colour of a class slot, which only the Classes overlay shows. */
+function getClassColor(app: App, slot: number): Rgb {
   return app.overlay === "classes"
-    ? CLASS_COLORS[index]
+    ? CLASS_COLORS[slot]
     : CLOUD_AXIS_LABEL_COLOR;
 }
 
+/**
+ * List a label for each shown class, at the class's mean.
+ *
+ * A label grows with the share of the points that favour its class, and a label of a
+ * smaller share lies on top. The label of a class that no point favours is dimmed.
+ */
 export function listCloudLabels(app: App): CloudLabel[] {
+  const { cloud } = app;
   const viewport = app.scene.makeViewport(app.scene.getCamera());
-  if (!app.cloud || app.transition || !viewport) {
+  if (!cloud?.positions || app.transition || !viewport) {
     return [];
   }
-  return getCloudClasses(app).map(({ key, position }, i) => {
+  const { classShares } = cloud;
+  const largestShare = Math.max(...classShares);
+  const places = new Map(
+    cloud.positions.classes.map(({ key, position }) => [key, position]),
+  );
+  // Label every shown class, the largest share first
+  const labelled = [...cloud.shownClasses].sort(
+    (a, b) => classShares[b.slot] - classShares[a.slot],
+  );
+  return labelled.flatMap(({ key, slot }, rank) => {
+    const place = places.get(key);
+    if (!place) {
+      return [];
+    }
     const labelClass = getLabelClass(app, key);
     const [x, y] = viewport.project(
-      position.map((value) => value * app.cloudHalfWidth),
+      place.map((value) => value * app.cloudHalfWidth),
     );
-    return {
-      key,
-      x,
-      y,
-      text: classLabel(getSetName(app, labelClass), labelClass.name),
-      color: getClassColor(app, i),
-    };
+    // Grow the label's area with its class's share, up to the largest share
+    const growth =
+      largestShare > 0 ? Math.sqrt(classShares[slot] / largestShare) : 0;
+    return [
+      {
+        key,
+        x,
+        y,
+        text: classLabel(getSetName(app, labelClass), labelClass.name),
+        color: getClassColor(app, slot),
+        size:
+          CLOUD_LABEL_MIN_SIZE_PX +
+          growth * (CLOUD_LABEL_MAX_SIZE_PX - CLOUD_LABEL_MIN_SIZE_PX),
+        layer: rank + 1,
+        dimmed: classShares[slot] === 0,
+      },
+    ];
   });
 }
 
@@ -665,15 +666,13 @@ function findClassPlaces(app: App, cloud: Cloud, key: string): Place[] {
   if (cloud.classPlaces?.key === key) {
     return cloud.classPlaces.places;
   }
-  const index = getCloudClasses(app).findIndex(
-    (cloudClass) => cloudClass.key === key,
-  );
+  const slot = cloud.shownClasses.find((shown) => shown.key === key)?.slot;
   const points: number[] = [];
-  cloud.winners.forEach((winner, point) => {
-    if (winner === index) {
+  for (let point = 0; point < cloud.points.count; point++) {
+    if (cloud.pointClasses[2 * point] === slot) {
       points.push(point);
     }
-  });
+  }
   const step = Math.ceil(points.length / CLOUD_HAZE_MAX_POINTS);
   const places = points
     .filter((_, i) => i % step === 0)
@@ -731,7 +730,6 @@ export function cloudSceneLayers(
       colorMix: state.colorMix,
       halfWidth: app.cloudHalfWidth,
       pixelSize: cloud.pixelSize,
-      overlay: app.overlay,
       halo: false,
     },
     state.pointOpacity,
@@ -770,14 +768,14 @@ export function cloudSceneLayers(
     }
   }
   if (!transition) {
-    const hovered = getCloudClasses(app).findIndex(
-      (cloudClass) => cloudClass.key === app.hoveredClass,
+    const hovered = cloud.shownClasses.find(
+      (shown) => shown.key === app.hoveredClass,
     );
-    if (hovered >= 0 && app.hoveredClass) {
+    if (hovered) {
       layers.push(
         classHazeLayer(
-          findClassPlaces(app, cloud, app.hoveredClass),
-          getClassColor(app, hovered),
+          findClassPlaces(app, cloud, hovered.key),
+          getClassColor(app, hovered.slot),
           CLOUD_HAZE_RADIUS_SHARE * app.cloudHalfWidth,
         ),
       );
