@@ -6,14 +6,17 @@ tiles. A large or scattered ground is therefore read more coarsely. The codes an
 inverse lengths of its pixels come from the code tiles that it reaches into.
 
 Terms:
-    selection: The pixels that a visitor selects, made of clicked cells, drawn
-        polygons, similar parts and class parts. A pixel that lies in several parts
-        counts once.
+    selection: The pixels that a visitor selects, made of parts.
+    part: One drawn polygon, all clicked cells together, one similar part or one class
+        part. A pixel that lies in several parts counts in each of them.
+    part weight: Share of a selection's mean that a part's mean makes up. The kinds of
+        part share the weight equally, and so do the parts of one kind.
     cell: Square of the code raster at a pyramid level, which a click selects. At level
         L a cell is 2^L pixels wide. Its column and row count from the code raster's
         top-left corner.
-    ground: The land that a selection's cells and polygons cover, as one geometry in
-        the area's UTM metres. It selects the area's pixels whose centres lie inside it.
+    ground: The land that a selection's cells and polygons cover, in the area's UTM
+        metres. Its parts are the polygons and the cells together. It selects the
+        area's pixels whose centres lie inside it.
     highlight part: Pixels of the whole area that a search highlights at a threshold.
         A similar part is the highlight of an earlier search, which Select similar
         makes part of the selection. A class part is the highlight of a class's own
@@ -22,6 +25,7 @@ Terms:
 Terms of the release are defined in shared and those of the search in api.search.
 """
 
+from collections import Counter
 from functools import cached_property
 from typing import Self
 
@@ -109,6 +113,21 @@ class SelectionPolygons(MultiPolygon):
         return shapely.make_valid(
             geometry=shape(context=self), method="structure", keep_collapsed=False
         )
+
+    @cached_property
+    def parts(self) -> list[BaseGeometry]:
+        """Each polygon as a valid shapely geometry in UTM metres, in the given order.
+
+        Each polygon is made valid on its own, as geometry makes all of them valid.
+        """
+        return [
+            shapely.make_valid(
+                geometry=shapely.Polygon(shell=rings[0], holes=rings[1:]),
+                method="structure",
+                keep_collapsed=False,
+            )
+            for rings in self.coordinates
+        ]
 
 
 class HighlightQuery(BaseModel):
@@ -242,16 +261,19 @@ def choose_selection_level(metadata: ReleaseMetadata, geometry: BaseGeometry) ->
 
 
 # GROUND
-def build_ground(metadata: ReleaseMetadata, selection: Selection) -> BaseGeometry:
-    """Merge a selection's cells and polygons into its ground.
+def build_ground_parts(
+    metadata: ReleaseMetadata, selection: Selection
+) -> list[BaseGeometry]:
+    """Return the ground of each polygon of a selection and of all its cells together.
 
     Args:
         metadata: Metadata of the release (ReleaseMetadata).
         selection: The selection (Selection).
 
     Returns:
-        The ground in UTM metres (shapely geometry). It is empty for a selection without
-        cells and polygons.
+        The ground of each polygon in the order of the polygons, followed by the merged
+        squares of the cells if the selection has cells (list of shapely geometries in
+        UTM metres).
     """
     # Make the square of each cell, 2^L pixels wide at level L, counted from the code
     # raster's top-left corner
@@ -265,66 +287,88 @@ def build_ground(metadata: ReleaseMetadata, selection: Selection) -> BaseGeometr
         for level, col, row in selection.cells
     ]
     polygons: list[BaseGeometry] = (
-        [] if selection.polygons is None else [selection.polygons.geometry]
+        [] if selection.polygons is None else selection.polygons.parts
     )
-    # Merge the squares and the polygons, so ground that several of them cover counts
-    # once when the level is chosen
-    return shapely.union_all(geometries=cell_boxes + polygons)
+    # Merge the squares into one part, since the cells together are one part
+    cells: list[BaseGeometry] = (
+        [shapely.union_all(geometries=cell_boxes)] if cell_boxes else []
+    )
+    return polygons + cells
 
 
 # SELECTED PIXELS
 def find_selected_pixels(
-    release: ObjectStore, metadata: ReleaseMetadata, geometry: BaseGeometry, level: int
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Read the codes and inverse lengths of the area's pixels inside a geometry.
+    release: ObjectStore,
+    metadata: ReleaseMetadata,
+    geometries: list[BaseGeometry],
+    level: int,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Read the codes and inverse lengths of the area's pixels inside some geometries.
 
-    A pixel is selected when its centre lies inside the geometry and the pixel belongs
-    to the area. The pixels come tile by tile and row by row within each tile. A
-    geometry without such a pixel gives empty arrays.
+    A pixel is selected when its centre lies inside any of the geometries and the pixel
+    belongs to the area. Each tile is read once, however many geometries reach into it.
+    The pixels come tile by tile and row by row within each tile. Geometries without
+    such a pixel give empty arrays.
 
     Args:
         release: Storage of the area's release folder (obstore ObjectStore).
         metadata: Metadata of the release (ReleaseMetadata).
-        geometry: A selection's ground or a view in UTM metres (shapely geometry).
+        geometries: The parts of a selection's ground, or a view, in UTM metres (list
+            of shapely geometries).
         level: Pyramid level whose code tiles are read.
 
     Returns:
         stage1_codes: Stage-1 code of each selected pixel (uint32 array, pixels).
         stage2_codes: Stage-2 code of each selected pixel (uint32 array, pixels).
         inverse_lengths: Inverse length of each selected pixel (float64 array, pixels).
+        is_inside: Whether each geometry holds each selected pixel's centre (bool
+            array, geometries × pixels).
     """
     # A pixel at level L is 2^L full-resolution pixels wide, and a tile is tile_size_px
     # such pixels wide
     pixel_size_m: float = metadata.pixel_size_m * 2**level
     span_m: float = metadata.tile_size_px * pixel_size_m
-    # Start from an empty array, so a selection outside every tile gives no pixels
+    # Start from empty arrays, so a selection outside every tile gives no pixels
     selected_ids: list[np.ndarray] = [np.empty(shape=0, dtype=np.uint32)]
     selected_bytes: list[np.ndarray] = [np.empty(shape=0, dtype=np.uint8)]
+    selected_inside: list[np.ndarray] = [
+        np.empty(shape=(len(geometries), 0), dtype=bool)
+    ]
     touched_tiles: list[tuple[int, int]] = find_touched_tiles(
-        metadata=metadata, geometry=geometry, level=level
+        metadata=metadata,
+        geometry=shapely.union_all(geometries=geometries),
+        level=level,
     )
     for (col, row), (packed_ids, inverse_length_bytes) in zip(
         touched_tiles,
         read_code_tiles(release=release, level=level, tiles=touched_tiles),
         strict=True,
     ):
-        # Mark the tile pixels whose centres lie inside the selection, on the tile's own
-        # grid from its top-left corner
-        is_inside: np.ndarray = geometry_mask(
-            geometries=[geometry],
-            out_shape=packed_ids.shape,
-            transform=from_origin(
-                west=metadata.west + col * span_m,
-                north=metadata.north - row * span_m,
-                xsize=pixel_size_m,
-                ysize=pixel_size_m,
-            ),
-            invert=True,
+        # Mark the tile pixels whose centres lie inside each geometry, on the tile's own
+        # grid from its top-left corner (geometries × rows × columns)
+        is_inside_tile: np.ndarray = np.stack(
+            arrays=[
+                geometry_mask(
+                    geometries=[geometry],
+                    out_shape=packed_ids.shape,
+                    transform=from_origin(
+                        west=metadata.west + col * span_m,
+                        north=metadata.north - row * span_m,
+                        xsize=pixel_size_m,
+                        ysize=pixel_size_m,
+                    ),
+                    invert=True,
+                )
+                for geometry in geometries
+            ]
         )
-        # Keep the marked pixels that belong to the area
-        is_selected: np.ndarray = is_inside & (packed_ids != NO_CODE_ID)
+        # Keep the pixels that any geometry marks and that belong to the area
+        is_selected: np.ndarray = is_inside_tile.any(axis=0) & (
+            packed_ids != NO_CODE_ID
+        )
         selected_ids.append(packed_ids[is_selected])
         selected_bytes.append(inverse_length_bytes[is_selected])
+        selected_inside.append(is_inside_tile[:, is_selected])
     stage1_codes, stage2_codes = split_code_ids(
         packed_ids=np.concatenate(selected_ids), stage2_bits=metadata.stage2_bits
     )
@@ -334,4 +378,38 @@ def find_selected_pixels(
         decode_inverse_lengths(
             inverse_length_bytes=np.concatenate(selected_bytes), metadata=metadata
         ),
+        np.concatenate(selected_inside, axis=1),
+    )
+
+
+# PART WEIGHTS
+def get_part_weights(part_kinds: list[str], part_pixels: list[int]) -> np.ndarray:
+    """Weigh the parts of a selection, each kind of part alike.
+
+    The kinds that have a part with pixels share the weight equally, and the parts with
+    pixels of one kind share their kind's weight equally. A part without pixels weighs
+    nothing.
+
+    Args:
+        part_kinds: Kind of each part, named after the field of the selection that holds
+            it (list of str).
+        part_pixels: Number of pixels in each part (list of int).
+
+    Returns:
+        Part weight of each part in the order of the parts (float64 array, parts).
+    """
+    # Count the parts with pixels of each kind
+    kind_part_counts: Counter[str] = Counter(
+        kind
+        for kind, pixel_count in zip(part_kinds, part_pixels, strict=True)
+        if pixel_count > 0
+    )
+    # Split the weight equally between the kinds, then between the parts of each kind
+    return np.array(
+        object=[
+            1 / (len(kind_part_counts) * kind_part_counts[kind])
+            if pixel_count > 0
+            else 0.0
+            for kind, pixel_count in zip(part_kinds, part_pixels, strict=True)
+        ]
     )

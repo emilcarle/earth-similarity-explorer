@@ -6,8 +6,7 @@ similarity to the query is the sum of its two codes' scores times its inverse le
 Terms:
     query: Vector that the pixels are compared with. A search's query is the signature
         of its selection.
-    ground share: Share of a selection's pixels that come from its ground and not from
-        its highlight parts.
+    ground share: Sum of the part weights of a selection's ground parts.
     score: Inner product of a stage-1 mean or a stage-2 code with the unit-length
         query, times the search's score scale.
     score scale: Factor that stretches all scores of a search until the stage closer to

@@ -6,7 +6,7 @@ thresholds of the similarity slider. It answers a request for the cloud of a vie
 with or without the query of a search, with the cloud position of every code. It
 answers a request for a class with the score of every code in the class's
 own search, and a request for the information on a pixel with the pixel's most probable
-classes.
+classes and its signature.
 
 Terms of the release are defined in shared, those of the search in api.search, those
 of the slider and the class marks in api.thresholds, those of the selection in
@@ -26,6 +26,7 @@ from typing import Annotated
 
 import numpy as np
 import obstore
+import shapely
 from fastapi import FastAPI, HTTPException, Query, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from obstore.store import ObjectStore, from_url
@@ -60,9 +61,10 @@ from earth_similarity_explorer.api.selection import (
     HighlightQuery,
     Selection,
     SelectionPolygons,
-    build_ground,
+    build_ground_parts,
     choose_selection_level,
     find_selected_pixels,
+    get_part_weights,
 )
 from earth_similarity_explorer.api.thresholds import (
     LabelledPixels,
@@ -82,6 +84,7 @@ from earth_similarity_explorer.settings import (
     CLASS_MEANS_BIN_FILE,
     CLASS_MEANS_DTYPE,
     CLASS_SCALE_HEADER,
+    CLASS_SIGNATURE_HEADER,
     CLASS_THRESHOLD_HEADER,
     CLOUD_CENTRE_HEADER,
     CLOUD_EXPLAINED_VARIANCE_HEADER,
@@ -96,8 +99,10 @@ from earth_similarity_explorer.settings import (
     QUERY_HEADER,
     RELEASE_LABELS_FILE,
     RELEASE_METADATA_FILE,
+    SELECTION_ALPHA_HEADER,
     SELECTION_LEVEL_HEADER,
     SELECTION_MAX_BODY_BYTES,
+    SELECTION_PARTS_HEADER,
     SIGNATURE_MIN_DIFFERENCE,
     SITE_ORIGIN,
     SLIDER_DTYPE,
@@ -162,9 +167,12 @@ class PixelInfo(BaseModel):
     Attributes:
         classes: Every class of the release, most probable first (list of
             PixelClass).
+        signature: Signature of the pixel as a selection of its own, rounded to four
+            decimals (list of 64 floats), or None for a pixel near the area's mean.
     """
 
     classes: list[PixelClass]
+    signature: list[float] | None
 
 
 # REQUEST MODELS
@@ -352,10 +360,13 @@ app.add_middleware(
     allow_headers=[BODY_HASH_HEADER],
     expose_headers=[
         SELECTION_LEVEL_HEADER,
+        SELECTION_PARTS_HEADER,
+        SELECTION_ALPHA_HEADER,
         SLIDER_MARKS_HEADER,
         QUERY_HEADER,
         CLASS_THRESHOLD_HEADER,
         CLASS_SCALE_HEADER,
+        CLASS_SIGNATURE_HEADER,
         CLOUD_EXPLAINED_VARIANCE_HEADER,
         CLOUD_CENTRE_HEADER,
         CLOUD_SIMILARITY_UNIT_HEADER,
@@ -419,11 +430,13 @@ def get_highlights(loaded: LoadedArea, selection: Selection) -> list[HighlightQu
     ]
 
 
-def read_ground(loaded: LoadedArea, selection: Selection) -> tuple[int, PixelCounts]:
-    """Read the pixels of a selection's ground from the code tiles.
+def read_ground(
+    loaded: LoadedArea, selection: Selection
+) -> tuple[int, list[PixelCounts]]:
+    """Read the pixels of each ground part of a selection from the code tiles.
 
-    Each pixel counts the full-resolution pixels that it stands for, 4^L at pyramid
-    level L.
+    The ground parts are the polygons in their order, then the cells together. Each
+    pixel counts the full-resolution pixels that it stands for, 4^L at pyramid level L.
 
     Args:
         loaded: The area that the selection lies in (LoadedArea).
@@ -431,7 +444,8 @@ def read_ground(loaded: LoadedArea, selection: Selection) -> tuple[int, PixelCou
 
     Returns:
         level: Pyramid level at which the pixels were read.
-        ground_pixels: The ground's pixels, one combination per pixel (PixelCounts).
+        ground_pixels: Pixels of each ground part, one combination per pixel (list of
+            PixelCounts).
 
     Raises:
         HTTPException: 422 if a cell lies outside the grid of its pyramid level.
@@ -449,32 +463,76 @@ def read_ground(loaded: LoadedArea, selection: Selection) -> tuple[int, PixelCou
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=f"No cell at level {level}, column {col}, row {row}",
             )
-    # Read the ground's pixels at the finest level within the budgets
-    ground: BaseGeometry = build_ground(metadata=loaded.metadata, selection=selection)
-    level: int = choose_selection_level(metadata=loaded.metadata, geometry=ground)
-    stage1_codes, stage2_codes, inverse_lengths = find_selected_pixels(
-        release=loaded.release, metadata=loaded.metadata, geometry=ground, level=level
+    # Read the pixels of all ground parts at the finest level within the budgets
+    ground_parts: list[BaseGeometry] = build_ground_parts(
+        metadata=metadata, selection=selection
     )
-    # A pixel at level L stands for 2^L × 2^L full-resolution pixels
-    return level, PixelCounts(
-        stage1_codes=stage1_codes,
-        stage2_codes=stage2_codes,
-        inverse_lengths=inverse_lengths,
-        pixel_counts=np.full(
-            shape=len(inverse_lengths), fill_value=4**level, dtype=np.int64
-        ),
+    level: int = choose_selection_level(
+        metadata=metadata, geometry=shapely.union_all(geometries=ground_parts)
     )
+    stage1_codes, stage2_codes, inverse_lengths, is_inside = find_selected_pixels(
+        release=loaded.release, metadata=metadata, geometries=ground_parts, level=level
+    )
+    # Keep each part's pixels. A pixel at level L stands for 2^L × 2^L full-resolution
+    # pixels.
+    return level, [
+        PixelCounts(
+            stage1_codes=stage1_codes[is_inside_part],
+            stage2_codes=stage2_codes[is_inside_part],
+            inverse_lengths=inverse_lengths[is_inside_part],
+            pixel_counts=np.full(
+                shape=is_inside_part.sum(), fill_value=4**level, dtype=np.int64
+            ),
+        )
+        for is_inside_part in is_inside
+    ]
+
+
+def read_highlights(loaded: LoadedArea, selection: Selection) -> list[PixelCounts]:
+    """Find the area's pixels that each highlight part of a selection holds.
+
+    The pixels come from the code pixel counts, so no code tile is read.
+
+    Args:
+        loaded: The area that the selection lies in (LoadedArea).
+        selection: The selection (Selection).
+
+    Returns:
+        Pixels of each highlight part counted per combination, in full-resolution
+        pixels, the similar parts first (list of PixelCounts).
+
+    Raises:
+        HTTPException: 422 if the release has no class with one of the keys.
+    """
+    area_pixels: PixelCounts = loaded.combinations
+    highlight_pixels: list[PixelCounts] = []
+    for highlight in get_highlights(loaded=loaded, selection=selection):
+        is_lit: np.ndarray = is_highlighted(
+            loaded=loaded, highlight=highlight, combinations=area_pixels
+        )
+        # The code pixel counts count pixels at level P, each standing for 4^P
+        # full-resolution pixels
+        highlight_pixels.append(
+            PixelCounts(
+                stage1_codes=area_pixels.stage1_codes[is_lit],
+                stage2_codes=area_pixels.stage2_codes[is_lit],
+                inverse_lengths=area_pixels.inverse_lengths[is_lit],
+                pixel_counts=area_pixels.pixel_counts[is_lit]
+                * 4**loaded.metadata.code_pixel_counts_level,
+            )
+        )
+    return highlight_pixels
 
 
 def read_selection(
     loaded: LoadedArea, selection: Selection
-) -> tuple[int, PixelCounts, float]:
-    """Find the pixels of a selection, counting each pixel once.
+) -> tuple[int, list[str], list[PixelCounts]]:
+    """Find the pixels of each part of a selection.
 
-    The ground's pixels come from the code tiles and the highlight parts' pixels from
-    the code pixel counts. A ground pixel that a highlight part also holds counts only
-    in the highlight part. Each pixel counts the full-resolution pixels that it stands
-    for, so pixels from different pyramid levels weigh alike.
+    The parts come in this order: the polygons, the cells together, the similar parts
+    and the class parts. A pixel counts in every part that holds it. Each pixel counts
+    the full-resolution pixels that it stands for, so pixels from different pyramid
+    levels weigh alike.
 
     Args:
         loaded: The area that the selection lies in (LoadedArea).
@@ -483,113 +541,104 @@ def read_selection(
     Returns:
         level: Pyramid level at which the ground was read. For a selection without
             ground pixels, the pyramid level of the code pixel counts.
-        selected_pixels: The selection's pixels counted per combination, in
-            full-resolution pixels (PixelCounts).
-        ground_share: The selection's ground share.
+        part_kinds: Kind of each part, named after the field of the selection that
+            holds it (list of str).
+        part_pixels: Pixels of each part counted per combination, in full-resolution
+            pixels (list of PixelCounts).
 
     Raises:
         HTTPException: 422 if a cell lies outside the grid of its pyramid level, a class
             is unknown or the selection holds no pixel of the area.
     """
-    highlights: list[HighlightQuery] = get_highlights(
+    ground_level, ground_pixels = read_ground(loaded=loaded, selection=selection)
+    highlight_pixels: list[PixelCounts] = read_highlights(
         loaded=loaded, selection=selection
     )
-    ground_level, ground_pixels = read_ground(loaded=loaded, selection=selection)
-    # Mark the area's pixels and the ground's pixels that any highlight part holds
-    area_pixels: PixelCounts = loaded.combinations
-    area_highlighted: np.ndarray = np.zeros(
-        shape=len(area_pixels.pixel_counts), dtype=bool
+    # Name the kind of each part. The ground parts after the polygons are the cells.
+    polygon_count: int = (
+        0 if selection.polygons is None else len(selection.polygons.coordinates)
     )
-    ground_highlighted: np.ndarray = np.zeros(
-        shape=len(ground_pixels.pixel_counts), dtype=bool
-    )
-    for highlight in highlights:
-        area_highlighted |= is_highlighted(
-            loaded=loaded, highlight=highlight, combinations=area_pixels
-        )
-        ground_highlighted |= is_highlighted(
-            loaded=loaded, highlight=highlight, combinations=ground_pixels
-        )
-    # Join the highlighted pixels of the area and the ground's other pixels. The code
-    # pixel counts count pixels at level P, each standing for 4^P full-resolution
-    # pixels.
-    counts_level: int = loaded.metadata.code_pixel_counts_level
-    selected_pixels: PixelCounts = PixelCounts(
-        stage1_codes=np.concatenate(
-            [
-                area_pixels.stage1_codes[area_highlighted],
-                ground_pixels.stage1_codes[~ground_highlighted],
-            ]
-        ),
-        stage2_codes=np.concatenate(
-            [
-                area_pixels.stage2_codes[area_highlighted],
-                ground_pixels.stage2_codes[~ground_highlighted],
-            ]
-        ),
-        inverse_lengths=np.concatenate(
-            [
-                area_pixels.inverse_lengths[area_highlighted],
-                ground_pixels.inverse_lengths[~ground_highlighted],
-            ]
-        ),
-        pixel_counts=np.concatenate(
-            [
-                area_pixels.pixel_counts[area_highlighted] * 4**counts_level,
-                ground_pixels.pixel_counts[~ground_highlighted],
-            ]
-        ),
+    part_kinds: list[str] = (
+        ["polygons"] * polygon_count
+        + ["cells"] * (len(ground_pixels) - polygon_count)
+        + ["similar"] * len(selection.similar)
+        + ["classes"] * len(selection.classes)
     )
     # Refuse a selection without a pixel of the area, which has no mean
-    if len(selected_pixels.pixel_counts) == 0:
+    part_pixels: list[PixelCounts] = ground_pixels + highlight_pixels
+    if all(pixels.pixel_counts.sum() == 0 for pixels in part_pixels):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="The selection holds no pixel of the area",
         )
-    level: int = ground_level if len(ground_pixels.pixel_counts) > 0 else counts_level
-    # Divide the full-resolution pixels of the ground that no highlight part holds by
-    # all of the selection's full-resolution pixels
-    ground_share: float = float(
-        ground_pixels.pixel_counts[~ground_highlighted].sum()
-        / selected_pixels.pixel_counts.sum()
+    has_ground_pixels: bool = any(
+        pixels.pixel_counts.sum() > 0 for pixels in ground_pixels
     )
-    return level, selected_pixels, ground_share
+    level: int = (
+        ground_level if has_ground_pixels else loaded.metadata.code_pixel_counts_level
+    )
+    return level, part_kinds, part_pixels
 
 
-def get_selection_signature(
-    loaded: LoadedArea, selection_mean: np.ndarray, ground_share: float
-) -> np.ndarray:
-    """Get the signature of a selection from the mean of its pixels' approximations.
+def get_part_mean(loaded: LoadedArea, part_pixels: PixelCounts) -> np.ndarray:
+    """Return the mean of the approximations of a part's pixels.
 
-    The signature matrix takes the alpha that the selection's ground share gives.
+    Args:
+        loaded: The area that the part lies in (LoadedArea).
+        part_pixels: The part's pixels counted per combination (PixelCounts).
+
+    Returns:
+        The part's mean (float64 array, 64).
+    """
+    # Sum the inverse lengths of the part's pixels per code of each stage (K1 and K2)
+    stage1_weights, stage2_weights = get_combination_code_weights(
+        combinations=part_pixels,
+        stage1_count=loaded.metadata.stage1_codes,
+        stage2_count=loaded.metadata.stage2_codes,
+    )
+    return get_selection_mean(
+        stage1_means=loaded.stage1_means,
+        stage2_codes=loaded.stage2_codes,
+        stage1_weights=stage1_weights,
+        stage2_weights=stage2_weights,
+        pixel_count=int(part_pixels.pixel_counts.sum()),
+    )
+
+
+def is_distinct_from_area(loaded: LoadedArea, selection_mean: np.ndarray) -> bool:
+    """Check whether a selection's mean lies far enough from the area's mean.
+
+    A selection whose mean lies within SIGNATURE_MIN_DIFFERENCE of the area's mean has
+    a signature that points in a random direction.
 
     Args:
         loaded: The area that the selection lies in (LoadedArea).
         selection_mean: Mean of the selected pixels' approximations (float64 array,
             64).
-        ground_share: The selection's ground share.
+
+    Returns:
+        Whether the selection's mean lies at least SIGNATURE_MIN_DIFFERENCE from the
+        area's mean.
+    """
+    return bool(
+        np.linalg.norm(x=selection_mean - loaded.area_mean) >= SIGNATURE_MIN_DIFFERENCE
+    )
+
+
+def get_selection_signature(
+    loaded: LoadedArea, selection_mean: np.ndarray, alpha: float
+) -> np.ndarray:
+    """Get the signature of a selection from the mean of its pixels' approximations.
+
+    Args:
+        loaded: The area that the selection lies in (LoadedArea).
+        selection_mean: Mean of the selected pixels' approximations (float64 array,
+            64).
+        alpha: Alpha of the signature matrix.
 
     Returns:
         The selection's signature (float64 array, 64).
-
-    Raises:
-        HTTPException: 422 if the selection's mean lies within SIGNATURE_MIN_DIFFERENCE
-            of the area's mean.
     """
-    # Refuse a selection that hardly differs from the whole area, whose signature would
-    # point in a random direction
-    if np.linalg.norm(x=selection_mean - loaded.area_mean) < SIGNATURE_MIN_DIFFERENCE:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="The selection hardly differs from the whole area",
-        )
-    # Find the alpha between the class alpha and the ground alpha that the ground share
-    # gives, and the signature matrix of that alpha (64 × 64)
-    alpha: float = get_selection_alpha(
-        ground_share=ground_share,
-        class_alpha=loaded.metadata.class_signature_alpha,
-        ground_alpha=loaded.metadata.ground_signature_alpha,
-    )
     return get_signature(
         selection_mean=selection_mean,
         area_mean=loaded.area_mean,
@@ -1055,10 +1104,10 @@ def health() -> Health:
 def similar_to_selection(area: str, selection: Selection) -> Response:
     """Score every code of an area against the selected pixels.
 
-    The query is the signature of the selected pixels, whose alpha follows the
-    selection's ground share. A pixel that lies in several parts of the selection
-    counts once. The API refuses a request body larger than SELECTION_MAX_BODY_BYTES
-    with 413.
+    The query is the signature of the weighted mean of the parts' means. Each kind of
+    part weighs alike, and so does each part within its kind. The alpha follows the
+    selection's ground share. The API refuses a request body larger than
+    SELECTION_MAX_BODY_BYTES with 413.
 
     \f
 
@@ -1069,7 +1118,11 @@ def similar_to_selection(area: str, selection: Selection) -> Response:
     Returns:
         The binary response of build_score_response. Its header SELECTION_LEVEL_HEADER
         names the pyramid level at which the ground was read, or the level of the code
-        pixel counts for a selection without ground pixels.
+        pixel counts for a selection without ground pixels. The header
+        SELECTION_PARTS_HEADER holds a JSON object with one list per field of the
+        selection. Each list gives every part of that kind in the selection's order
+        with its full-resolution pixels and its part weight. The header
+        SELECTION_ALPHA_HEADER holds the alpha of the signature.
 
     Raises:
         HTTPException: 404 if the area isn't loaded, and 422 if a cell lies outside the
@@ -1077,31 +1130,62 @@ def similar_to_selection(area: str, selection: Selection) -> Response:
             pixel of the area or hardly differs from the whole area.
     """
     loaded: LoadedArea = get_area(area=area)
-    level, selected_pixels, ground_share = read_selection(
-        loaded=loaded, selection=selection
+    level, part_kinds, part_pixels = read_selection(loaded=loaded, selection=selection)
+    # Weigh each kind of part alike, and each part within its kind alike
+    pixel_totals: list[int] = [int(pixels.pixel_counts.sum()) for pixels in part_pixels]
+    part_weights: np.ndarray = get_part_weights(
+        part_kinds=part_kinds, part_pixels=pixel_totals
     )
-    # Average the selected pixels' unit approximations, summed per code from the
-    # inverse lengths of its pixels
-    stage1_weights, stage2_weights = get_combination_code_weights(
-        combinations=selected_pixels,
-        stage1_count=loaded.metadata.stage1_codes,
-        stage2_count=loaded.metadata.stage2_codes,
+    # Calculate the weighted mean (by part weight) of the means of the parts with pixels
+    selection_mean: np.ndarray = np.sum(
+        a=[
+            part_weight * get_part_mean(loaded=loaded, part_pixels=pixels)
+            for part_weight, pixels in zip(part_weights, part_pixels, strict=True)
+            if part_weight > 0
+        ],
+        axis=0,
     )
-    selection_mean: np.ndarray = get_selection_mean(
-        stage1_means=loaded.stage1_means,
-        stage2_codes=loaded.stage2_codes,
-        stage1_weights=stage1_weights,
-        stage2_weights=stage2_weights,
-        pixel_count=int(selected_pixels.pixel_counts.sum()),
+    # Refuse a selection that hardly differs from the whole area, whose signature would
+    # point in a random direction
+    if not is_distinct_from_area(loaded=loaded, selection_mean=selection_mean):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="The selection hardly differs from the whole area",
+        )
+    # Find the alpha between the class alpha and the ground alpha that the weights of
+    # the polygons and the cells give
+    alpha: float = get_selection_alpha(
+        ground_share=float(
+            part_weights[
+                np.isin(element=part_kinds, test_elements=["polygons", "cells"])
+            ].sum()
+        ),
+        class_alpha=loaded.metadata.class_signature_alpha,
+        ground_alpha=loaded.metadata.ground_signature_alpha,
     )
     # Score every code against the selection's signature
     response: Response = build_score_response(
         loaded=loaded,
         query_vector=get_selection_signature(
-            loaded=loaded, selection_mean=selection_mean, ground_share=ground_share
+            loaded=loaded, selection_mean=selection_mean, alpha=alpha
         ),
     )
+    # List each part's pixels and part weight under its kind, in the selection's order
+    parts: dict[str, list[dict[str, int | float]]] = {
+        kind: [
+            {"pixels": pixel_total, "weight": round(float(part_weight), ndigits=4)}
+            for part_kind, pixel_total, part_weight in zip(
+                part_kinds, pixel_totals, part_weights, strict=True
+            )
+            if part_kind == kind
+        ]
+        for kind in Selection.model_fields
+    }
     response.headers[SELECTION_LEVEL_HEADER] = str(level)
+    response.headers[SELECTION_PARTS_HEADER] = json.dumps(
+        obj=parts, separators=(",", ":")
+    )
+    response.headers[SELECTION_ALPHA_HEADER] = str(alpha)
     return response
 
 
@@ -1130,8 +1214,8 @@ def cloud(area: str, cloud_view: CloudView) -> Response:
     # Read the view's pixels at the finest level within the budgets
     view: BaseGeometry = cloud_view.view.geometry
     level: int = choose_selection_level(metadata=loaded.metadata, geometry=view)
-    stage1_codes, stage2_codes, inverse_lengths = find_selected_pixels(
-        release=loaded.release, metadata=loaded.metadata, geometry=view, level=level
+    stage1_codes, stage2_codes, inverse_lengths, _ = find_selected_pixels(
+        release=loaded.release, metadata=loaded.metadata, geometries=[view], level=level
     )
     # Scale the query to unit length, since the cloud axes are unit vectors
     query_vector: np.ndarray | None = None
@@ -1174,8 +1258,10 @@ def class_scores(area: str, key: str, release: str) -> Response:
         uint16 each). The header CLASS_THRESHOLD_HEADER holds the class's threshold as
         a similarity that the page decodes from these scores. The header
         CLASS_SCALE_HEADER holds the search's score scale, which turns a similarity
-        that the page decodes back into a score under the class's signature. Both are
-        written so that they read back as exactly the same number.
+        that the page decodes back into a score under the class's signature. The
+        header CLASS_SIGNATURE_HEADER lists the 64 values of the class's signature,
+        separated by commas. All are written so that they read back as exactly the
+        same number.
 
     Raises:
         HTTPException: 404 if the area isn't loaded, the release isn't the pinned one or
@@ -1203,6 +1289,7 @@ def class_scores(area: str, key: str, release: str) -> Response:
                     loaded=loaded, query_vector=np.array(object=highlight.query)
                 )
             ),
+            CLASS_SIGNATURE_HEADER: ",".join(str(value) for value in highlight.query),
             "Cache-Control": IMMUTABLE_CACHE_CONTROL,
         },
     )
@@ -1271,6 +1358,20 @@ def pixel_info(
     # Sort the classes, most probable first (the lower class ID first among equal
     # probabilities)
     most_probable: np.ndarray = np.argsort(a=-probabilities, kind="stable")
+    # Find the signature of a selection of this one pixel, which takes the ground alpha
+    # like a click. A pixel near the area's mean has no signature.
+    signature: list[float] | None = (
+        [
+            round(float(value), ndigits=4)
+            for value in get_selection_signature(
+                loaded=loaded,
+                selection_mean=approximation,
+                alpha=loaded.metadata.ground_signature_alpha,
+            )
+        ]
+        if is_distinct_from_area(loaded=loaded, selection_mean=approximation)
+        else None
+    )
     response.headers["Cache-Control"] = IMMUTABLE_CACHE_CONTROL
     return PixelInfo(
         classes=[
@@ -1280,5 +1381,6 @@ def pixel_info(
                 similarity=round(float(similarities[class_id]), ndigits=3),
             )
             for class_id in most_probable
-        ]
+        ],
+        signature=signature,
     )
