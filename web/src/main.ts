@@ -165,9 +165,9 @@ function createApp(metadata: ReleaseMetadata, labels: ReleaseLabels): App {
   const onError = (error: unknown) =>
     showToast(error instanceof Error ? error.message : String(error));
   // The default label set's classes start active
-  const activeKeys = labels.classes
-    .filter(({ label_set }) => label_set === DEFAULT_LABEL_SET)
-    .map(({ key }) => key);
+  const activeClasses = labels.classes.filter(
+    ({ label_set }) => label_set === DEFAULT_LABEL_SET,
+  );
   app = {
     metadata,
     labels,
@@ -224,8 +224,8 @@ function createApp(metadata: ReleaseMetadata, labels: ReleaseLabels): App {
     tool: "inspect",
     polygons: [],
     classes: [],
-    activeClasses: new Set(activeKeys),
-    classSlots: assignClassSlots(new Map(), activeKeys),
+    activeClasses: new Set(activeClasses.map(({ key }) => key)),
+    classSlots: assignClassSlots(new Map(), activeClasses),
     classTables: null,
     latestClassTables: 0,
     tileClasses: new Map(),

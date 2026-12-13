@@ -254,26 +254,28 @@ export function getClassShares(pixelClasses: Uint8Array): Float64Array {
 }
 
 /**
- * Give each active class a colour slot, in the order of the active classes.
+ * Give each active class a colour slot.
  *
- * A class that stays active keeps its slot. A newly active class takes the first free
- * slot, while slots are left.
+ * A class that stays active keeps its slot. The newly active classes take the first
+ * free slots, the largest class first, while slots are left.
  */
 export function assignClassSlots(
   previous: Map<string, number>,
-  activeKeys: string[],
+  activeClasses: LabelClass[],
 ): Map<string, number> {
   const slots = new Map<string, number>();
   // Keep the slot of each class that stays active
-  for (const key of activeKeys) {
+  for (const { key } of activeClasses) {
     const slot = previous.get(key);
     if (slot !== undefined) {
       slots.set(key, slot);
     }
   }
-  // Give each newly active class the first free slot
+  // Give the newly active classes the first free slots, the largest class first, so
+  // the most common classes get the palette's most distinct colours
   const used = new Set(slots.values());
-  for (const key of activeKeys) {
+  const bySize = [...activeClasses].sort((a, b) => b.pixels - a.pixels);
+  for (const { key } of bySize) {
     if (slots.has(key)) {
       continue;
     }

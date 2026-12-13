@@ -9,11 +9,17 @@ import {
 import type { LabelClass, ReleaseMetadata } from "../src/release";
 import { NO_CLASS, SCORE_LEVEL_MAX } from "../src/settings";
 
-function buildClass(scores: number[], probabilities: number[]): LabelClass {
+function buildClass(
+  scores: number[],
+  probabilities: number[],
+  key = "set:1",
+  pixels = 1,
+): LabelClass {
   return {
-    key: "set:1",
+    key,
     label_set: "set",
     name: "Class",
+    pixels,
     best_f1: 0.5,
     curve_scores: scores,
     curve_probabilities: probabilities,
@@ -85,19 +91,23 @@ test("without shown classes a pixel has no class", () => {
   expect([...pixelClasses]).toEqual([NO_CLASS, 0]);
 });
 
-test("a class that stays active keeps its slot, and a newly active class takes the first free slot", () => {
+test("a class that stays active keeps its slot, and newly active classes take the free slots largest first", () => {
   const previous = new Map([
     ["a", 0],
     ["b", 1],
     ["c", 2],
   ]);
+  const sizedClass = (key: string, pixels: number) =>
+    buildClass([0, 1], [0, 1], key, pixels);
 
-  // Class b was switched off and class d on
-  const slots = assignClassSlots(previous, ["a", "c", "d"]);
-
-  expect([...slots.entries()]).toEqual([
-    ["a", 0],
-    ["c", 2],
-    ["d", 1],
+  // Class b was switched off, and the classes d (small) and e (large) on
+  const slots = assignClassSlots(previous, [
+    sizedClass("a", 5),
+    sizedClass("c", 5),
+    sizedClass("d", 1),
+    sizedClass("e", 9),
   ]);
+
+  // e takes the freed slot 1 before d, which takes the next free slot 3
+  expect(Object.fromEntries(slots)).toEqual({ a: 0, c: 2, e: 1, d: 3 });
 });

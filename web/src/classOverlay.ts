@@ -14,6 +14,7 @@ import {
 } from "./classes";
 import { createClassTexture } from "./codes";
 import { blink } from "./feedback";
+import type { LabelClass } from "./release";
 import { buildCloudData } from "./scene";
 import {
   AREA_ID,
@@ -25,11 +26,9 @@ import {
 import { type CodeTile, getTileKey } from "./tiles";
 import { runInWorker } from "./workers";
 
-/** Return the keys of the active classes, in the order of the release's classes. */
-function listActiveKeys(app: App): string[] {
-  return app.labels.classes
-    .filter(({ key }) => app.activeClasses.has(key))
-    .map(({ key }) => key);
+/** Return the active classes, in the order of the release's classes. */
+function listActiveClasses(app: App): LabelClass[] {
+  return app.labels.classes.filter(({ key }) => app.activeClasses.has(key));
 }
 
 /** Tell whether few enough classes are active to colour each with its own colour. */
@@ -46,7 +45,7 @@ export function areClassOverlaysAvailable(app: App): boolean {
  * cloud's pixels, numbered by share, since then no class overlay is available.
  */
 export function listShownClasses(app: App): ShownClass[] {
-  const activeKeys = listActiveKeys(app);
+  const activeKeys = listActiveClasses(app).map(({ key }) => key);
   if (activeKeys.length <= MAX_SHOWN_CLASSES) {
     return activeKeys.map((key) => ({
       key,
@@ -113,7 +112,7 @@ export function refreshClasses(app: App): void {
  * that is no longer available.
  */
 export function changeActiveClasses(app: App): void {
-  app.classSlots = assignClassSlots(app.classSlots, listActiveKeys(app));
+  app.classSlots = assignClassSlots(app.classSlots, listActiveClasses(app));
   if (CLASS_OVERLAYS.includes(app.overlay) && !areClassOverlaysAvailable(app)) {
     blink(document.querySelector(`#overlays [data-overlay="${app.overlay}"]`));
     app.overlay = app.fallbackOverlay;
