@@ -59,8 +59,8 @@ test("each pixel takes the slot of its most probable class and that class's prob
   // The probability rises from 0 to 1 between the scores -1 and 1
   const curve = buildClass([-1, 1], [0, 1]);
   const tables = [
-    buildClassTable(curve, buildScores([0.8, -0.5]), 4),
-    buildClassTable(curve, buildScores([0.2, 0.4]), 9),
+    buildClassTable(curve, buildScores([0.8, -0.5]), 4, metadata),
+    buildClassTable(curve, buildScores([0.2, 0.4]), 9, metadata),
   ];
 
   // The first pixel has the stage-1 code 0 and the second the stage-1 code 1

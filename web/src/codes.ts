@@ -8,8 +8,6 @@ import {
   BACKGROUND_COLOR,
   CLASS_COLORS,
   CLASS_OPACITY,
-  CLASS_OUTLINE_COLOR,
-  CLASS_OUTLINE_OPACITY,
   CODE_TEXTURE_WIDTH,
   HEATMAP_OPACITY,
   HEATMAP_RAMP,
@@ -327,17 +325,6 @@ const codesModule = {
         codes_color(shown, codes.searched == 1, similarity, codes.rampBottom, codes.rampTop, pixelClass),
         codes.fade
       );
-      // Outline the borders between classes inside the highlight, comparing the class
-      // one screen pixel away on all four sides
-      if (codes.overlay == OVERLAY_CLASSES && shown == codes_HIGHLIGHTED) {
-        bool border = codes_classAt(position + screenRight).r != pixelClass.r
-          || codes_classAt(position - screenRight).r != pixelClass.r
-          || codes_classAt(position + screenUp).r != pixelClass.r
-          || codes_classAt(position - screenUp).r != pixelClass.r;
-        if (border) {
-          shownColor = codes_over(vec4(${toGlslColor(CLASS_OUTLINE_COLOR)}, ${CLASS_OUTLINE_OPACITY.toFixed(3)}), shownColor);
-        }
-      }
       if (shown != codes_OUTSIDE) {
         shownColor.a *= codes.contentOpacity;
       }

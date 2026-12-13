@@ -9,7 +9,11 @@ import {
   type SelectionMask,
   type TileClasses,
 } from "./app";
-import { freeUnusedTileClasses, getTileClasses } from "./classOverlay";
+import {
+  areTileClassesPending,
+  freeUnusedTileClasses,
+  getTileClasses,
+} from "./classOverlay";
 import type { CodeExtensionProps } from "./codes";
 import {
   chooseImageryZoom,
@@ -251,7 +255,10 @@ function codeLayers(app: App, opacity: number, now: number): Layer[] {
       return standInLayers(col, row);
     }
     const fade = getTileFade(tile.shownAt, now);
-    const under = fade < 1 ? standInLayers(col, row) : [];
+    // A coarser tile shows its classes underneath until the tile has its own. Its
+    // classes are asked for first, since stand-ins are drawn first.
+    const waitsForClasses = paintsClasses && areTileClassesPending(app, tile);
+    const under = fade < 1 || waitsForClasses ? standInLayers(col, row) : [];
     return [...under, loadedLayer(tile, under.length > 0 ? fade : 1)];
   });
   freeUnusedMasks(app, drawnMasks);

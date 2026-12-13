@@ -62,6 +62,7 @@ export type ClassTables = {
 
 export type TileClasses = {
   tile: CodeTile;
+  tablesKey: string;
   texture: Texture | null;
   requested: number;
   drawn: number;

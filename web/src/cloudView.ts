@@ -597,6 +597,7 @@ export type CloudLabel = {
   color: Rgb;
   size: number;
   layer: number;
+  dimmed: boolean;
 };
 
 /** Return the colour of a class slot, which only the Classes overlay shows. */
@@ -607,10 +608,10 @@ function getClassColor(app: App, slot: number): Rgb {
 }
 
 /**
- * List a label for each shown class that some cloud points favour, at the class's mean.
+ * List a label for each shown class, at the class's mean.
  *
  * A label grows with the share of the points that favour its class, and a label of a
- * smaller share lies on top.
+ * smaller share lies on top. The label of a class that no point favours is dimmed.
  */
 export function listCloudLabels(app: App): CloudLabel[] {
   const { cloud } = app;
@@ -623,10 +624,10 @@ export function listCloudLabels(app: App): CloudLabel[] {
   const places = new Map(
     cloud.positions.classes.map(({ key, position }) => [key, position]),
   );
-  // Label the classes that some points favour, the largest share first
-  const labelled = cloud.shownClasses
-    .filter(({ slot }) => classShares[slot] > 0)
-    .sort((a, b) => classShares[b.slot] - classShares[a.slot]);
+  // Label every shown class, the largest share first
+  const labelled = [...cloud.shownClasses].sort(
+    (a, b) => classShares[b.slot] - classShares[a.slot],
+  );
   return labelled.flatMap(({ key, slot }, rank) => {
     const place = places.get(key);
     if (!place) {
@@ -637,7 +638,8 @@ export function listCloudLabels(app: App): CloudLabel[] {
       place.map((value) => value * app.cloudHalfWidth),
     );
     // Grow the label's area with its class's share, up to the largest share
-    const growth = Math.sqrt(classShares[slot] / largestShare);
+    const growth =
+      largestShare > 0 ? Math.sqrt(classShares[slot] / largestShare) : 0;
     return [
       {
         key,
@@ -649,6 +651,7 @@ export function listCloudLabels(app: App): CloudLabel[] {
           CLOUD_LABEL_MIN_SIZE_PX +
           growth * (CLOUD_LABEL_MAX_SIZE_PX - CLOUD_LABEL_MIN_SIZE_PX),
         layer: rank + 1,
+        dimmed: classShares[slot] === 0,
       },
     ];
   });

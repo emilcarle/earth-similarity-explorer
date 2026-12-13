@@ -93,13 +93,11 @@ export function refreshClasses(app: App): void {
             getLabelClass(app, shownClass.key),
             scores[i],
             shownClass.slot,
+            app.metadata,
           ),
         ),
       };
-      // Recompute every tile that has classes already
-      for (const tileClasses of app.tileClasses.values()) {
-        requestTileClasses(app, tileClasses);
-      }
+      // The map recomputes the tiles it draws, the cloud its points
       updatePointClasses(app);
       app.onChange();
       animate(app);
@@ -132,6 +130,7 @@ function requestTileClasses(app: App, tileClasses: TileClasses): void {
   }
   const request = ++app.latestTileClasses;
   tileClasses.requested = request;
+  tileClasses.tablesKey = classTables.key;
   const { tile } = tileClasses;
   runInWorker("findTileClasses", {
     png: tile.png,
@@ -164,18 +163,33 @@ function requestTileClasses(app: App, tileClasses: TileClasses): void {
     .catch(() => {});
 }
 
-/** Return a tile's classes, and start computing them the first time. */
+/** Tell whether a tile's classes are not computed yet for any set of shown classes. */
+export function areTileClassesPending(app: App, tile: CodeTile): boolean {
+  const key = getTileKey(tile.level, tile.col, tile.row);
+  return !app.tileClasses.get(key)?.texture;
+}
+
+/**
+ * Return a tile's classes, and compute them when the map first draws the tile or when
+ * the shown classes have changed since.
+ */
 export function getTileClasses(app: App, tile: CodeTile): TileClasses | null {
-  if (!app.classTables) {
+  const { classTables } = app;
+  if (!classTables) {
     return null;
   }
   const key = getTileKey(tile.level, tile.col, tile.row);
   const existing = app.tileClasses.get(key);
   if (existing) {
+    // Keep the old classes on show until the new ones arrive
+    if (existing.tablesKey !== classTables.key) {
+      requestTileClasses(app, existing);
+    }
     return existing;
   }
   const tileClasses: TileClasses = {
     tile,
+    tablesKey: classTables.key,
     texture: null,
     requested: 0,
     drawn: 0,

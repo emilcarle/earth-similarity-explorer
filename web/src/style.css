@@ -762,6 +762,10 @@ body[data-view="cloud"] #map-edge {
     scale var(--fast) var(--ease-spring);
 }
 
+.cloud-label[data-dimmed="true"] {
+  opacity: 0.45;
+}
+
 .cloud-label[data-hovered="true"] {
   background: rgb(5 7 10 / 92%);
   color: #fff;

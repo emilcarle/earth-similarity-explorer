@@ -123,8 +123,8 @@ export const OVERLAY_ACCENTS: Record<Overlay, Rgb> = {
   classes: [96, 226, 128],
   association: [255, 112, 84],
 };
-// Made with the glasbey package, kept apart from the background, white, the outline
-// grey and the Classes accent. A colour slot takes the first free colour.
+// Made with the glasbey package, kept apart from the background, white, a dark grey
+// and the Classes accent. A colour slot takes the first free colour.
 export const CLASS_COLORS: Rgb[] = [
   [255, 73, 0],
   [202, 40, 255],
@@ -162,8 +162,6 @@ export const NO_CLASS = 255;
 export const CLASS_CURVE_STEPS = 256;
 export const CLASS_LOADS_AT_ONCE = 3;
 export const CLASS_OPACITY = 0.75;
-export const CLASS_OUTLINE_COLOR: Rgb = [28, 28, 30];
-export const CLASS_OUTLINE_OPACITY = 0.9;
 export const HIGHLIGHT_OPACITY = 0.5;
 export const SELECTION_COLOR: Rgb = [255, 255, 255];
 export const SELECTED_OPACITY = 0.45;
