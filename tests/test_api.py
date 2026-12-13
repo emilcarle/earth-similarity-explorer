@@ -748,18 +748,18 @@ def test_cloud_with_a_query_places_each_pixel_by_its_similarity_on_the_first_axi
         # The pixel (0, 0) favours R. W wins the tie at the pixel (1, 1) as the first
         # class and is most probable at the pixel (2, 0).
         (WHOLE_TILE, [("test-set:W", 0.6667), ("test-set:R", 0.3333)]),
-        # No pixel of the right column favours R
-        (RIGHT_COLUMN, [("test-set:W", 1.0)]),
+        # No pixel of the right column favours R, so R comes last with no share
+        (RIGHT_COLUMN, [("test-set:W", 1.0), ("test-set:R", 0.0)]),
     ],
     ids=["both-classes", "one-class"],
 )
-def test_cloud_names_the_classes_that_its_pixels_favour_largest_share_first(
+def test_cloud_lists_every_class_largest_share_first(
     client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
     view: dict,
     expected_shares: list[tuple[str, float]],
 ) -> None:
-    """A cloud names each class its pixels favour, largest share first, at its mean."""
+    """A cloud lists every class, the largest share first, at the place of its mean."""
     # Both views select fewer pairs than the minimum of real selections
     monkeypatch.setattr(target=app_module, name="CLOUD_MIN_PAIRS", value=2)
 

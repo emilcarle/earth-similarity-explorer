@@ -5,9 +5,9 @@ import type { Device, Texture } from "@luma.gl/core";
 import { Geometry, Model } from "@luma.gl/engine";
 import type { ShaderModule } from "@luma.gl/shadertools";
 import {
-  rampGlsl,
   type SearchProps,
   searchDefaults,
+  sharedGlsl,
   toGlslColor,
   toVec4,
 } from "./codes";
@@ -21,7 +21,6 @@ import {
   CLOUD_SELECTED_MIX,
   CODE_TEXTURE_WIDTH,
   OVERLAYS,
-  type Overlay,
   SELECTION_COLOR,
 } from "./settings";
 
@@ -42,7 +41,6 @@ export type CloudExtensionProps = SearchProps & {
   colorMix: number;
   halfWidth: number;
   pixelSize: number;
-  overlay: Overlay;
   halo: boolean;
 };
 
@@ -130,9 +128,9 @@ in vec2 instanceCodes;
 in float instanceInverseLengths;
 in vec3 instanceStackOffsets;
 in float instanceSelected;
-in vec4 instanceClassColors;
+in vec2 instanceClasses;
 
-${rampGlsl}
+${sharedGlsl}
 
 ivec2 cloud_texel(int index) {
   return ivec2(index % ${CODE_TEXTURE_WIDTH}, index / ${CODE_TEXTURE_WIDTH});
@@ -222,14 +220,19 @@ const cloudModule = {
       vec3 base = mix(color.rgb, cloudColor, cloud.colorMix);
       vec3 grey = vec3(dot(base, vec3(0.2126, 0.7152, 0.0722)));
       float similarity = cloud.searched == 1 ? cloud_similarity(cloud_stage1Scores, cloud_stage2Scores) : 0.0;
-      if (cloud.overlay == 1) {
+      int pointSlot = int(round(instanceClasses.x * 255.0));
+      if (cloud.overlay == OVERLAY_DESATURATED) {
         base = grey;
-      } else if (cloud.overlay == 2) {
+      } else if (cloud.overlay == OVERLAY_SIMILARITY) {
         base = cloud.searched == 1 ? heatmapRamp((similarity - cloud.rampBottom) / (cloud.rampTop - cloud.rampBottom)) : grey;
-      } else if (cloud.overlay == 3) {
-        base = instanceClassColors.a > 0.0 ? instanceClassColors.rgb : grey * 0.6;
+      } else if (cloud.overlay == OVERLAY_CLASSES) {
+        base = pointSlot != NO_CLASS ? CLASS_COLORS[pointSlot] : grey * 0.6;
+      } else if (cloud.overlay == OVERLAY_ASSOCIATION) {
+        base = pointSlot != NO_CLASS ? associationRamp(instanceClasses.y) : grey * 0.6;
       }
-      vec3 tinted = cloud.overlay == 2 ? cloud.accentColor.rgb : mix(base, cloud.accentColor.rgb, ${CLOUD_HIGHLIGHT_MIX.toFixed(3)});
+      // Imagery overlays tint the highlight, the others show it in the accent
+      bool imagery = cloud.overlay == OVERLAY_TRUE_COLOUR || cloud.overlay == OVERLAY_DESATURATED;
+      vec3 tinted = imagery ? mix(base, cloud.accentColor.rgb, ${CLOUD_HIGHLIGHT_MIX.toFixed(3)}) : cloud.accentColor.rgb;
       bool highlighted = cloud.searched == 1 && similarity >= cloud.threshold;
       bool previousHighlighted = cloud.previousSearched == 1 && cloud.fade < 1.0
         && cloud_similarity(cloud_previousStage1Scores, cloud_previousStage2Scores) >= cloud.previousThreshold;
@@ -307,7 +310,6 @@ export class CloudExtension extends LayerExtension {
     colorMix: 1,
     halfWidth: 1,
     pixelSize: 1,
-    overlay: "trueColour",
     halo: false,
   };
 
@@ -321,10 +323,10 @@ export class CloudExtension extends LayerExtension {
       instanceInverseLengths: { size: 1, accessor: "getInverseLength" },
       instanceStackOffsets: { size: 3, accessor: "getStackOffset" },
       instanceSelected: { size: 1, accessor: "getSelected" },
-      instanceClassColors: {
-        size: 4,
+      instanceClasses: {
+        size: 2,
         type: "unorm8",
-        accessor: "getClassColor",
+        accessor: "getClasses",
       },
     });
   }

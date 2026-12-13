@@ -201,6 +201,8 @@ export function showCloudLabels(
     element.style.left = `${label.x}px`;
     element.style.top = `${label.y}px`;
     element.style.setProperty("--color", toCssColor(label.color));
+    element.style.fontSize = `${label.size}px`;
+    element.style.zIndex = String(label.layer);
     element.dataset.hovered = String(label.key === hoveredKey);
   }
 }

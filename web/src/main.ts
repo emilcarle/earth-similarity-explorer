@@ -17,9 +17,15 @@ import {
   type Tool,
 } from "./app";
 import { TileCache } from "./cache";
+import { assignClassSlots } from "./classes";
+import { areClassOverlaysAvailable, refreshClasses } from "./classOverlay";
 import { createPositionTexture } from "./cloud";
 import { pickView, prepareCloudPoints } from "./cloudView";
-import { createScoreTexture, createSelectionMask } from "./codes";
+import {
+  createClassTexture,
+  createScoreTexture,
+  createSelectionMask,
+} from "./codes";
 import {
   fillText,
   getElement,
@@ -63,17 +69,21 @@ import {
   removeClass,
   removePolygon,
   toggleActiveClass,
+  toggleLabelSet,
   zoomToClass,
   zoomToPolygon,
 } from "./selected";
 import {
   AREA_ID,
+  CLASS_OVERLAYS,
   CLOUD_AXIS_FONT,
   CLOUD_AXIS_LABEL_SIZE_PX,
   CLOUD_HALF_WIDTH_SHARE,
+  DEFAULT_LABEL_SET,
   DEFAULT_SLIDER_POSITION,
   MAX_CACHED_IMAGERY_TILES,
   MAX_CACHED_TILES,
+  NO_CLASS,
   type Overlay,
   SMALL_SCREEN_WIDTH_PX,
 } from "./settings";
@@ -95,14 +105,18 @@ function showTools(app: App): void {
   document.body.dataset.idle = String(!hasSelection(app) && !app.draft);
 }
 
+/** Show an overlay, unless it is a class overlay that is not available. */
 function setOverlay(app: App, overlay: Overlay): void {
-  if (overlay === "classes" && app.view !== "cloud") {
+  const isClassOverlay = CLASS_OVERLAYS.includes(overlay);
+  if (isClassOverlay && !areClassOverlaysAvailable(app)) {
     return;
   }
   app.overlay = overlay;
-  if (overlay !== "classes") {
-    app.mapOverlay = overlay;
+  // Remember the last overlay that needs no classes, to fall back to it
+  if (!isClassOverlay) {
+    app.fallbackOverlay = overlay;
   }
+  refreshClasses(app);
   app.onChange();
   animate(app);
 }
@@ -130,6 +144,12 @@ function createApp(metadata: ReleaseMetadata, labels: ReleaseLabels): App {
           new Uint16Array(metadata.stage2_codes),
         ),
         emptyMask: createSelectionMask(device, new Uint8Array(1), 1, 1),
+        emptyClasses: createClassTexture(
+          device,
+          Uint8Array.from([NO_CLASS, 0]),
+          1,
+          1,
+        ),
         emptyPositions: createPositionTexture(device, new Float32Array(3)),
       };
     },
@@ -144,6 +164,10 @@ function createApp(metadata: ReleaseMetadata, labels: ReleaseLabels): App {
   );
   const onError = (error: unknown) =>
     showToast(error instanceof Error ? error.message : String(error));
+  // The default label set's classes start active
+  const activeKeys = labels.classes
+    .filter(({ label_set }) => label_set === DEFAULT_LABEL_SET)
+    .map(({ key }) => key);
   app = {
     metadata,
     labels,
@@ -195,12 +219,17 @@ function createApp(metadata: ReleaseMetadata, labels: ReleaseLabels): App {
       viewShown: true,
     },
     overlay: "trueColour",
-    mapOverlay: "trueColour",
+    fallbackOverlay: "trueColour",
     view: "map",
     tool: "inspect",
     polygons: [],
     classes: [],
-    activeClasses: new Set(labels.classes.map(({ key }) => key)),
+    activeClasses: new Set(activeKeys),
+    classSlots: assignClassSlots(new Map(), activeKeys),
+    classTables: null,
+    latestClassTables: 0,
+    tileClasses: new Map(),
+    latestTileClasses: 0,
     draft: null,
     pointer: null,
     pointerScreen: null,
@@ -267,6 +296,7 @@ async function main(): Promise<void> {
     onRemoveClass: (key) => removeClass(app, key),
     onClearClasses: () => clearClasses(app),
     onToggleClass: (key) => toggleActiveClass(app, key),
+    onToggleSet: (setId) => toggleLabelSet(app, setId),
     onAddClass: (key) => {
       addClass(app, key);
     },

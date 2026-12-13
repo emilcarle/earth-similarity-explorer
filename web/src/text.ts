@@ -14,6 +14,8 @@ export const TEXT = {
   emptySelection:
     "Nothing selected yet. Draw a polygon on the map, or add classes from the Classes tab.",
   addClass: "Add to selection",
+  setAll: "All",
+  setNone: "None",
   classF1: "F1",
   viewToggle: "View",
   mapView: "Map View",
@@ -28,6 +30,7 @@ export const TEXT = {
   slider: "Similarity threshold",
   legend: "Legend",
   legendScale: "Similarity score",
+  legendAssociation: "Probability of the most probable class",
   legendThreshold: "Above the similarity threshold",
   legendSelection: "Selection",
   smallScreenHeading: "Made for desktop browsers",
@@ -42,7 +45,7 @@ export const TEXT = {
     "Every 10 m pixel of Upper Bavaria carries 64 numbers that describe its surface through the year, from Google's AlphaEarth satellite embeddings of 2024. Draw polygons, or add land cover and crop classes, and the map highlights similar places.",
     "A place is similar when it shares what sets your selection apart from Upper Bavaria as a whole. A difference counts more the less the area varies in it, so a trait that few places have weighs more than one that most places share.",
     "The slider sets the similarity threshold on a linear scale from 100 % (the area's most similar pixel) to 0 % (its least similar). Marks above it point out where the highlight best matches a land cover or crop class from the maps below, with its F1 score there (1 for a perfect match).",
-    "The overlays colour the map and the cloud alike: true colour, desaturated imagery, a similarity heatmap, and in the cloud each pixel's most probable class. Inspect a pixel to see the classes it most likely belongs to.",
+    "The overlays colour the map and the cloud alike: true colour, desaturated imagery, a similarity heatmap, each pixel's most probable class among the active classes, and how probable that class is (its association). Choose the active classes in the Classes tab. Inspect a pixel to see the classes it most likely belongs to.",
     "The Cloud places the pixels in view in three dimensions. With a selection, the first axis is each pixel's similarity, on the same scale as the other axes, and a plane marks the slider's threshold. The other axes are the directions in which the pixels differ most apart from their similarity (a principal component analysis), and without a selection all three are. Points close together in the cloud are often similar, but not always, since three directions keep only part of the 64 numbers.",
   ],
   aboutSources:
@@ -71,13 +74,15 @@ export const OVERLAY_NAMES: Record<Overlay, string> = {
   desaturated: "Desaturated",
   similarity: "Similarity",
   classes: "Classes",
+  association: "Association",
 };
 
 export const OVERLAY_TIPS: Record<Overlay, string> = {
   trueColour: "True colour imagery",
   desaturated: "Desaturated imagery",
   similarity: "Similarity heatmap",
-  classes: "Most probable class · in the cloud",
+  classes: "Most probable active class",
+  association: "Probability of the most probable active class",
 };
 
 export function formatPercent(value: number, digits = 1): string {
@@ -106,6 +111,10 @@ export function polygonLimit(max: number): string {
 
 export function vertexLimit(max: number): string {
   return `At most ${max} vertices. Remove a polygon or draw a simpler one`;
+}
+
+export function classOverlayLimit(max: number): string {
+  return `Activate between 1 and ${max} classes`;
 }
 
 export function classLimit(max: number): string {

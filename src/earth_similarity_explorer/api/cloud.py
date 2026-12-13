@@ -17,8 +17,8 @@ Terms:
     cloud position: A code's coordinates along the three cloud axes, divided by the
         cloud radius. A pixel's place in the cloud is its inverse length times the
         sum of its two codes' positions, minus the centre's position.
-    cloud class: A class that is the most probable class of some of a cloud's pixels.
-        It lies where the class's mean falls in the cloud.
+    cloud class: A class as a cloud shows it. It has a share of the cloud's pixels,
+        those whose most probable class it is, and lies where its mean falls.
 
 Terms of the codebook are defined in pipeline.codebook, those of the release in shared
 and those of the selection in api.selection.

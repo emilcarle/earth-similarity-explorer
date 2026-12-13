@@ -8,6 +8,7 @@ import type {
   SliderTable,
 } from "./api";
 import type { TileCache } from "./cache";
+import type { ClassTable } from "./classes";
 import type { ImageryTile, Projection } from "./imagery";
 import type { CloudPoints } from "./points";
 import type { LabelClass, ReleaseLabels, ReleaseMetadata } from "./release";
@@ -48,6 +49,24 @@ export type SelectionMask = {
   drawn: number;
 };
 
+export type ShownClass = {
+  key: string;
+  slot: number;
+};
+
+export type ClassTables = {
+  key: string;
+  shown: ShownClass[];
+  tables: ClassTable[];
+};
+
+export type TileClasses = {
+  tile: CodeTile;
+  texture: Texture | null;
+  requested: number;
+  drawn: number;
+};
+
 export type Cloud = {
   data: CloudData;
   points: CloudPoints;
@@ -58,8 +77,10 @@ export type Cloud = {
   positionTexture: Texture | null;
   selectionBits: Uint16Array;
   selected: Float32Array;
-  winners: Uint8Array;
-  classColors: Uint8Array;
+  pointClasses: Uint8Array;
+  classShares: Float64Array;
+  classKey: string | null;
+  shownClasses: ShownClass[];
   classPlaces: { key: string; places: Place[] } | null;
 };
 
@@ -116,6 +137,7 @@ export type Gpu = {
   neutralStage1: Texture;
   neutralStage2: Texture;
   emptyMask: Texture;
+  emptyClasses: Texture;
   emptyPositions: Texture;
 };
 
@@ -137,12 +159,17 @@ export type App = {
   imageryTiles: TileCache<ImageryTile>;
   map: MapState;
   overlay: Overlay;
-  mapOverlay: Overlay;
+  fallbackOverlay: Overlay;
   view: ViewMode;
   tool: Tool;
   polygons: Ring[];
   classes: SelectedClass[];
   activeClasses: Set<string>;
+  classSlots: Map<string, number>;
+  classTables: ClassTables | null;
+  latestClassTables: number;
+  tileClasses: Map<string, TileClasses>;
+  latestTileClasses: number;
   draft: Ring | null;
   pointer: [number, number] | null;
   pointerScreen: [number, number] | null;

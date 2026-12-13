@@ -1,0 +1,234 @@
+import {
+  type App,
+  animate,
+  getLabelClass,
+  retire,
+  type ShownClass,
+  type TileClasses,
+} from "./app";
+import {
+  assignClassSlots,
+  buildClassTable,
+  getClassShares,
+  loadClassScores,
+} from "./classes";
+import { createClassTexture } from "./codes";
+import { blink } from "./feedback";
+import { buildCloudData } from "./scene";
+import {
+  AREA_ID,
+  CLASS_OVERLAYS,
+  MAX_CACHED_TILES,
+  MAX_SHOWN_CLASSES,
+  NO_CLASS,
+} from "./settings";
+import { type CodeTile, getTileKey } from "./tiles";
+import { runInWorker } from "./workers";
+
+/** Return the keys of the active classes, in the order of the release's classes. */
+function listActiveKeys(app: App): string[] {
+  return app.labels.classes
+    .filter(({ key }) => app.activeClasses.has(key))
+    .map(({ key }) => key);
+}
+
+/** Tell whether few enough classes are active to colour each with its own colour. */
+export function areClassOverlaysAvailable(app: App): boolean {
+  const count = app.activeClasses.size;
+  return count > 0 && count <= MAX_SHOWN_CLASSES;
+}
+
+/**
+ * List the classes that the class overlays and the cloud labels show, with their slots.
+ *
+ * With at most MAX_SHOWN_CLASSES active classes, these are the active classes in their
+ * colour slots. With more, they are the active classes with the largest shares of the
+ * cloud's pixels, numbered by share, since then no class overlay is available.
+ */
+export function listShownClasses(app: App): ShownClass[] {
+  const activeKeys = listActiveKeys(app);
+  if (activeKeys.length <= MAX_SHOWN_CLASSES) {
+    return activeKeys.map((key) => ({
+      key,
+      slot: app.classSlots.get(key) ?? NO_CLASS,
+    }));
+  }
+  // The API lists the classes with the largest share first
+  return (app.cloud?.positions?.classes ?? [])
+    .filter(({ key, share }) => share > 0 && app.activeClasses.has(key))
+    .slice(0, MAX_SHOWN_CLASSES)
+    .map(({ key }, rank) => ({ key, slot: rank }));
+}
+
+/** Tell whether the page shows anything that needs the shown classes' scores. */
+function needsClassTables(app: App): boolean {
+  return CLASS_OVERLAYS.includes(app.overlay) || app.cloud !== null;
+}
+
+/**
+ * Load the shown classes' scores when the page needs them, then recolour the map and
+ * the cloud.
+ */
+export function refreshClasses(app: App): void {
+  const shown = listShownClasses(app);
+  const key = JSON.stringify(shown);
+  if (!needsClassTables(app) || app.classTables?.key === key) {
+    updatePointClasses(app);
+    return;
+  }
+  const request = ++app.latestClassTables;
+  Promise.all(
+    shown.map((shownClass) =>
+      loadClassScores(AREA_ID, shownClass.key, app.metadata),
+    ),
+  )
+    .then((scores) => {
+      if (request !== app.latestClassTables) {
+        return;
+      }
+      app.classTables = {
+        key,
+        shown,
+        tables: shown.map((shownClass, i) =>
+          buildClassTable(
+            getLabelClass(app, shownClass.key),
+            scores[i],
+            shownClass.slot,
+          ),
+        ),
+      };
+      // Recompute every tile that has classes already
+      for (const tileClasses of app.tileClasses.values()) {
+        requestTileClasses(app, tileClasses);
+      }
+      updatePointClasses(app);
+      app.onChange();
+      animate(app);
+    })
+    .catch(app.onError);
+}
+
+/**
+ * Update the colour slots after the active classes changed, and leave a class overlay
+ * that is no longer available.
+ */
+export function changeActiveClasses(app: App): void {
+  app.classSlots = assignClassSlots(app.classSlots, listActiveKeys(app));
+  if (CLASS_OVERLAYS.includes(app.overlay) && !areClassOverlaysAvailable(app)) {
+    blink(document.querySelector(`#overlays [data-overlay="${app.overlay}"]`));
+    app.overlay = app.fallbackOverlay;
+  }
+  refreshClasses(app);
+  app.onChange();
+  animate(app);
+}
+
+// TILE CLASSES
+
+/** Ask a worker for a tile's most probable shown classes, and upload them. */
+function requestTileClasses(app: App, tileClasses: TileClasses): void {
+  const { classTables } = app;
+  if (!classTables) {
+    return;
+  }
+  const request = ++app.latestTileClasses;
+  tileClasses.requested = request;
+  const { tile } = tileClasses;
+  runInWorker("findTileClasses", {
+    png: tile.png,
+    tables: classTables.tables,
+    metadata: app.metadata,
+  })
+    .then((pixelClasses) => {
+      const key = getTileKey(tile.level, tile.col, tile.row);
+      if (
+        app.tileClasses.get(key) !== tileClasses ||
+        tileClasses.requested !== request ||
+        !app.gpu
+      ) {
+        return;
+      }
+      tileClasses.drawn = request;
+      if (tileClasses.texture) {
+        tileClasses.texture.writeData(pixelClasses);
+      } else {
+        const size = app.metadata.tile_size_px;
+        tileClasses.texture = createClassTexture(
+          app.gpu.device,
+          pixelClasses,
+          size,
+          size,
+        );
+      }
+      animate(app);
+    })
+    .catch(() => {});
+}
+
+/** Return a tile's classes, and start computing them the first time. */
+export function getTileClasses(app: App, tile: CodeTile): TileClasses | null {
+  if (!app.classTables) {
+    return null;
+  }
+  const key = getTileKey(tile.level, tile.col, tile.row);
+  const existing = app.tileClasses.get(key);
+  if (existing) {
+    return existing;
+  }
+  const tileClasses: TileClasses = {
+    tile,
+    texture: null,
+    requested: 0,
+    drawn: 0,
+  };
+  app.tileClasses.set(key, tileClasses);
+  requestTileClasses(app, tileClasses);
+  return tileClasses;
+}
+
+/** Free the classes of tiles that the map no longer draws, beyond the cache size. */
+export function freeUnusedTileClasses(app: App, drawn: Set<TileClasses>): void {
+  if (app.tileClasses.size <= MAX_CACHED_TILES) {
+    return;
+  }
+  for (const [key, tileClasses] of app.tileClasses) {
+    if (
+      !drawn.has(tileClasses) &&
+      tileClasses.drawn === tileClasses.requested
+    ) {
+      retire(app, tileClasses.texture);
+      app.tileClasses.delete(key);
+    }
+  }
+}
+
+// CLOUD CLASSES
+
+/** Find the most probable shown class of each cloud point, unless already found. */
+function updatePointClasses(app: App): void {
+  const { cloud, classTables } = app;
+  if (!cloud || !classTables || cloud.classKey === classTables.key) {
+    return;
+  }
+  const { key, shown } = classTables;
+  cloud.classKey = key;
+  runInWorker("findPointClasses", {
+    codes: cloud.points.codes,
+    inverseLengths: cloud.points.inverseLengths,
+    tables: classTables.tables,
+    metadata: app.metadata,
+  })
+    .then((pointClasses) => {
+      if (app.cloud !== cloud || cloud.classKey !== key) {
+        return;
+      }
+      cloud.pointClasses = pointClasses;
+      cloud.classShares = getClassShares(pointClasses);
+      cloud.shownClasses = shown;
+      cloud.classPlaces = null;
+      cloud.data = buildCloudData(cloud.points, cloud.selected, pointClasses);
+      app.onChange();
+      animate(app);
+    })
+    .catch(app.onError);
+}

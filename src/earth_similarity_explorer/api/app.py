@@ -876,9 +876,10 @@ def get_cloud_classes(
     pca: PCA,
     cloud_positions: CloudPositions,
 ) -> list[dict[str, str | float | list[float]]]:
-    """Return the cloud classes of a cloud, the largest share first.
+    """Return every class of the release with its share and place in a cloud.
 
-    Every class of the release competes to be a pixel's most probable class.
+    Every class competes to be a pixel's most probable class. The classes come with the
+    largest share first, and classes that no pixel favours come last.
 
     Args:
         loaded: The area that the pixels lie in (LoadedArea).
@@ -887,9 +888,9 @@ def get_cloud_classes(
         cloud_positions: The cloud's radius and centre (CloudPositions).
 
     Returns:
-        Each cloud class's key, its share of the pixels whose most probable class it is,
-        and its place in the cloud (list of dicts). The share and place are rounded to
-        four decimals.
+        Each class's key, its share of the pixels whose most probable class it is, and
+        its place in the cloud (list of dicts). The share and place are rounded to four
+        decimals.
     """
     # Find the most probable class of a sample of the pixels, since scoring every pair
     # under every class takes about half a second for a large view
@@ -913,10 +914,9 @@ def get_cloud_classes(
     class_positions: np.ndarray = get_class_positions(
         class_means=loaded.class_means, pca=pca, cloud_positions=cloud_positions
     )
-    # Keep the classes that some sampled pixels favour, the largest share first (the
-    # lower class ID first among equal shares)
+    # Order the classes by share, the largest first (the lower class ID first among
+    # equal shares)
     ranked_ids: np.ndarray = np.argsort(a=-class_shares, kind="stable")
-    cloud_class_ids: np.ndarray = ranked_ids[class_shares[ranked_ids] > 0]
     # Four decimals, a hundredth of a percent and a ten-thousandth of a radius
     return [
         {
@@ -924,7 +924,7 @@ def get_cloud_classes(
             "share": round(float(class_shares[class_id]), ndigits=4),
             "position": class_positions[class_id].round(4).tolist(),
         }
-        for class_id in cloud_class_ids
+        for class_id in ranked_ids
     ]
 
 
@@ -951,8 +951,8 @@ def build_cloud_response(
     Returns:
         HTTP response of the type application/octet-stream. Its body holds the cloud
         position of every stage-1 code and then of every stage-2 code (three
-        little-endian float32 values x, y and z per code). The cloud classes follow as
-        a JSON list in UTF-8, the largest share first. Each gives the class's key, the
+        little-endian float32 values x, y and z per code). Every class follows in a
+        JSON list in UTF-8, the largest share first. Each gives the class's key, the
         share of the pixels whose most probable class it is, and the class's place in
         the cloud. The headers name the following, each list separated by commas.
             - SELECTION_LEVEL_HEADER: the pyramid level at which the pixels were read.

@@ -7,7 +7,9 @@ import {
   easeInOut,
   isOnMap,
   type SelectionMask,
+  type TileClasses,
 } from "./app";
+import { freeUnusedTileClasses, getTileClasses } from "./classOverlay";
 import type { CodeExtensionProps } from "./codes";
 import {
   chooseImageryZoom,
@@ -39,6 +41,7 @@ import {
 } from "./selection";
 import {
   AREA_ID,
+  CLASS_OVERLAYS,
   MAP_LABEL_HEIGHT_PX,
   MAP_LABEL_MAX,
   MAP_LABEL_WIDTH_PX,
@@ -171,7 +174,14 @@ function codeLayers(app: App, opacity: number, now: number): Layer[] {
     emptyMask: gpu?.emptyMask ?? null,
   };
   const drawnMasks = new Set<SelectionMask>();
+  const drawnClasses = new Set<TileClasses>();
+  const paintsClasses = CLASS_OVERLAYS.includes(app.overlay);
   const getTileProps = (tile: CodeTile, fade: number): CodeExtensionProps => {
+    // Only the class overlays need the tile's classes
+    const tileClasses = paintsClasses ? getTileClasses(app, tile) : null;
+    if (tileClasses) {
+      drawnClasses.add(tileClasses);
+    }
     const masks = [-1, 0, 1].flatMap((dy) =>
       [-1, 0, 1].map((dx) => {
         const around = app.codeTiles.get(
@@ -188,6 +198,7 @@ function codeLayers(app: App, opacity: number, now: number): Layer[] {
     const own = masks[4];
     return {
       ...props,
+      classTexture: tileClasses?.texture ?? gpu?.emptyClasses ?? null,
       selectionMasks: masks.map((mask) => mask?.texture ?? null),
       contentOpacity: opacity * fade,
       selectionOpacity: own
@@ -244,6 +255,7 @@ function codeLayers(app: App, opacity: number, now: number): Layer[] {
     return [...under, loadedLayer(tile, under.length > 0 ? fade : 1)];
   });
   freeUnusedMasks(app, drawnMasks);
+  freeUnusedTileClasses(app, drawnClasses);
   return layers;
 }
 

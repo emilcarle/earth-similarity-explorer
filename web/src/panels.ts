@@ -5,31 +5,33 @@ import {
   hasSelection,
   type ViewMode,
 } from "./app";
-import { getCloudClasses } from "./cloudView";
+import { areClassOverlaysAvailable } from "./classOverlay";
+import { createElement, getElement, showPanel, toCssColor } from "./feedback";
 import {
-  blink,
-  createElement,
-  getElement,
-  showPanel,
-  toCssColor,
-} from "./feedback";
-import {
+  ASSOCIATION_RAMP,
   CLASS_COLORS,
+  CLASS_OVERLAYS,
   HEATMAP_RAMP,
+  MAX_SHOWN_CLASSES,
   OVERLAY_ACCENTS,
   type Overlay,
   type Rgb,
   SELECTION_COLOR,
 } from "./settings";
-import { formatPercent, OVERLAY_NAMES, OVERLAY_TIPS, TEXT } from "./text";
+import {
+  classOverlayLimit,
+  formatPercent,
+  OVERLAY_NAMES,
+  OVERLAY_TIPS,
+  TEXT,
+} from "./text";
 
 type LegendRow =
-  | { kind: "scale"; title: string }
+  | { kind: "scale"; title: string; ramp: Rgb[] }
   | { kind: "set"; text: string }
   | { kind: "item"; text: string; color: Rgb; glow: boolean };
 
 let shownLegend = "";
-let shownView: ViewMode = "map";
 
 export function initPanels(
   onOverlay: (overlay: Overlay) => void,
@@ -77,13 +79,22 @@ function showPicker(picker: HTMLElement, name: string): void {
 function listLegendRows(app: App): LegendRow[] {
   const rows: LegendRow[] = [];
   if (app.overlay === "similarity" && app.search) {
-    rows.push({ kind: "scale", title: TEXT.legendScale });
+    rows.push({ kind: "scale", title: TEXT.legendScale, ramp: HEATMAP_RAMP });
   }
-  if (app.overlay === "classes" && app.view === "cloud") {
-    const cloudClasses = getCloudClasses(app).map(({ key }, i) => ({
-      labelClass: getLabelClass(app, key),
-      color: CLASS_COLORS[i],
-    }));
+  if (app.overlay === "association") {
+    rows.push({
+      kind: "scale",
+      title: TEXT.legendAssociation,
+      ramp: ASSOCIATION_RAMP,
+    });
+  }
+  if (app.overlay === "classes") {
+    const cloudClasses = (app.classTables?.shown ?? []).map(
+      ({ key, slot }) => ({
+        labelClass: getLabelClass(app, key),
+        color: CLASS_COLORS[slot],
+      }),
+    );
     for (const set of app.labels.label_sets) {
       const members = cloudClasses.filter(
         ({ labelClass }) => labelClass.label_set === set.id,
@@ -122,7 +133,7 @@ function buildLegendRow(row: LegendRow): HTMLElement {
   if (row.kind === "scale") {
     const scale = createElement("div", "legend-scale");
     const ramp = createElement("span", "legend-ramp");
-    ramp.style.background = `linear-gradient(90deg, ${HEATMAP_RAMP.map(toCssColor).join(", ")})`;
+    ramp.style.background = `linear-gradient(90deg, ${row.ramp.map(toCssColor).join(", ")})`;
     const ends = createElement("div", "legend-ends mono");
     ends.append(
       createElement("span", "", formatPercent(0, 0)),
@@ -159,12 +170,21 @@ export function showPanels(app: App): void {
     toCssColor(OVERLAY_ACCENTS[app.overlay]),
   );
   document.body.dataset.view = app.view;
+  const classesAvailable = areClassOverlaysAvailable(app);
   for (const button of document.querySelectorAll<HTMLButtonElement>(
     "#overlays button",
   )) {
     const overlay = button.dataset.overlay as Overlay;
     button.setAttribute("aria-pressed", String(overlay === app.overlay));
-    button.disabled = overlay === "classes" && app.view !== "cloud";
+    // A class overlay needs between one and MAX_SHOWN_CLASSES active classes
+    const unavailable = CLASS_OVERLAYS.includes(overlay) && !classesAvailable;
+    button.disabled = unavailable;
+    const tip = button.querySelector(".tip");
+    if (tip) {
+      tip.textContent = unavailable
+        ? classOverlayLimit(MAX_SHOWN_CLASSES)
+        : OVERLAY_TIPS[overlay];
+    }
   }
   for (const button of document.querySelectorAll<HTMLButtonElement>(
     "#view-toggle button",
@@ -178,10 +198,6 @@ export function showPanels(app: App): void {
     "--index",
     app.view === "cloud" ? "1" : "0",
   );
-  if (app.view === "cloud" && shownView !== "cloud") {
-    blink(document.querySelector('#overlays [data-overlay="classes"]'));
-  }
-  shownView = app.view;
   showPicker(getElement("overlays"), OVERLAY_NAMES[app.overlay]);
   showPicker(
     getElement("view-toggle"),
