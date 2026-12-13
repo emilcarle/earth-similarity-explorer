@@ -411,25 +411,6 @@ def check_release(area: str, release: str) -> None:
         )
 
 
-def get_highlights(loaded: LoadedArea, selection: Selection) -> list[HighlightQuery]:
-    """Return the highlight parts of a selection, the similar parts first.
-
-    Args:
-        loaded: The area that the selection lies in (LoadedArea).
-        selection: The selection (Selection).
-
-    Returns:
-        The query and threshold of each highlight part (list of HighlightQuery).
-
-    Raises:
-        HTTPException: 422 if the release has no class with one of the keys.
-    """
-    return selection.similar + [
-        get_class_highlight(loaded=loaded, class_id=class_id)
-        for class_id in find_class_ids(loaded=loaded, keys=selection.classes)
-    ]
-
-
 def read_ground(
     loaded: LoadedArea, selection: Selection
 ) -> tuple[int, list[PixelCounts]]:
@@ -489,7 +470,7 @@ def read_ground(
 
 
 def read_highlights(loaded: LoadedArea, selection: Selection) -> list[PixelCounts]:
-    """Find the area's pixels that each highlight part of a selection holds.
+    """Find the area's pixels that each similar part of a selection highlights.
 
     The pixels come from the code pixel counts, so no code tile is read.
 
@@ -498,15 +479,12 @@ def read_highlights(loaded: LoadedArea, selection: Selection) -> list[PixelCount
         selection: The selection (Selection).
 
     Returns:
-        Pixels of each highlight part counted per combination, in full-resolution
-        pixels, the similar parts first (list of PixelCounts).
-
-    Raises:
-        HTTPException: 422 if the release has no class with one of the keys.
+        Pixels of each similar part counted per combination, in full-resolution pixels
+        (list of PixelCounts).
     """
     area_pixels: PixelCounts = loaded.combinations
     highlight_pixels: list[PixelCounts] = []
-    for highlight in get_highlights(loaded=loaded, selection=selection):
+    for highlight in selection.similar:
         is_lit: np.ndarray = is_highlighted(
             loaded=loaded, highlight=highlight, combinations=area_pixels
         )
@@ -527,12 +505,12 @@ def read_highlights(loaded: LoadedArea, selection: Selection) -> list[PixelCount
 def read_selection(
     loaded: LoadedArea, selection: Selection
 ) -> tuple[int, list[str], list[PixelCounts]]:
-    """Find the pixels of each part of a selection.
+    """Find the pixels of each ground part and similar part of a selection.
 
-    The parts come in this order: the polygons, the cells together, the similar parts
-    and the class parts. A pixel counts in every part that holds it. Each pixel counts
-    the full-resolution pixels that it stands for, so pixels from different pyramid
-    levels weigh alike.
+    The parts come in this order: the polygons, the cells together and the similar
+    parts. A pixel counts in every part that holds it. Each pixel counts the
+    full-resolution pixels that it stands for, so pixels from different pyramid levels
+    weigh alike.
 
     Args:
         loaded: The area that the selection lies in (LoadedArea).
@@ -547,8 +525,7 @@ def read_selection(
             pixels (list of PixelCounts).
 
     Raises:
-        HTTPException: 422 if a cell lies outside the grid of its pyramid level, a class
-            is unknown or the selection holds no pixel of the area.
+        HTTPException: 422 if a cell lies outside the grid of its pyramid level.
     """
     ground_level, ground_pixels = read_ground(loaded=loaded, selection=selection)
     highlight_pixels: list[PixelCounts] = read_highlights(
@@ -562,22 +539,14 @@ def read_selection(
         ["polygons"] * polygon_count
         + ["cells"] * (len(ground_pixels) - polygon_count)
         + ["similar"] * len(selection.similar)
-        + ["classes"] * len(selection.classes)
     )
-    # Refuse a selection without a pixel of the area, which has no mean
-    part_pixels: list[PixelCounts] = ground_pixels + highlight_pixels
-    if all(pixels.pixel_counts.sum() == 0 for pixels in part_pixels):
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="The selection holds no pixel of the area",
-        )
     has_ground_pixels: bool = any(
         pixels.pixel_counts.sum() > 0 for pixels in ground_pixels
     )
     level: int = (
         ground_level if has_ground_pixels else loaded.metadata.code_pixel_counts_level
     )
-    return level, part_kinds, part_pixels
+    return level, part_kinds, ground_pixels + highlight_pixels
 
 
 def get_part_mean(loaded: LoadedArea, part_pixels: PixelCounts) -> np.ndarray:
@@ -1104,10 +1073,10 @@ def health() -> Health:
 def similar_to_selection(area: str, selection: Selection) -> Response:
     """Score every code of an area against the selected pixels.
 
-    The query is the signature of the weighted mean of the parts' means. Each kind of
-    part weighs alike, and so does each part within its kind. The alpha follows the
-    selection's ground share. The API refuses a request body larger than
-    SELECTION_MAX_BODY_BYTES with 413.
+    The query is the signature of the weighted mean of the parts' means. A class part's
+    mean is the class's mean. Each kind of part weighs alike, and so does each part
+    within its kind. The alpha follows the selection's ground share. The API refuses a
+    request body larger than SELECTION_MAX_BODY_BYTES with 413.
 
     \f
 
@@ -1121,7 +1090,8 @@ def similar_to_selection(area: str, selection: Selection) -> Response:
         pixel counts for a selection without ground pixels. The header
         SELECTION_PARTS_HEADER holds a JSON object with one list per field of the
         selection. Each list gives every part of that kind in the selection's order
-        with its full-resolution pixels and its part weight. The header
+        with its full-resolution pixels and its part weight. A class part's pixels are
+        the class's pixels in the area. The header
         SELECTION_ALPHA_HEADER holds the alpha of the signature.
 
     Raises:
@@ -1130,20 +1100,38 @@ def similar_to_selection(area: str, selection: Selection) -> Response:
             pixel of the area or hardly differs from the whole area.
     """
     loaded: LoadedArea = get_area(area=area)
-    level, part_kinds, part_pixels = read_selection(loaded=loaded, selection=selection)
+    level, pixel_part_kinds, part_pixels = read_selection(
+        loaded=loaded, selection=selection
+    )
+    class_ids: list[int] = find_class_ids(loaded=loaded, keys=selection.classes)
+    # Add the class parts after the other parts. A class part counts the class's pixels
+    # in the area.
+    part_kinds: list[str] = pixel_part_kinds + ["classes"] * len(class_ids)
+    pixel_totals: list[int] = [
+        int(pixels.pixel_counts.sum()) for pixels in part_pixels
+    ] + [loaded.labels.classes[class_id].pixels for class_id in class_ids]
+    # Refuse a selection without a pixel of the area, which has no mean
+    if sum(pixel_totals) == 0:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="The selection holds no pixel of the area",
+        )
     # Weigh each kind of part alike, and each part within its kind alike
-    pixel_totals: list[int] = [int(pixels.pixel_counts.sum()) for pixels in part_pixels]
     part_weights: np.ndarray = get_part_weights(
         part_kinds=part_kinds, part_pixels=pixel_totals
     )
+    # Calculate the mean of each part with pixels. A class part's mean is the class's
+    # mean.
+    part_means: list[np.ndarray] = [
+        get_part_mean(loaded=loaded, part_pixels=pixels)
+        for pixels in part_pixels
+        if pixels.pixel_counts.sum() > 0
+    ] + [loaded.class_means[class_id] for class_id in class_ids]
     # Calculate the weighted mean (by part weight) of the means of the parts with pixels
-    selection_mean: np.ndarray = np.sum(
-        a=[
-            part_weight * get_part_mean(loaded=loaded, part_pixels=pixels)
-            for part_weight, pixels in zip(part_weights, part_pixels, strict=True)
-            if part_weight > 0
-        ],
+    selection_mean: np.ndarray = np.average(
+        a=part_means,
         axis=0,
+        weights=part_weights[np.array(object=pixel_totals) > 0],
     )
     # Refuse a selection that hardly differs from the whole area, whose signature would
     # point in a random direction

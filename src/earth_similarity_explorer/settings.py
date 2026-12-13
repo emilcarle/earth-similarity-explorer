@@ -261,7 +261,7 @@ SELECTION_MAX_POLYGONS: int = SHARED_SETTINGS["SELECTION_MAX_POLYGONS"]
 SELECTION_MAX_VERTICES: int = SHARED_SETTINGS["SELECTION_MAX_VERTICES"]
 # A selection holds at most this many clicked cells, so merging them stays within a few
 # tenths of a second. It holds at most this many similar parts and class parts, which
-# keeps the selection panel short. Each of these parts is also a search over the area's
+# keeps the selection panel short. Each similar part is also a search over the area's
 # code pixel counts.
 SELECTION_MAX_CELLS: int = SHARED_SETTINGS["SELECTION_MAX_CELLS"]
 SELECTION_MAX_SIMILAR: int = SHARED_SETTINGS["SELECTION_MAX_SIMILAR"]

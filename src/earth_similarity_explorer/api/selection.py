@@ -17,10 +17,10 @@ Terms:
     ground: The land that a selection's cells and polygons cover, in the area's UTM
         metres. Its parts are the polygons and the cells together. It selects the
         area's pixels whose centres lie inside it.
-    highlight part: Pixels of the whole area that a search highlights at a threshold.
-        A similar part is the highlight of an earlier search, which Select similar
-        makes part of the selection. A class part is the highlight of a class's own
-        search at the class's threshold.
+    similar part: Pixels of the whole area that an earlier search highlights at its
+        threshold, which Select similar makes part of the selection.
+    class part: A class that a selection holds. It adds the class's mean and counts
+        the class's pixels in the area.
 
 Terms of the release are defined in shared and those of the search in api.search.
 """

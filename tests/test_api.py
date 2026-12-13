@@ -505,7 +505,7 @@ def test_similar_scores_the_codes_against_the_weighted_mean_of_the_part_means(
                 "cells": [],
             },
         ),
-        # Cells, a polygon and a class weigh a third each, though R lights the polygon
+        # Cells, a polygon and a class weigh a third each. R covers 2 pixels of the area
         (
             {"cells": [[0, 1, 1]], "polygons": TOP_ROW, "classes": ["test-set:R"]},
             {
@@ -548,21 +548,22 @@ def test_similar_lists_the_pixels_and_part_weight_of_each_part_by_kind(
     }
 
 
-def test_class_part_adds_the_pixels_its_own_search_highlights(
-    client: TestClient,
-) -> None:
-    """A class selects the pixels that its signature highlights at its threshold."""
-    # R's signature points north-east and its threshold 0.5 becomes 0.707 at the score
-    # scale √2. The top row's pixels lie at about 1.0 and the bottom pixel at about
-    # −0.82, so R selects the top row.
+def test_class_part_adds_the_class_mean(client: TestClient) -> None:
+    """A class part adds its class's mean, not the pixels its own search highlights."""
+    # The cell (1, 0) is the north pixel, at about (0, 1.0) after its inverse length.
+    # The class W adds its mean (−1, 0). Both weigh a half, so the mean points
+    # north-west. The pixels that W's own search highlights lie nearer the area's mean
+    # than W's mean does, and their mean would turn the query towards north.
     response: Response = client.post(
-        url="/areas/test/similar", json={"classes": ["test-set:R"]}
+        url="/areas/test/similar",
+        json={"cells": [[0, 1, 0]], "classes": ["test-set:W"]},
     )
 
-    levels: np.ndarray = np.frombuffer(
-        buffer=response.content, dtype=SCORE_DTYPE, count=5
+    np.testing.assert_allclose(
+        actual=read_query(response=response)[:2],
+        desired=np.array(object=[-1, 1]) / 2**0.5,
+        rtol=1e-3,
     )
-    assert levels.tolist() == [65535, 65535, 0, 65535, 65535]
 
 
 @pytest.mark.parametrize(
@@ -572,7 +573,7 @@ def test_class_part_adds_the_pixels_its_own_search_highlights(
         ({"polygons": TOP_ROW}, 3.0),
         # A class part only takes the class alpha
         ({"classes": ["test-set:R"]}, 0.003),
-        # A polygon and a class weigh a half each, though R lights the polygon
+        # A polygon and a class weigh a half each
         ({"polygons": TOP_ROW, "classes": ["test-set:R"]}, (0.003 * 3.0) ** 0.5),
     ],
     ids=["ground-only", "class-only", "ground-and-class"],
@@ -592,8 +593,9 @@ def test_selected_pixels_count_the_full_resolution_pixels_they_stand_for(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Pixels of a coarser level count as many full-resolution pixels as they cover."""
-    # Code pixel counts at level 1 make each of R's two top-row pixels stand for 4
-    # pixels. The clicked west pixel at level 0 stands for 1.
+    # Code pixel counts at level 1 make each of the two top-row pixels that the similar
+    # part highlights stand for 4 pixels. The clicked west pixel at level 0 stands for
+    # 1.
     loaded: app_module.LoadedArea = app_module.app.state.areas["test"]
     monkeypatch.setitem(
         app_module.app.state.areas,
@@ -606,12 +608,15 @@ def test_selected_pixels_count_the_full_resolution_pixels_they_stand_for(
 
     response: Response = client.post(
         url="/areas/test/similar",
-        json={"cells": [[0, 1, 1]], "classes": ["test-set:R"]},
+        json={
+            "cells": [[0, 1, 1]],
+            "similar": [{"query": NORTH_EAST, "threshold": 0.0}],
+        },
     )
 
     parts: dict = json.loads(s=response.headers[SELECTION_PARTS_HEADER])
     assert parts["cells"][0]["pixels"] == 1
-    assert parts["classes"][0]["pixels"] == 8
+    assert parts["similar"][0]["pixels"] == 8
     # The level is that of the ground, which holds the clicked pixel
     assert response.headers[SELECTION_LEVEL_HEADER] == "0"
 
