@@ -1,6 +1,7 @@
 import {
   type App,
   animate,
+  type ClassTables,
   getLabelClass,
   retire,
   type ShownClass,
@@ -76,33 +77,44 @@ export function refreshClasses(app: App): void {
     return;
   }
   const request = ++app.latestClassTables;
-  Promise.all(
-    shown.map((shownClass) =>
-      loadClassScores(AREA_ID, shownClass.key, app.metadata),
-    ),
-  )
-    .then((scores) => {
+  loadShownClassTables(app)
+    .then((classTables) => {
       if (request !== app.latestClassTables) {
         return;
       }
-      app.classTables = {
-        key,
-        shown,
-        tables: shown.map((shownClass, i) =>
-          buildClassTable(
-            getLabelClass(app, shownClass.key),
-            scores[i],
-            shownClass.slot,
-            app.metadata,
-          ),
-        ),
-      };
+      app.classTables = classTables;
       // The map recomputes the tiles it draws, the cloud its points
       updatePointClasses(app);
       app.onChange();
       animate(app);
     })
     .catch(app.onError);
+}
+
+/** Load the shown classes' scores and build their tables, or reuse the loaded ones. */
+export async function loadShownClassTables(app: App): Promise<ClassTables> {
+  const shown = listShownClasses(app);
+  const key = JSON.stringify(shown);
+  if (app.classTables?.key === key) {
+    return app.classTables;
+  }
+  const scores = await Promise.all(
+    shown.map((shownClass) =>
+      loadClassScores(AREA_ID, shownClass.key, app.metadata),
+    ),
+  );
+  return {
+    key,
+    shown,
+    tables: shown.map((shownClass, i) =>
+      buildClassTable(
+        getLabelClass(app, shownClass.key),
+        scores[i],
+        shownClass.slot,
+        app.metadata,
+      ),
+    ),
+  };
 }
 
 /**

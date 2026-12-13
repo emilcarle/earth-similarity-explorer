@@ -55,6 +55,7 @@ test("each pixel takes the slot of its most probable class and that class's prob
     },
     threshold: 0,
     scale: 1,
+    signature: null,
   });
   // The probability rises from 0 to 1 between the scores -1 and 1
   const curve = buildClass([-1, 1], [0, 1]);

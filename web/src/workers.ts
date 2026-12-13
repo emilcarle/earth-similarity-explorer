@@ -4,7 +4,7 @@ import type { ReleaseMetadata } from "./release";
 import type { Bounds } from "./scene";
 import type { Ring } from "./selection";
 import { MAX_WORKERS } from "./settings";
-import type { DecodedTile, ScorePart } from "./tiles";
+import type { DecodedTile } from "./tiles";
 
 export type WorkerTasks = {
   decodeTile: { input: { png: ArrayBuffer }; output: DecodedTile };
@@ -16,17 +16,6 @@ export type WorkerTasks = {
       metadata: ReleaseMetadata;
     };
     output: SelectedPixels;
-  };
-  drawMask: {
-    input: {
-      png: ArrayBuffer;
-      area: Uint8Array;
-      rings: Ring[];
-      classes: ScorePart[];
-      bounds: Bounds;
-      metadata: ReleaseMetadata;
-    };
-    output: Uint8Array;
   };
   findTileClasses: {
     input: {

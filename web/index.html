@@ -9,14 +9,9 @@
     <div id="map-edge" aria-hidden="true"></div>
     <div id="map-overlay" aria-hidden="true"></div>
 
-    <aside id="sidebar" class="panel">
-      <div id="sidebar-switch" class="switch" role="tablist" data-label="sidebarSwitch">
-        <span class="knob" aria-hidden="true"></span>
-        <button type="button" role="tab" data-tab="selection" aria-selected="true" data-text="selectionTab"></button>
-        <button type="button" role="tab" data-tab="classes" aria-selected="false" data-text="classesTab"></button>
-      </div>
-      <div id="selection-list" class="sidebar-body" role="tabpanel"></div>
-      <div id="class-list" class="sidebar-body" role="tabpanel" hidden></div>
+    <aside id="classes-panel" class="panel" aria-labelledby="classes-heading">
+      <h2 id="classes-heading" class="panel-title" data-text="classesHeading"></h2>
+      <div id="class-list" class="panel-body"></div>
     </aside>
 
     <nav id="view-toggle" class="panel picker" data-label="viewToggle">
@@ -60,9 +55,8 @@
       <div id="legend" class="panel" data-label="legend" hidden></div>
     </div>
 
-    <div id="pixel-tip" class="panel" role="status" aria-live="polite" hidden>
-      <div id="pixel-tip-title" class="mono"></div>
-      <ol id="pixel-tip-classes"></ol>
+    <div id="tooltip" class="panel" role="status" aria-live="polite" data-side="top" hidden>
+      <div id="tooltip-body"></div>
     </div>
 
     <dialog id="small-screen" class="panel" aria-labelledby="small-screen-heading">
@@ -88,8 +82,12 @@
       <span class="divider"></span>
       <div id="tools" role="toolbar">
         <button id="tool-inspect" class="icon tool" type="button" data-tool="inspect" aria-pressed="true" data-label="inspect">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4l5.5 15 2.2-6.3L19 10.5z" /><rect x="14.5" y="14.5" width="5" height="5" rx="1" class="dot" /></svg>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6" /><path d="M15 15l5 5" /><circle cx="10.5" cy="10.5" r="1.6" class="dot" /></svg>
           <span class="tool-label mono" data-text="inspect"></span>
+        </button>
+        <button id="tool-pixel" class="icon tool" type="button" data-tool="pixel" aria-pressed="false" data-label="pixel">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="1.5" stroke-dasharray="2.6 2.1" /><rect x="9" y="9" width="6" height="6" rx="0.8" class="dot" /></svg>
+          <span class="tool-label mono" data-text="pixel"></span>
         </button>
         <button id="tool-polygon" class="icon tool" type="button" data-tool="polygon" aria-pressed="false" data-label="polygon">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 7.5l9-3 5 7.5-5 7.5-9.5-4z" /><circle cx="5.5" cy="7.5" r="1.6" class="dot" /><circle cx="14.5" cy="4.5" r="1.6" class="dot" /><circle cx="19.5" cy="12" r="1.6" class="dot" /><circle cx="14.5" cy="19.5" r="1.6" class="dot" /><circle cx="5" cy="15.5" r="1.6" class="dot" /></svg>
@@ -101,6 +99,10 @@
         </button>
       </div>
       <span class="divider"></span>
+      <button id="signature-button" class="icon tool" type="button" aria-expanded="false" aria-controls="signature-panel" data-searched="false" data-label="signatureTip">
+        <span id="signature-preview"></span>
+        <span class="tool-label mono"><span data-text="signature"></span> <span id="signature-alpha"></span></span>
+      </button>
       <div id="threshold" data-searched="false">
         <div id="slider">
           <div id="slider-marks"></div>
@@ -121,6 +123,13 @@
         <span class="tool-label mono" data-text="about"></span>
       </button>
     </div>
+
+    <section id="signature-panel" class="panel" aria-labelledby="signature-heading" hidden>
+      <h2 id="signature-heading" class="panel-title" data-text="signatureHeading"></h2>
+      <p class="signature-intro" data-text="signatureIntro"></p>
+      <div id="signature-chart"></div>
+      <div id="signature-parts" class="panel-body"></div>
+    </section>
 
     <dialog id="unavailable" class="panel" aria-labelledby="unavailable-heading">
       <h2 id="unavailable-heading" data-text="unavailableHeading"></h2>

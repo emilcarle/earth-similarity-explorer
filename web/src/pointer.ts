@@ -1,15 +1,26 @@
 import { type App, animate, isOnMap, type Tool } from "./app";
+import { collapseClassSets } from "./classPanel";
+import { findPointCell } from "./cloudView";
 import { showRipple } from "./feedback";
 import { inspectCloudPoint, inspectMapPoint } from "./inspect";
-import { isNearFirstVertex } from "./map";
+import { findMapCell, isNearFirstVertex } from "./map";
 import { getMapPoint, type PointerHandlers, setDragMode } from "./scene";
-import { closeDraft } from "./selected";
+import { closeDraft, toggleCell } from "./selected";
 import {
   CLICK_MAX_MOVE_PX,
   INSPECT_CURSOR,
+  PIXEL_CURSOR,
   POLYGON_CLOSE_PX,
   POLYGON_CURSOR,
 } from "./settings";
+
+/** Close the tooltip, as a click beside the area or the cloud's points does. */
+function dismissTooltip(app: App): void {
+  if (app.inspection) {
+    app.inspection = null;
+    app.onChange();
+  }
+}
 
 let lastControls = "";
 
@@ -22,13 +33,17 @@ export function applyControls(app: App): void {
       ? "default"
       : mode === "orbit"
         ? app.hoveredPoint >= 0 || app.hoveredClass
-          ? INSPECT_CURSOR
+          ? app.tool === "pixel" && !app.hoveredClass
+            ? PIXEL_CURSOR
+            : INSPECT_CURSOR
           : "grab"
         : app.tool === "polygon"
           ? isNearFirstVertex(app)
             ? "pointer"
             : POLYGON_CURSOR
-          : INSPECT_CURSOR;
+          : app.tool === "pixel"
+            ? PIXEL_CURSOR
+            : INSPECT_CURSOR;
   const controls = `${mode} ${cursor}`;
   if (controls !== lastControls) {
     lastControls = controls;
@@ -54,12 +69,20 @@ export function setTool(app: App, tool: Tool): void {
 export function createPointerHandlers(app: App): PointerHandlers {
   return {
     onClick: (info) => {
-      if (
-        !app.cloud ||
-        app.transition ||
-        info.layer?.id !== "cloud" ||
-        info.index < 0
-      ) {
+      if (!app.cloud || app.transition) {
+        return;
+      }
+      collapseClassSets();
+      if (info.layer?.id !== "cloud" || info.index < 0) {
+        dismissTooltip(app);
+        return;
+      }
+      if (app.tool === "pixel") {
+        const cell = findPointCell(app, info.index);
+        if (cell) {
+          showRipple(info.x, info.y, true);
+          toggleCell(app, cell);
+        }
         return;
       }
       showRipple(info.x, info.y);
@@ -115,16 +138,26 @@ export function initPointer(app: App): void {
     ) {
       return;
     }
+    collapseClassSets();
     if (app.tool === "inspect") {
       if (inspectMapPoint(app, ended.point)) {
         showRipple(event.clientX, event.clientY);
       } else {
-        app.inspection = null;
-        app.onChange();
+        dismissTooltip(app);
       }
       return;
     }
     app.inspection = null;
+    if (app.tool === "pixel") {
+      const cell = findMapCell(app, ended.point);
+      if (cell) {
+        showRipple(event.clientX, event.clientY, true);
+        toggleCell(app, cell);
+      } else {
+        app.onChange();
+      }
+      return;
+    }
     const last = app.draft?.at(-1);
     const lastScreen = last && app.map.viewport?.project([last[0], last[1], 0]);
     if (

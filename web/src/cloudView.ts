@@ -3,6 +3,7 @@ import { type CloudResult, fetchCloud } from "./api";
 import {
   type App,
   animate,
+  type Cell,
   type Cloud,
   clamp01,
   clock,
@@ -16,7 +17,11 @@ import {
   type ViewMode,
 } from "./app";
 import { refreshClasses } from "./classOverlay";
-import { createPositionTexture, getCloudPlace } from "./cloud";
+import {
+  createPositionTexture,
+  getCloudPlace,
+  stretchSimilarityAxis,
+} from "./cloud";
 import { loadTiles, setMapViewport } from "./map";
 import { buildCloudPoints, type CloudPoints, chooseCloudLevel } from "./points";
 import {
@@ -28,6 +33,7 @@ import {
   cloudLayers,
   cloudPlaneLayers,
   cloudTickLayers,
+  coverLayer,
   frameViewState,
   getViewCorners,
   type Place,
@@ -35,6 +41,7 @@ import {
 import { getSearchProps } from "./search";
 import {
   buildSelectionPolygons,
+  findPixel,
   getRingBounds,
   getViewRing,
   isInsideRing,
@@ -42,6 +49,7 @@ import {
 } from "./selection";
 import {
   AREA_ID,
+  CELLS_BIT,
   CLASS_COLORS,
   CLOUD_AXIS_LABEL_COLOR,
   CLOUD_CLASS_MIN_EXTENT_SHARE,
@@ -58,15 +66,15 @@ import {
   MAX_SHOWN_CLASSES,
   NO_CLASS,
   type Rgb,
-  SELECTION_MAX_POLYGONS,
   TRANSITION_BURST_PX,
   TRANSITION_MIN_FLOAT_S,
   TRANSITION_RETURN_S,
+  TRANSITION_REVEAL_FROM,
   TRANSITION_SETTLE_S,
   TRANSITION_SWIRL_PX,
 } from "./settings";
 import { getRamp, getThreshold } from "./slider";
-import { classLabel, formatPercent, TEXT } from "./text";
+import { formatPercent, TEXT } from "./text";
 import { getSimilarity } from "./tiles";
 
 export type TransitionState = {
@@ -74,6 +82,8 @@ export type TransitionState = {
   burst: number;
   swirl: number;
   mapOpacity: number;
+  // Opacity of the background over the map beyond the cloud's view
+  coverOpacity: number;
   pointOpacity: number;
   axesOpacity: number;
   colorMix: number;
@@ -110,9 +120,20 @@ export function prepareCloudPoints(app: App): Promise<CloudPoints> | null {
   return app.preparedPoints.points;
 }
 
+/**
+ * Mark each point with a bit for every part of the selection that holds it.
+ *
+ * Polygon i sets bit i, the clicked pixels set CELLS_BIT and class j sets the bit after
+ * CELLS_BIT plus j.
+ */
 function findSelectionBits(app: App, points: CloudPoints): Uint16Array {
   const bits = new Uint16Array(points.count);
   const ringBounds = app.polygons.map((ring) => getRingBounds([ring]));
+  // Look the clicked cells up by level, column and row
+  const cellKeys = new Set(
+    app.cells.map(({ level, col, row }) => `${level}/${col}/${row}`),
+  );
+  const cellLevels = [...new Set(app.cells.map(({ level }) => level))];
   for (let point = 0; point < points.count; point++) {
     const place: [number, number] = [
       points.positions[3 * point],
@@ -130,6 +151,14 @@ function findSelectionBits(app: App, points: CloudPoints): Uint16Array {
         bits[point] |= 1 << i;
       }
     });
+    // A point lies in a clicked cell when the cell of its level holds its centre
+    const isInCell = cellLevels.some((level) => {
+      const cell = findPixel(app.metadata, level, place);
+      return cell !== null && cellKeys.has(`${level}/${cell[0]}/${cell[1]}`);
+    });
+    if (isInCell) {
+      bits[point] |= 1 << CELLS_BIT;
+    }
     app.classes.forEach(({ scores }, j) => {
       if (
         getSimilarity(
@@ -140,11 +169,19 @@ function findSelectionBits(app: App, points: CloudPoints): Uint16Array {
           points.inverseLengths[point],
         ) >= scores.threshold
       ) {
-        bits[point] |= 1 << (SELECTION_MAX_POLYGONS + j);
+        bits[point] |= 1 << (CELLS_BIT + 1 + j);
       }
     });
   }
   return bits;
+}
+
+/** Mark the points that polygons or clicked pixels hold, which glow white. */
+function findSelectedPoints(selectionBits: Uint16Array): Float32Array {
+  const groundBits = (1 << (CELLS_BIT + 1)) - 1;
+  return Float32Array.from(selectionBits, (bits) =>
+    (bits & groundBits) > 0 ? 1 : 0,
+  );
 }
 
 function rebuildCloudData(cloud: Cloud): void {
@@ -157,9 +194,7 @@ export function updateCloudMarks(app: App): void {
     return;
   }
   cloud.selectionBits = findSelectionBits(app, cloud.points);
-  cloud.selected = Float32Array.from(cloud.selectionBits, (bits) =>
-    bits > 0 ? 1 : 0,
-  );
+  cloud.selected = findSelectedPoints(cloud.selectionBits);
   rebuildCloudData(cloud);
   animate(app);
 }
@@ -178,6 +213,17 @@ function drawTransitionRandoms(): Pick<Transition, "seed" | "swipe"> {
 
 function getQuery(app: App): number[] | null {
   return app.search?.query ?? null;
+}
+
+/** Stretch a cloud's similarity axis over the range of the search it follows. */
+function stretchToSearch(
+  app: App,
+  result: CloudResult,
+  query: number[] | null,
+): CloudResult {
+  return app.search && app.search.query === query
+    ? stretchSimilarityAxis(result, getRamp(app.search.table))
+    : result;
 }
 
 function showCloud(app: App): void {
@@ -257,9 +303,7 @@ function showCloud(app: App): void {
         return;
       }
       const selectionBits = findSelectionBits(app, result);
-      const selected = Float32Array.from(selectionBits, (bits) =>
-        bits > 0 ? 1 : 0,
-      );
+      const selected = findSelectedPoints(selectionBits);
       const pointClasses = new Uint8Array(2 * result.count).fill(NO_CLASS);
       app.cloud = {
         data: buildCloudData(result, selected, pointClasses),
@@ -268,6 +312,7 @@ function showCloud(app: App): void {
           app.metadata.pixel_size_m *
           2 ** chooseCloudLevel(app.metadata, view.ring),
         view: viewPolygons,
+        viewRing: view.ring,
         query,
         positions: null,
         positionTexture: null,
@@ -289,7 +334,7 @@ function showCloud(app: App): void {
   positionsRequest
     .then((result) => {
       if (request === app.latestCloud) {
-        positions = result;
+        positions = stretchToSearch(app, result, query);
         settleWhenReady();
       }
     })
@@ -439,10 +484,11 @@ export function refreshCloud(app: App): void {
   app.loading = "cloud";
   app.onChange();
   fetchCloud(AREA_ID, cloud.view, query, app.metadata)
-    .then((result) => {
+    .then((response) => {
       if (request !== app.latestCloud || app.cloud !== cloud) {
         return;
       }
+      const result = stretchToSearch(app, response, query);
       app.loading = null;
       if (query !== cloud.query && !app.transition) {
         const texture = createPositionTexture(gpu.device, result.positions);
@@ -493,6 +539,7 @@ export function describeTransition(app: App, now: number): TransitionState {
       burst: 0,
       swirl: 0,
       mapOpacity: app.cloud ? 0 : 1,
+      coverOpacity: 0,
       pointOpacity: 1,
       axesOpacity: 1,
       colorMix: 1,
@@ -510,6 +557,7 @@ export function describeTransition(app: App, now: number): TransitionState {
       burst: 0,
       swirl: 0,
       mapOpacity: 0,
+      coverOpacity: 0,
       pointOpacity: 1,
       axesOpacity: 1,
       colorMix: 1,
@@ -524,6 +572,8 @@ export function describeTransition(app: App, now: number): TransitionState {
       burst: 0.45 * arc,
       swirl: 0.6 * arc,
       mapOpacity: smoothstep(0.3, 0.75, t),
+      // The map beyond the cloud's view appears once the camera sees only the view
+      coverOpacity: 1 - smoothstep(TRANSITION_REVEAL_FROM, 1, t),
       pointOpacity: 1 - smoothstep(0.7, 0.95, t),
       axesOpacity: 1 - smoothstep(0, 0.25, t),
       colorMix: 1 - landing,
@@ -547,6 +597,7 @@ export function describeTransition(app: App, now: number): TransitionState {
     burst,
     swirl,
     mapOpacity: Math.max(fadingOut, fadingIn),
+    coverOpacity: 0,
     pointOpacity: transition.endCloud ? 1 : 1 - smoothstep(0.82, 1, settle),
     axesOpacity: transition.endCloud ? settle : 1 - settle,
     colorMix:
@@ -559,6 +610,11 @@ function getAxisX(app: App, similarity: number): number | null {
   const positions = app.cloud?.positions;
   if (!positions || positions.similarityUnit === null) {
     return null;
+  }
+  // A stretched axis runs from the slider's 100 % at -1 to its 0 % at 1
+  if (positions.axisRamp) {
+    const [bottom, top] = positions.axisRamp;
+    return 1 - (2 * (similarity - bottom)) / (top - bottom);
   }
   return similarity / positions.similarityUnit - positions.centre[0];
 }
@@ -593,6 +649,7 @@ export type CloudLabel = {
   key: string;
   x: number;
   y: number;
+  setName: string;
   text: string;
   color: Rgb;
   size: number;
@@ -645,7 +702,8 @@ export function listCloudLabels(app: App): CloudLabel[] {
         key,
         x,
         y,
-        text: classLabel(getSetName(app, labelClass), labelClass.name),
+        setName: getSetName(app, labelClass),
+        text: labelClass.name,
         color: getClassColor(app, slot),
         size:
           CLOUD_LABEL_MIN_SIZE_PX +
@@ -699,41 +757,48 @@ export function cloudSceneLayers(
   now: number,
 ): Layer[] {
   const { cloud, transition } = app;
+  const cover =
+    cloud && state.coverOpacity > 0
+      ? [coverLayer(cloud.viewRing, app.rasterBounds, state.coverOpacity)]
+      : [];
   if (
     !cloud ||
     (transition &&
       transition.burstStart === null &&
       transition.kind !== "replace")
   ) {
-    return [];
+    return cover;
   }
   const camera = app.scene.getCamera();
   const fallback = cloud.positionTexture ?? app.gpu?.emptyPositions ?? null;
   const centre = cloud.positions?.centre ?? [0, 0, 0];
-  const layers: Layer[] = cloudLayers(
-    cloud.data,
-    {
-      ...getSearchProps(app, now),
-      startPositionTexture: transition?.startTexture ?? fallback,
-      endPositionTexture: transition?.endTexture ?? fallback,
-      startCentre: transition?.startCentre ?? centre,
-      endCentre: transition?.endCentre ?? centre,
-      startCloud: transition ? transition.startCloud : true,
-      endCloud: transition ? transition.endCloud : true,
-      settle: state.settle,
-      burst: TRANSITION_BURST_PX * state.burst,
-      swirl: TRANSITION_SWIRL_PX * state.swirl,
-      scatterSize: 2 ** -(camera.zoom as number),
-      time: transition ? now - transition.start : 0,
-      seed: transition?.seed ?? [0, 0, 0, 0],
-      swipe: transition?.swipe ?? [0, 0, 1],
-      colorMix: state.colorMix,
-      halfWidth: app.cloudHalfWidth,
-      pixelSize: cloud.pixelSize,
-      halo: false,
-    },
-    state.pointOpacity,
-    !transition,
+  const layers: Layer[] = [...cover];
+  layers.push(
+    ...cloudLayers(
+      cloud.data,
+      {
+        ...getSearchProps(app, now),
+        startPositionTexture: transition?.startTexture ?? fallback,
+        endPositionTexture: transition?.endTexture ?? fallback,
+        startCentre: transition?.startCentre ?? centre,
+        endCentre: transition?.endCentre ?? centre,
+        startCloud: transition ? transition.startCloud : true,
+        endCloud: transition ? transition.endCloud : true,
+        settle: state.settle,
+        burst: TRANSITION_BURST_PX * state.burst,
+        swirl: TRANSITION_SWIRL_PX * state.swirl,
+        scatterSize: 2 ** -(camera.zoom as number),
+        time: transition ? now - transition.start : 0,
+        seed: transition?.seed ?? [0, 0, 0, 0],
+        swipe: transition?.swipe ?? [0, 0, 1],
+        colorMix: state.colorMix,
+        halfWidth: app.cloudHalfWidth,
+        pixelSize: cloud.pixelSize,
+        halo: false,
+      },
+      state.pointOpacity,
+      !transition,
+    ),
   );
   const { positions } = cloud;
   if (!positions) {
@@ -796,6 +861,32 @@ export function cloudSceneLayers(
     }
   }
   return layers;
+}
+
+/** Return the pixel that a cloud point stands for as a cell, at the cloud's level. */
+export function findPointCell(app: App, point: number): Cell | null {
+  const { cloud } = app;
+  if (!cloud) {
+    return null;
+  }
+  const { points } = cloud;
+  const level = Math.round(
+    Math.log2(cloud.pixelSize / app.metadata.pixel_size_m),
+  );
+  const cell = findPixel(app.metadata, level, [
+    points.positions[3 * point],
+    points.positions[3 * point + 1],
+  ]);
+  return cell
+    ? {
+        level,
+        col: cell[0],
+        row: cell[1],
+        stage1Code: points.codes[2 * point],
+        stage2Code: points.codes[2 * point + 1],
+        inverseLength: points.inverseLengths[point],
+      }
+    : null;
 }
 
 export function getPointPlace(app: App, point: number): Place | null {

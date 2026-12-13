@@ -13,12 +13,16 @@ export const SCORE_LEVEL_MAX = sharedSettings.SCORE_LEVEL_MAX;
 export const SELECTION_MAX_POLYGONS = sharedSettings.SELECTION_MAX_POLYGONS;
 export const SELECTION_MAX_VERTICES = sharedSettings.SELECTION_MAX_VERTICES;
 export const SELECTION_MAX_CLASSES = sharedSettings.SELECTION_MAX_CLASSES;
+export const SELECTION_MAX_CELLS = sharedSettings.SELECTION_MAX_CELLS;
 export const SLIDER_STEPS = sharedSettings.SLIDER_STEPS;
 export const SELECTION_LEVEL_HEADER = sharedSettings.SELECTION_LEVEL_HEADER;
+export const SELECTION_PARTS_HEADER = sharedSettings.SELECTION_PARTS_HEADER;
+export const SELECTION_ALPHA_HEADER = sharedSettings.SELECTION_ALPHA_HEADER;
 export const SLIDER_MARKS_HEADER = sharedSettings.SLIDER_MARKS_HEADER;
 export const QUERY_HEADER = sharedSettings.QUERY_HEADER;
 export const CLASS_THRESHOLD_HEADER = sharedSettings.CLASS_THRESHOLD_HEADER;
 export const CLASS_SCALE_HEADER = sharedSettings.CLASS_SCALE_HEADER;
+export const CLASS_SIGNATURE_HEADER = sharedSettings.CLASS_SIGNATURE_HEADER;
 export const CLOUD_EXPLAINED_VARIANCE_HEADER =
   sharedSettings.CLOUD_EXPLAINED_VARIANCE_HEADER;
 export const CLOUD_CENTRE_HEADER = sharedSettings.CLOUD_CENTRE_HEADER;
@@ -61,6 +65,7 @@ export const MAP_LABEL_MAX = 12;
 export const MAP_LABEL_WIDTH_PX = 200;
 export const MAP_LABEL_HEIGHT_PX = 28;
 export const TOOLTIP_CLASS_COUNT = 5;
+export const TOOLTIP_GROW_MS = 280;
 
 export const HIGHLIGHT_FADE_S = 0.45;
 export const TRANSITION_BURST_PX = 46;
@@ -69,6 +74,8 @@ export const TRANSITION_MIN_FLOAT_S = 0.35;
 export const TRANSITION_SETTLE_S = 1.2;
 export const MAP_FADE_S = 0.45;
 export const TRANSITION_RETURN_S = 1.5;
+// Share of the way back to the map after which the map beyond the cloud's view fades in
+export const TRANSITION_REVEAL_FROM = 0.82;
 export const FLIGHT_S = 0.9;
 export const FLIGHT_FILL_SHARE = 0.6;
 
@@ -85,10 +92,11 @@ export const CLOUD_SATURATION = 1.2;
 export const CLOUD_MAX_POINTS = 500_000;
 export const CLOUD_MAX_TILES = 24;
 export const MAX_WORKERS = 4;
-export const CLOUD_AXIS_COLOR: Rgb = [120, 130, 140];
-export const CLOUD_AXIS_LABEL_COLOR: Rgb = [210, 215, 220];
-export const CLOUD_AXIS_LABEL_SIZE_PX = 12;
-export const CLOUD_TICK_LABEL_SIZE_PX = 10;
+export const CLOUD_AXIS_COLOR: Rgb = [196, 204, 212];
+export const CLOUD_AXIS_WIDTH_PX = 2;
+export const CLOUD_AXIS_LABEL_COLOR: Rgb = [236, 240, 244];
+export const CLOUD_AXIS_LABEL_SIZE_PX = 13;
+export const CLOUD_TICK_LABEL_SIZE_PX = 11;
 export const CLOUD_TICK_PERCENT_STEP = 10;
 export const CLOUD_TICK_LENGTH_SHARE = 0.025;
 export const CLOUD_HAZE_MAX_POINTS = 4000;
@@ -164,9 +172,18 @@ export const CLASS_LOADS_AT_ONCE = 3;
 export const CLASS_OPACITY = 0.75;
 export const HIGHLIGHT_OPACITY = 0.5;
 export const SELECTION_COLOR: Rgb = [255, 255, 255];
-export const SELECTED_OPACITY = 0.45;
-export const SELECTED_GLOW_PX = 6;
-export const SELECTED_GLOW_OPACITY = 0.3;
+export const SELECTED_FILL_OPACITY = 0.32;
+export const SELECTED_LINE_PX = 1.5;
+// Widths and opacities of the soft glow around selected polygons and pixels
+export const SELECTED_GLOW: [number, number][] = [
+  [12, 0.08],
+  [6, 0.16],
+];
+// Bit of a cloud point that marks the clicked pixels, after one bit per polygon
+export const CELLS_BIT = SELECTION_MAX_POLYGONS;
+// Width of the soft area edge in screen pixels, and its least width in tile pixels
+export const EDGE_SOFTNESS_PX = 1.5;
+export const EDGE_MIN_SOFTNESS = 0.3;
 export const CLOUD_SELECTED_MIX = 0.5;
 export const CLOUD_HIGHLIGHT_MIX = 0.7;
 export const HEATMAP_RAMP: Rgb[] = [
@@ -196,6 +213,10 @@ const toCursor = (svg: string, fallback: string) =>
   `url("data:image/svg+xml,${encodeURIComponent(svg)}") 12 12, ${fallback}`;
 export const INSPECT_CURSOR = toCursor(
   '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><circle cx="12" cy="12" r="7" fill="none" stroke="#000" stroke-opacity=".5" stroke-width="3"/><circle cx="12" cy="12" r="7" fill="#fff" fill-opacity=".12" stroke="#fff" stroke-width="1.5"/><circle cx="12" cy="12" r="1.4" fill="#fff"/></svg>',
+  "crosshair",
+);
+export const PIXEL_CURSOR = toCursor(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><rect x="7" y="7" width="10" height="10" fill="none" stroke="#000" stroke-opacity=".5" stroke-width="3"/><rect x="7" y="7" width="10" height="10" fill="#fff" fill-opacity=".18" stroke="#fff" stroke-width="1.5"/><circle cx="12" cy="12" r="1.3" fill="#fff"/></svg>',
   "crosshair",
 );
 export const POLYGON_CURSOR = toCursor(

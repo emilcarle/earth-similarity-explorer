@@ -44,6 +44,26 @@ export function getPixelBounds(
   return [left, top - size, left + size, top];
 }
 
+/** Return the corners of a bounding box as a ring. */
+export function getBoundsRing([left, bottom, right, top]: Bounds): Ring {
+  return [
+    [left, bottom],
+    [right, bottom],
+    [right, top],
+    [left, top],
+  ];
+}
+
+/** Return a clicked cell's square as a ring in the scene's metres. */
+export function getCellRing(
+  metadata: ReleaseMetadata,
+  cell: { level: number; col: number; row: number },
+): Ring {
+  return getBoundsRing(
+    getPixelBounds(metadata, cell.level, [cell.col, cell.row]),
+  );
+}
+
 export function getRingArea(ring: Ring): number {
   let twiceArea = 0;
   ring.forEach(([x, y], i) => {

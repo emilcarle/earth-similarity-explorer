@@ -2,7 +2,7 @@ import {
   type App,
   getLabelClass,
   getSetName,
-  hasSelection,
+  hasGround,
   type ViewMode,
 } from "./app";
 import { areClassOverlaysAvailable } from "./classOverlay";
@@ -118,7 +118,7 @@ function listLegendRows(app: App): LegendRow[] {
       glow: false,
     });
   }
-  if (hasSelection(app)) {
+  if (hasGround(app)) {
     rows.push({
       kind: "item",
       text: TEXT.legendSelection,

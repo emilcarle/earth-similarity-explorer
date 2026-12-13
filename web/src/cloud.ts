@@ -4,6 +4,7 @@ import { PointCloudLayer } from "@deck.gl/layers";
 import type { Device, Texture } from "@luma.gl/core";
 import { Geometry, Model } from "@luma.gl/engine";
 import type { ShaderModule } from "@luma.gl/shadertools";
+import type { CloudResult } from "./api";
 import {
   type SearchProps,
   searchDefaults,
@@ -384,6 +385,49 @@ export class CloudExtension extends LayerExtension {
       },
     });
   }
+}
+
+/**
+ * Stretch a cloud's first axis over the slider's range, 100 % at its left end and 0 % at
+ * its right end, like the slider.
+ *
+ * The axis holds each code's similarity in units of similarityUnit. A point's place on
+ * it is its inverse length times the sum of its codes' places, minus the centre. The
+ * stretch scales the codes' places and moves the centre, so every point and class
+ * moves along the axis alike.
+ */
+export function stretchSimilarityAxis(
+  result: CloudResult,
+  ramp: [number, number],
+): CloudResult {
+  const { similarityUnit, centre } = result;
+  if (similarityUnit === null) {
+    return result;
+  }
+  const [bottom, top] = ramp;
+  // A place x on the axis stands for the similarity (x + centre) · similarityUnit,
+  // which the stretch takes to 1 − 2 · (similarity − bottom) / (top − bottom)
+  const scale = (-2 * similarityUnit) / (top - bottom);
+  const offset =
+    1 - (2 * (centre[0] * similarityUnit - bottom)) / (top - bottom);
+  const positions = result.positions.slice();
+  for (let code = 0; code < positions.length / 3; code++) {
+    positions[3 * code] *= scale;
+  }
+  return {
+    ...result,
+    positions,
+    centre: [scale * centre[0] - offset, centre[1], centre[2]],
+    axisRamp: ramp,
+    classes: result.classes.map((cloudClass) => ({
+      ...cloudClass,
+      position: [
+        scale * cloudClass.position[0] + offset,
+        cloudClass.position[1],
+        cloudClass.position[2],
+      ],
+    })),
+  };
 }
 
 export function getCloudPlace(

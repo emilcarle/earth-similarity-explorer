@@ -9,6 +9,8 @@ import {
   CLASS_COLORS,
   CLASS_OPACITY,
   CODE_TEXTURE_WIDTH,
+  EDGE_MIN_SOFTNESS,
+  EDGE_SOFTNESS_PX,
   HEATMAP_OPACITY,
   HEATMAP_RAMP,
   HIGHLIGHT_OPACITY,
@@ -19,10 +21,6 @@ import {
   type Overlay,
   type Rgb,
   SCORE_LEVEL_MAX,
-  SELECTED_GLOW_OPACITY,
-  SELECTED_GLOW_PX,
-  SELECTED_OPACITY,
-  SELECTION_COLOR,
 } from "./settings";
 
 export type SearchProps = {
@@ -44,10 +42,7 @@ export type SearchProps = {
 
 export type CodeExtensionProps = SearchProps & {
   classTexture: Texture | null;
-  selectionMasks: (Texture | null)[];
   contentOpacity: number;
-  selectionOpacity: number;
-  emptyMask: Texture | null;
   textureOffset?: [number, number];
   textureScale?: number;
 };
@@ -73,9 +68,7 @@ type CodeUniforms = {
   searched: number;
   previousSearched: number;
   overlay: number;
-  masked: number;
   contentOpacity: number;
-  selectionOpacity: number;
 };
 type CodeBindings = {
   codes_tileTexture: Texture;
@@ -84,15 +77,6 @@ type CodeBindings = {
   codes_stage2Scores: Texture;
   codes_previousStage1Scores: Texture;
   codes_previousStage2Scores: Texture;
-  codes_mask0: Texture;
-  codes_mask1: Texture;
-  codes_mask2: Texture;
-  codes_mask3: Texture;
-  codes_mask4: Texture;
-  codes_mask5: Texture;
-  codes_mask6: Texture;
-  codes_mask7: Texture;
-  codes_mask8: Texture;
 };
 
 export function toGlslColor(rgb: Rgb): string {
@@ -154,22 +138,11 @@ layout(std140) uniform codesUniforms {
   int searched;
   int previousSearched;
   int overlay;
-  int masked;
   float contentOpacity;
-  float selectionOpacity;
 } codes;
 
 uniform sampler2D codes_tileTexture;
 uniform highp usampler2D codes_classTexture;
-uniform highp usampler2D codes_mask0;
-uniform highp usampler2D codes_mask1;
-uniform highp usampler2D codes_mask2;
-uniform highp usampler2D codes_mask3;
-uniform highp usampler2D codes_mask4;
-uniform highp usampler2D codes_mask5;
-uniform highp usampler2D codes_mask6;
-uniform highp usampler2D codes_mask7;
-uniform highp usampler2D codes_mask8;
 uniform highp usampler2D codes_stage1Scores;
 uniform highp usampler2D codes_stage2Scores;
 uniform highp usampler2D codes_previousStage1Scores;
@@ -198,27 +171,21 @@ float codes_similarity(ivec2 pixel, int id, highp usampler2D stage1Scores, highp
   ) * inverseLength;
 }
 
-bool codes_readMask(highp usampler2D mask, ivec2 pixel) {
-  return textureSize(mask, 0).x > 1 && texelFetch(mask, pixel, 0).r == 1u;
+// Tell whether a tile pixel belongs to the area, reading the nearest pixel at the edge
+float codes_inArea(ivec2 pixel, ivec2 size) {
+  return codes_id(clamp(pixel, ivec2(0), size - 1)) == ${NO_CODE_ID} ? 0.0 : 1.0;
 }
 
-bool codes_isSelected(ivec2 pixel, ivec2 size) {
-  ivec2 side = ivec2(floor(vec2(pixel) / vec2(size)));
-  if (any(lessThan(side, ivec2(-1))) || any(greaterThan(side, ivec2(1)))) {
-    return false;
-  }
-  ivec2 inside = pixel - side * size;
-  switch ((side.y + 1) * 3 + side.x + 1) {
-    case 0: return codes_readMask(codes_mask0, inside);
-    case 1: return codes_readMask(codes_mask1, inside);
-    case 2: return codes_readMask(codes_mask2, inside);
-    case 3: return codes_readMask(codes_mask3, inside);
-    case 4: return codes_readMask(codes_mask4, inside);
-    case 5: return codes_readMask(codes_mask5, inside);
-    case 6: return codes_readMask(codes_mask6, inside);
-    case 7: return codes_readMask(codes_mask7, inside);
-    default: return codes_readMask(codes_mask8, inside);
-  }
+// Read the area's share at a tile position, blended between the four nearest pixel centres
+float codes_areaShare(vec2 position, ivec2 size) {
+  vec2 corner = position - 0.5;
+  ivec2 base = ivec2(floor(corner));
+  vec2 t = corner - vec2(base);
+  return mix(
+    mix(codes_inArea(base, size), codes_inArea(base + ivec2(1, 0), size), t.x),
+    mix(codes_inArea(base + ivec2(0, 1), size), codes_inArea(base + ivec2(1, 1), size), t.x),
+    t.y
+  );
 }
 
 // Read the most probable shown class and its probability byte at a tile position
@@ -268,8 +235,6 @@ const codesModule = {
       ivec2 size = textureSize(codes_tileTexture, 0);
       vec2 position = (codes.textureOffset + geometry.uv * codes.textureScale) * vec2(size);
       vec2 footprint = fwidth(position);
-      vec2 screenRight = dFdx(position);
-      vec2 screenUp = dFdy(position);
       ivec2 first = ivec2(ceil(position - 0.5 * footprint - 0.5));
       ivec2 last = ivec2(floor(position + 0.5 * footprint - 0.5));
       ivec2 under = ivec2(floor(position));
@@ -287,7 +252,6 @@ const codesModule = {
       int previousShown = codes_OUTSIDE;
       float similarity = -1e9;
       float previousSimilarity = -1e9;
-      bool selectedInside = false;
       for (int dy = 0; dy < ${MAX_TILE_PIXELS_PER_AXIS}; dy++) {
         for (int dx = 0; dx < ${MAX_TILE_PIXELS_PER_AXIS}; dx++) {
           ivec2 pixel = first + ivec2(dx, dy);
@@ -300,9 +264,6 @@ const codesModule = {
           }
           shown = max(shown, codes_AREA);
           previousShown = max(previousShown, codes_AREA);
-          if (codes.masked == 1 && codes_isSelected(pixel, size)) {
-            selectedInside = true;
-          }
           if (codes.searched == 1) {
             float pixelSimilarity = codes_similarity(pixel, id, codes_stage1Scores, codes_stage2Scores);
             similarity = max(similarity, pixelSimilarity);
@@ -325,30 +286,26 @@ const codesModule = {
         codes_color(shown, codes.searched == 1, similarity, codes.rampBottom, codes.rampTop, pixelClass),
         codes.fade
       );
-      if (shown != codes_OUTSIDE) {
-        shownColor.a *= codes.contentOpacity;
-      }
-      vec4 selectionColor = vec4(0.0);
-      if (selectedInside) {
-        selectionColor = vec4(${toGlslColor(SELECTION_COLOR)}, ${SELECTED_OPACITY.toFixed(3)});
-      } else if (codes.masked == 1 && shown != codes_OUTSIDE) {
-        const vec2 directions[8] = vec2[8](
-          vec2(1.0, 0.0), vec2(0.7071, 0.7071), vec2(0.0, 1.0), vec2(-0.7071, 0.7071),
-          vec2(-1.0, 0.0), vec2(-0.7071, -0.7071), vec2(0.0, -1.0), vec2(0.7071, -0.7071)
+      // Pixels outside the area add no colour of their own
+      vec4 content = shown == codes_OUTSIDE ? vec4(0.0) : shownColor;
+      content.a *= codes.contentOpacity;
+      // Soften the area's edge where a tile pixel covers several screen pixels. The
+      // area's share is averaged at four points half a pixel around the position, which
+      // rounds the steps of the pixel grid.
+      float inside = shown == codes_OUTSIDE ? 0.0 : 1.0;
+      if (max(footprint.x, footprint.y) < 1.0) {
+        float areaShare = 0.25 * (
+          codes_areaShare(position + vec2(-0.5, -0.5), size)
+          + codes_areaShare(position + vec2(0.5, -0.5), size)
+          + codes_areaShare(position + vec2(-0.5, 0.5), size)
+          + codes_areaShare(position + vec2(0.5, 0.5), size)
         );
-        float glow = 0.0;
-        for (int step = 1; step <= ${SELECTED_GLOW_PX} && glow == 0.0; step++) {
-          for (int direction = 0; direction < 8; direction++) {
-            vec2 offset = (screenRight * directions[direction].x + screenUp * directions[direction].y) * float(step);
-            if (codes_isSelected(ivec2(floor(position + offset)), size)) {
-              glow = 1.0 - float(step - 1) / ${SELECTED_GLOW_PX}.0;
-            }
-          }
-        }
-        selectionColor = vec4(${toGlslColor(SELECTION_COLOR)}, glow * ${SELECTED_GLOW_OPACITY.toFixed(3)});
+        // The edge is EDGE_SOFTNESS_PX screen pixels wide, at least EDGE_MIN_SOFTNESS tile
+        // pixels and at most half a tile pixel, so pixels beyond the edge stay covered
+        float softness = clamp(max(footprint.x, footprint.y) * ${EDGE_SOFTNESS_PX.toFixed(2)}, ${EDGE_MIN_SOFTNESS.toFixed(2)}, 0.5);
+        inside = smoothstep(0.5 - softness, 0.5 + softness, areaShare);
       }
-      selectionColor.a *= codes.contentOpacity * codes.selectionOpacity;
-      color = codes_over(selectionColor, shownColor);
+      color = codes_over(vec4(codes.backgroundColor.rgb, 1.0 - inside), content);
     `,
   },
   uniformTypes: {
@@ -371,9 +328,7 @@ const codesModule = {
     searched: "i32",
     previousSearched: "i32",
     overlay: "i32",
-    masked: "i32",
     contentOpacity: "f32",
-    selectionOpacity: "f32",
   },
   getUniforms: (props?: Partial<CodeUniforms & CodeBindings>) => props ?? {},
 } as const satisfies ShaderModule<
@@ -408,10 +363,7 @@ export class CodeExtension extends LayerExtension {
   static defaultProps = {
     ...searchDefaults,
     classTexture: null,
-    selectionMasks: [],
     contentOpacity: 1,
-    selectionOpacity: 1,
-    emptyMask: null,
     textureOffset: [0, 0],
     textureScale: 1,
   };
@@ -422,26 +374,16 @@ export class CodeExtension extends LayerExtension {
 
   draw(this: Layer<CodeExtensionProps & { image: Texture }>) {
     const props = this.props;
-    const {
-      release,
-      stage1ScoreTexture,
-      stage2ScoreTexture,
-      emptyMask,
-      classTexture,
-    } = props;
+    const { release, stage1ScoreTexture, stage2ScoreTexture, classTexture } =
+      props;
     if (
       !release ||
       !stage1ScoreTexture ||
       !stage2ScoreTexture ||
-      !emptyMask ||
       !classTexture
     ) {
       return;
     }
-    const masks = Array.from(
-      { length: 9 },
-      (_, i) => props.selectionMasks[i] ?? emptyMask,
-    );
     this.setShaderModuleProps({
       codes: {
         codes_tileTexture: props.image,
@@ -452,15 +394,6 @@ export class CodeExtension extends LayerExtension {
           props.previousStage1ScoreTexture ?? stage1ScoreTexture,
         codes_previousStage2Scores:
           props.previousStage2ScoreTexture ?? stage2ScoreTexture,
-        codes_mask0: masks[0],
-        codes_mask1: masks[1],
-        codes_mask2: masks[2],
-        codes_mask3: masks[3],
-        codes_mask4: masks[4],
-        codes_mask5: masks[5],
-        codes_mask6: masks[6],
-        codes_mask7: masks[7],
-        codes_mask8: masks[8],
         threshold: props.threshold,
         previousThreshold: props.previousThreshold,
         rampBottom: props.ramp[0],
@@ -476,9 +409,7 @@ export class CodeExtension extends LayerExtension {
         searched: props.searched ? 1 : 0,
         previousSearched: props.previousSearched ? 1 : 0,
         overlay: OVERLAYS.indexOf(props.overlay),
-        masked: props.selectionMasks.some((mask) => mask !== null) ? 1 : 0,
         contentOpacity: props.contentOpacity,
-        selectionOpacity: props.selectionOpacity,
         backgroundColor: toVec4(BACKGROUND_COLOR),
         accentColor: toVec4(props.accentColor),
         textureOffset: props.textureOffset ?? [0, 0],
@@ -486,23 +417,6 @@ export class CodeExtension extends LayerExtension {
       },
     });
   }
-}
-
-export function createSelectionMask(
-  device: Device,
-  selected: Uint8Array,
-  width: number,
-  height: number,
-): Texture {
-  const texture = device.createTexture({
-    format: "r8uint",
-    width,
-    height,
-    mipLevels: 1,
-    sampler: { minFilter: "nearest", magFilter: "nearest" },
-  });
-  texture.writeData(selected);
-  return texture;
 }
 
 export function createScoreTexture(

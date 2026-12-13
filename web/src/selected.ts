@@ -1,26 +1,25 @@
-import { type App, animate, flyTo, hasSelection } from "./app";
+import { type App, animate, type Cell, flyTo } from "./app";
 import { findClassBounds, loadClassScores } from "./classes";
 import { changeActiveClasses } from "./classOverlay";
 import { flyToCloudPoints, refreshCloud, updateCloudMarks } from "./cloudView";
-import { clearMasks, redrawMasks } from "./masks";
 import { type Bounds, frameViewState } from "./scene";
 import { runSearch } from "./search";
-import { findPolygonProblem, getRingBounds } from "./selection";
+import { findPolygonProblem, getCellRing, getRingBounds } from "./selection";
 import {
   AREA_ID,
+  CELLS_BIT,
   FLIGHT_FILL_SHARE,
   FLIGHT_S,
+  SELECTION_MAX_CELLS,
   SELECTION_MAX_CLASSES,
-  SELECTION_MAX_POLYGONS,
 } from "./settings";
-import { classLimit, TEXT } from "./text";
+import { cellLimit, classLimit, TEXT } from "./text";
 import { getTileBounds, getTileKey } from "./tiles";
 
 async function changeSelection(app: App): Promise<void> {
-  if (hasSelection(app)) {
-    redrawMasks(app);
-  } else {
-    clearMasks(app);
+  // A tooltip on a part of the selection may describe a part that changed
+  if (app.inspection && app.inspection.target.kind !== "pixel") {
+    app.inspection = null;
   }
   updateCloudMarks(app);
   app.onChange();
@@ -41,6 +40,28 @@ export function closeDraft(app: App): void {
   }
   app.draft = null;
   app.polygons = [...app.polygons, finished];
+  changeSelection(app);
+}
+
+/** Add a clicked cell to the selection, or remove it if it is selected already. */
+export function toggleCell(app: App, cell: Cell): void {
+  const isSame = (other: Cell) =>
+    other.level === cell.level &&
+    other.col === cell.col &&
+    other.row === cell.row;
+  if (app.cells.some(isSame)) {
+    app.cells = app.cells.filter((other) => !isSame(other));
+  } else if (app.cells.length >= SELECTION_MAX_CELLS) {
+    app.onError(cellLimit(SELECTION_MAX_CELLS));
+    return;
+  } else {
+    app.cells = [...app.cells, cell];
+  }
+  changeSelection(app);
+}
+
+export function clearCells(app: App): void {
+  app.cells = [];
   changeSelection(app);
 }
 
@@ -91,6 +112,7 @@ export function clearClasses(app: App): void {
 export function clearSelection(app: App): void {
   app.draft = null;
   app.polygons = [];
+  app.cells = [];
   app.classes = [];
   app.inspection = null;
   changeSelection(app);
@@ -144,13 +166,24 @@ export function zoomToPolygon(app: App, index: number): void {
   }
 }
 
+export function zoomToCells(app: App): void {
+  if (app.cloud) {
+    flyToCloudPoints(app, CELLS_BIT);
+  } else if (!app.transition && app.cells.length > 0) {
+    flyToBounds(
+      app,
+      getRingBounds(app.cells.map((cell) => getCellRing(app.metadata, cell))),
+    );
+  }
+}
+
 export function zoomToClass(app: App, key: string): void {
   const index = app.classes.findIndex((selected) => selected.key === key);
   if (index < 0) {
     return;
   }
   if (app.cloud) {
-    flyToCloudPoints(app, SELECTION_MAX_POLYGONS + index);
+    flyToCloudPoints(app, CELLS_BIT + 1 + index);
     return;
   }
   if (app.transition) {
