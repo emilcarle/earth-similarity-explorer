@@ -47,7 +47,7 @@ body {
   font-size: 14px;
 }
 
-:is(#legend, #toast, #about, #tooltip, #signature-panel)[hidden] {
+:is(#legend, #toast, #about, #tooltip, #signature-panel, #atlas-panel)[hidden] {
   display: none;
 }
 
@@ -88,11 +88,11 @@ ol {
   backdrop-filter: blur(var(--panel-blur)) saturate(1.2);
 }
 
-:is(#legend, #toast, #about, #signature-panel) {
+:is(#legend, #toast, #about, #signature-panel, #atlas-panel) {
   animation: fade-in var(--medium) var(--ease-out) both;
 }
 
-:is(#legend, #toast, #about, #tooltip, #signature-panel).leaving {
+:is(#legend, #toast, #about, #tooltip, #signature-panel, #atlas-panel).leaving {
   animation: fade-out 0.3s ease both;
   pointer-events: none;
 }
@@ -115,9 +115,11 @@ body[data-view="cloud"] #map-edge {
   opacity: 0;
 }
 
-#classes-panel {
-  top: var(--edge);
-  left: var(--edge);
+/* The atlas opens above the toolbar's left end, below the view picker */
+#atlas-panel {
+  z-index: 3;
+  left: calc(50% - var(--dock-width) / 2);
+  bottom: calc(var(--dock-bottom) + var(--dock-height) + var(--gap));
   width: var(--sidebar-width);
   max-height: calc(
     100% -
@@ -125,9 +127,11 @@ body[data-view="cloud"] #map-edge {
     var(--edge) -
     var(--dock-bottom) -
     var(--dock-height) -
+    var(--panel-height) -
+    2 *
     var(--gap)
   );
-  padding: 12px 6px 6px;
+  padding: 16px 6px 6px;
   display: flex;
   flex-direction: column;
 }
@@ -139,64 +143,6 @@ body[data-view="cloud"] #map-edge {
   font-size: 14px;
   font-weight: 600;
   letter-spacing: 0.01em;
-}
-
-.switch {
-  --index: 0;
-  position: relative;
-  flex: none;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 4px;
-  padding: 3px;
-  border-radius: 4px;
-  background: rgb(0 0 0 / 25%);
-}
-
-.switch .knob {
-  position: absolute;
-  top: 3px;
-  bottom: 3px;
-  left: 3px;
-  width: calc((100% - 10px) / 2);
-  border-radius: 3px;
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent),
-    0 0 14px -4px var(--accent);
-  transform: translateX(calc(var(--index) * (100% + 4px)));
-  transition: transform var(--medium) var(--ease-spring);
-  pointer-events: none;
-}
-
-.switch button {
-  position: relative;
-  overflow: hidden;
-  height: 34px;
-  border-radius: 3px;
-  color: var(--text-muted);
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  transition:
-    background var(--fast),
-    color var(--medium),
-    transform var(--fast) var(--ease-spring);
-}
-
-.switch button:hover {
-  background: rgb(255 255 255 / 6%);
-}
-
-.switch button:not(:disabled):active {
-  transform: scale(0.94);
-}
-
-.switch button:is([aria-selected="true"], [aria-pressed="true"]) {
-  color: var(--accent);
-  background: transparent;
-  box-shadow: none;
 }
 
 .panel-body {
@@ -289,13 +235,13 @@ body[data-view="cloud"] #map-edge {
   transition: transform var(--fast) var(--ease-spring);
 }
 
-:is(.item-text, .class-name) {
+:is(.item-text, .signature-name) {
   flex: 1;
   color: var(--text-muted);
   transition: color var(--fast);
 }
 
-:is(.item, .class-row):hover :is(.item-text, .class-name) {
+:is(.item, .signature-row):hover :is(.item-text, .signature-name) {
   color: var(--text);
 }
 
@@ -341,11 +287,11 @@ body[data-view="cloud"] #map-edge {
   stroke-linecap: round;
 }
 
-.class-set + .class-set {
+.dataset + .dataset {
   margin-top: 2px;
 }
 
-.set-head {
+.dataset-head {
   display: flex;
   align-items: center;
   gap: 4px;
@@ -353,11 +299,11 @@ body[data-view="cloud"] #map-edge {
   transition: background var(--fast);
 }
 
-.set-head:hover {
+.dataset-head:hover {
   background: rgb(255 255 255 / 5%);
 }
 
-.set-open {
+.dataset-open {
   flex: 1;
   min-width: 0;
   height: 32px;
@@ -380,11 +326,11 @@ body[data-view="cloud"] #map-edge {
   transition: transform var(--medium) var(--ease-out);
 }
 
-.class-set[data-open="true"] .chevron {
+.dataset[data-open="true"] .chevron {
   transform: rotate(45deg);
 }
 
-.set-name {
+.dataset-name {
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -394,12 +340,12 @@ body[data-view="cloud"] #map-edge {
   transition: color var(--fast);
 }
 
-.set-head:hover .set-name {
+.dataset-head:hover .dataset-name {
   color: var(--text);
 }
 
-/* The set's swatch is empty, half lit or lit as none, some or all classes are active */
-.set-swatch {
+/* The dataset's swatch is empty, half lit or lit as none, some or all signatures are active */
+.dataset-swatch {
   width: 11px;
   height: 11px;
   box-sizing: border-box;
@@ -410,44 +356,44 @@ body[data-view="cloud"] #map-edge {
     border-color var(--fast);
 }
 
-.class-set[data-active="some"] .set-swatch {
+.dataset[data-active="some"] .dataset-swatch {
   border-color: var(--accent);
   background: linear-gradient(90deg, var(--accent) 50%, transparent 50%);
 }
 
-.class-set[data-active="all"] .set-swatch {
+.dataset[data-active="all"] .dataset-swatch {
   border-color: var(--accent);
   background: var(--accent);
 }
 
-.class-set[data-open="true"] :is(.set-name, .chevron) {
+.dataset[data-open="true"] :is(.dataset-name, .chevron) {
   color: var(--accent);
 }
 
-.set-count {
+.dataset-count {
   flex: none;
   color: var(--text-faint);
   letter-spacing: 0.04em;
 }
 
 /* The list unfolds by animating its row from no height to its full height */
-.set-body {
+.dataset-body {
   display: grid;
   grid-template-rows: 0fr;
   transition: grid-template-rows var(--medium) var(--ease-out);
 }
 
-.class-set[data-open="true"] .set-body {
+.dataset[data-open="true"] .dataset-body {
   grid-template-rows: 1fr;
 }
 
-.set-body > ul {
+.dataset-body > ul {
   min-height: 0;
   overflow: hidden;
   padding-left: 6px;
 }
 
-.class-row {
+.signature-row {
   display: flex;
   align-items: center;
   border-radius: 4px;
@@ -456,15 +402,15 @@ body[data-view="cloud"] #map-edge {
     opacity var(--fast);
 }
 
-.class-row:hover {
+.signature-row:hover {
   background: rgb(255 255 255 / 6%);
 }
 
-.class-row[data-active="false"] {
+.signature-row[data-active="false"] {
   opacity: 0.5;
 }
 
-.class-toggle {
+.signature-toggle {
   flex: 1;
   min-width: 0;
   height: 28px;
@@ -476,51 +422,46 @@ body[data-view="cloud"] #map-edge {
   transition: transform var(--fast) var(--ease-spring);
 }
 
-.class-name {
+.signature-name {
   font-size: 10.5px;
   letter-spacing: 0.06em;
 }
 
-.class-f1 {
+.signature-f1 {
   flex: none;
   color: var(--text-faint);
   font-size: 9.5px;
   letter-spacing: 0.04em;
 }
 
-.class-add:disabled {
+.signature-add:disabled {
   opacity: 0.3;
   cursor: default;
 }
 
-.class-add[data-selected="true"]:disabled {
+.signature-add[data-selected="true"]:disabled {
   color: var(--text);
   opacity: 0.85;
 }
 
 .picker {
   height: var(--panel-height);
-  padding: 0 6px;
+  padding: 0 5px 0 16px;
   display: flex;
-  flex-direction: column;
   align-items: center;
-  justify-content: center;
   gap: 4px;
 }
 
-.picker-icons {
-  display: flex;
-  gap: 4px;
+#view-toggle {
+  z-index: 3;
+  top: var(--edge);
+  left: var(--edge);
+  padding: 0 16px 0 5px;
 }
 
-#pickers {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--gap);
-}
-
-#pickers > .panel {
+#overlays {
   position: relative;
+  z-index: 3;
 }
 
 #overlay-column {
@@ -540,12 +481,20 @@ body[data-view="cloud"] #map-edge {
   contain: inline-size;
 }
 
+/* The name eases its width when it changes, so the icons slide instead of jumping */
 .picker-name {
   flex: none;
+  overflow: hidden;
+  margin-right: 10px;
   color: var(--accent);
   font-size: 11px;
   line-height: 1;
   white-space: nowrap;
+  transition: width var(--medium) var(--ease-out);
+}
+
+#view-toggle .picker-name {
+  margin: 0 0 0 12px;
 }
 
 #legend {
@@ -687,11 +636,6 @@ body[data-view="cloud"] #map-edge {
 .picker .icon {
   width: 42px;
   height: 42px;
-}
-
-#view-switch .icon {
-  width: 38px;
-  height: 38px;
 }
 
 .tool-label {
@@ -935,10 +879,22 @@ body[data-view="cloud"] #map-edge {
   overflow: hidden;
 }
 
+/* The close button takes clicks although the rest of the tooltip lets them through */
+#tooltip-close {
+  position: absolute;
+  z-index: 1;
+  top: 6px;
+  right: 6px;
+  width: 24px;
+  height: 24px;
+  pointer-events: auto;
+}
+
 .tooltip-signature {
   display: flex;
   align-items: center;
   gap: 10px;
+  padding-right: 26px;
   padding-bottom: 7px;
   border-bottom: 1px solid rgb(255 255 255 / 8%);
 }
@@ -1073,7 +1029,7 @@ body[data-view="cloud"] #map-edge {
   flex-direction: column;
 }
 
-.signature-intro {
+.panel-intro {
   flex: none;
   margin: 0 10px 10px;
   color: var(--text-muted);
@@ -1130,13 +1086,39 @@ body[data-view="cloud"] #map-edge {
 
 #title {
   flex: none;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 400;
 }
 
-#title h1 {
-  margin: 0;
+/* The title is the atlas's button, pressed while the atlas is open */
+#atlas-button {
+  margin: 0 -10px;
+  padding: 9px 10px;
+  border-radius: 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  text-align: left;
+  transition:
+    background var(--fast),
+    box-shadow var(--fast);
+}
+
+#atlas-button:hover {
+  background: rgb(255 255 255 / 8%);
+}
+
+#atlas-button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  box-shadow: 0 0 14px -4px var(--accent);
+}
+
+.title-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   font-family: var(--font-title);
   font-size: 17px;
   font-weight: 600;
@@ -1145,8 +1127,31 @@ body[data-view="cloud"] #map-edge {
   white-space: nowrap;
 }
 
-#title p {
-  margin: 0;
+/* The caret turns over while the atlas is open */
+#atlas-button .title-name svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  color: var(--text-faint);
+  transition:
+    transform var(--medium) var(--ease-out),
+    color var(--fast);
+}
+
+#atlas-button:hover .title-name svg {
+  color: var(--text);
+}
+
+#atlas-button[aria-expanded="true"] .title-name svg {
+  color: var(--accent);
+  transform: rotate(180deg);
+}
+
+#atlas-button .mono {
   line-height: 1;
   color: var(--text-muted);
   white-space: nowrap;
@@ -1511,8 +1516,8 @@ body[data-small-screen="true"] #dock {
   animation: marquee var(--scroll-time) ease-in-out infinite alternate;
 }
 
-/* An inactive class shows an empty swatch, an active one its colour or the accent */
-.class-row .swatch {
+/* An inactive signature shows an empty swatch, an active one its colour or the accent */
+.signature-row .swatch {
   margin-top: 0;
   box-sizing: border-box;
   border: 1.5px solid var(--text-faint);
@@ -1522,7 +1527,7 @@ body[data-small-screen="true"] #dock {
     border-color var(--fast);
 }
 
-.class-row[data-active="true"] .swatch {
+.signature-row[data-active="true"] .swatch {
   border-color: transparent;
   background: var(--swatch, var(--accent));
 }
@@ -1643,7 +1648,6 @@ body[data-small-screen="true"] #dock {
   :root,
   .icon,
   .tip,
-  .knob,
   .cloud-label,
   #threshold,
   .picker-name,
@@ -1667,8 +1671,15 @@ body[data-small-screen="true"] #dock {
   #slider-marks > div.popped,
   #slider.flashed #slider-track,
   body[data-idle="true"] :is(#tool-pixel, #tool-polygon),
-  :is(#legend, #toast, #about, #signature-panel),
-  :is(#legend, #toast, #about, #tooltip, #signature-panel).leaving {
+  :is(#legend, #toast, #about, #signature-panel, #atlas-panel),
+  :is(
+    #legend,
+    #toast,
+    #about,
+    #tooltip,
+    #signature-panel,
+    #atlas-panel
+  ).leaving {
     animation: none;
   }
 }

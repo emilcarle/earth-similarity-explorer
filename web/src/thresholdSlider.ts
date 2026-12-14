@@ -16,7 +16,7 @@ import {
   listSliderMarks,
   listSliderTicks,
 } from "./slider";
-import { classSelectionName } from "./text";
+import { signatureName } from "./text";
 
 const THUMB_PX = 16;
 
@@ -113,10 +113,7 @@ function showMarks(app: App): void {
   const classNames = new Map(
     [...app.classesByKey].map(([key, labelClass]) => [
       key,
-      classSelectionName(
-        getSetName(app, getLabelClass(app, key)),
-        labelClass.name,
-      ),
+      signatureName(getSetName(app, getLabelClass(app, key)), labelClass.name),
     ]),
   );
   const marks = listSliderMarks(

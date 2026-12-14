@@ -1,5 +1,4 @@
 import { type App, animate, isOnMap, isSettledCloud, type Tool } from "./app";
-import { collapseClassSets } from "./classPanel";
 import { findPointCell } from "./cloudView";
 import { showRipple } from "./feedback";
 import { inspectCloudPoint, inspectMapPoint } from "./inspect";
@@ -78,7 +77,6 @@ export function createPointerHandlers(app: App): PointerHandlers {
       if (info.layer?.id !== "cloud" || info.index < 0) {
         return;
       }
-      collapseClassSets();
       if (app.tool === "pixel") {
         const cell = findPointCell(app, info.index);
         if (cell) {
@@ -107,8 +105,43 @@ function toMap(app: App, x: number, y: number): [number, number] | null {
   return viewport ? getMapPoint(viewport, x, y) : null;
 }
 
+/** Return whether an element sits in a box that scrolls its overflowing content. */
+function isInScrollingBox(element: Element): boolean {
+  for (let box: Element | null = element; box; box = box.parentElement) {
+    const { overflowY } = getComputedStyle(box);
+    if (
+      (overflowY === "auto" || overflowY === "scroll") &&
+      box.scrollHeight > box.clientHeight
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function initPointer(app: App): void {
   const canvas = () => app.scene.deck.getCanvas();
+  // A wheel over a panel zooms the scene, unless the panel scrolls or a note is open
+  window.addEventListener(
+    "wheel",
+    (event) => {
+      const target = event.target;
+      const scene = canvas();
+      if (
+        !scene ||
+        !(target instanceof Element) ||
+        target === scene ||
+        target.closest("dialog") ||
+        isInScrollingBox(target)
+      ) {
+        return;
+      }
+      // Hand the same wheel to the scene, which zooms around the pointer
+      event.preventDefault();
+      scene.dispatchEvent(new WheelEvent(event.type, event));
+    },
+    { passive: false },
+  );
   window.addEventListener("pointerdown", (event) => {
     if (event.target !== canvas() || event.button !== 0) {
       return;
@@ -143,7 +176,6 @@ export function initPointer(app: App): void {
       Math.hypot(event.clientX - cloudClick[0], event.clientY - cloudClick[1]) <
         CLICK_MAX_MOVE_PX
     ) {
-      collapseClassSets();
       dismissTooltip(app);
     }
     const ended = app.press;
@@ -158,7 +190,6 @@ export function initPointer(app: App): void {
     ) {
       return;
     }
-    collapseClassSets();
     if (app.tool === "inspect") {
       if (inspectMapPoint(app, ended.point)) {
         showRipple(event.clientX, event.clientY);
