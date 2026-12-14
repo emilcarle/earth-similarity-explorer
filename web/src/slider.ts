@@ -4,7 +4,7 @@ import {
   SLIDER_STEPS,
   SLIDER_TICK_PERCENTS,
 } from "./settings";
-import { formatPercent, markClass, markText } from "./text";
+import { formatPercent, markSignature, markText } from "./text";
 
 export type SliderMark = {
   position: number;
@@ -103,7 +103,7 @@ export function listSliderMarks(
       offset: getSliderOffset(group[0].position),
       text: markText(
         group.map((mark) =>
-          markClass(classNames.get(mark.key) ?? mark.key, mark.f1),
+          markSignature(classNames.get(mark.key) ?? mark.key, mark.f1),
         ),
         formatPosition(group[0].position),
       ),

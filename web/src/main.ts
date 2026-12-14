@@ -16,14 +16,14 @@ import {
   retire,
   type Tool,
 } from "./app";
+import {
+  type AtlasHandlers,
+  initAtlasPanel,
+  showAtlasPanel,
+} from "./atlasPanel";
 import { TileCache } from "./cache";
 import { assignClassSlots } from "./classes";
 import { areClassOverlaysAvailable, refreshClasses } from "./classOverlay";
-import {
-  type ClassPanelHandlers,
-  initClassPanel,
-  showClassPanel,
-} from "./classPanel";
 import { createPositionTexture } from "./cloud";
 import { pickView, prepareCloudPoints } from "./cloudView";
 import { createClassTexture, createScoreTexture } from "./codes";
@@ -97,7 +97,7 @@ import {
 import { TEXT } from "./text";
 import { initThresholdSlider, showThresholdSlider } from "./thresholdSlider";
 import { type CodeTile, getTileKey } from "./tiles";
-import { showTooltip } from "./tooltip";
+import { initTooltip, showTooltip } from "./tooltip";
 
 function showTools(app: App): void {
   for (const button of document.querySelectorAll<HTMLButtonElement>(
@@ -303,18 +303,20 @@ async function main(): Promise<void> {
     onClearClasses: () => clearClasses(app),
     onInspect: (target, screen) => inspectPart(app, target, { screen }),
   };
-  const classPanelHandlers: ClassPanelHandlers = {
-    onToggleClass: (key) => toggleActiveClass(app, key),
-    onToggleSet: (setId) => toggleLabelSet(app, setId),
-    onAddClass: (key) => {
+  const atlasHandlers: AtlasHandlers = {
+    onToggleSignature: (key) => toggleActiveClass(app, key),
+    onToggleDataset: (datasetId) => toggleLabelSet(app, datasetId),
+    onAddSignature: (key) => {
       addClass(app, key);
     },
+    onInspectSignature: (key, screen) =>
+      inspectPart(app, { kind: "class", key }, { screen }),
   };
   app.onChange = () => {
     showLoading(app.loading !== null);
     showTools(app);
     showPanels(app);
-    showClassPanel(app);
+    showAtlasPanel(app);
     showSignature(app, signatureHandlers);
     showThresholdSlider(app);
     showTooltip(app);
@@ -322,8 +324,9 @@ async function main(): Promise<void> {
   };
   initPressFeedback();
   initPointer(app);
-  initClassPanel(app, classPanelHandlers);
+  initAtlasPanel(app, atlasHandlers);
   initSignaturePanel();
+  initTooltip(app);
   initThresholdSlider(app);
   initPanels(
     (overlay) => setOverlay(app, overlay),

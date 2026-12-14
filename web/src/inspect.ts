@@ -6,6 +6,7 @@ import {
   type Inspection,
   type InspectTarget,
 } from "./app";
+import { loadClassScores } from "./classes";
 import { getPointPlace } from "./cloudView";
 import { findClassMakeup } from "./makeup";
 import { findLoadedTile } from "./map";
@@ -164,7 +165,7 @@ function inspectPixel(
 }
 
 /**
- * Open the tooltip of a polygon, the clicked pixels or a selected class.
+ * Open the tooltip of a polygon, the clicked pixels or a class.
  *
  * A polygon and the clicked pixels show their own signature and the classes that their
  * ground mostly belongs to. A class shows its own signature.
@@ -175,12 +176,14 @@ export function inspectPart(
   anchor: TooltipAnchor,
 ): void {
   if (target.kind === "class") {
-    const selected = app.classes.find(({ key }) => key === target.key);
-    openInspection(app, target, anchor, {
-      signature: selected?.scores.signature ?? null,
-      classes: [],
-      loaded: true,
-    });
+    const classNumber = openInspection(app, target, anchor, { classes: [] });
+    fillInspection(
+      app,
+      classNumber,
+      loadClassScores(AREA_ID, target.key, app.metadata).then(
+        ({ signature }) => ({ signature }),
+      ),
+    );
     return;
   }
   const number = openInspection(app, target, anchor);

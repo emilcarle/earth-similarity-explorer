@@ -80,6 +80,48 @@ export function showPanel(panel: HTMLElement, shown: boolean): void {
   window.setTimeout(hide, 500);
 }
 
+/** Open or close a panel from its button, which shows as pressed while the panel is open. */
+export function initPanelButton(
+  button: HTMLButtonElement,
+  panel: HTMLElement,
+  onOpen: () => void = () => {},
+): void {
+  button.addEventListener("click", () => {
+    const opening =
+      panel.hidden !== false || panel.classList.contains("leaving");
+    showPanel(panel, opening);
+    if (opening) {
+      onOpen();
+    }
+    button.setAttribute("aria-expanded", String(opening));
+    button.setAttribute("aria-pressed", String(opening));
+  });
+}
+
+/** Stretch a panel above the toolbar across a span of the screen, given in pixels. */
+export function spanPanel(
+  panel: HTMLElement,
+  left: number,
+  right: number,
+): void {
+  panel.style.left = `${left}px`;
+  panel.style.width = `${right - left}px`;
+}
+
+/** Build a small button that shows an icon and names its action in a tip. */
+export function buildIconButton(
+  className: string,
+  label: string,
+  icon: string,
+): HTMLButtonElement {
+  const button = createElement("button", className);
+  button.type = "button";
+  button.setAttribute("aria-label", label);
+  button.title = label;
+  button.innerHTML = icon;
+  return button;
+}
+
 export function blink(element: Element | null): void {
   if (element instanceof HTMLElement) {
     restartAnimation(element, "blinked");
@@ -122,7 +164,7 @@ export function scrollOnHover(
 export function initPressFeedback(): void {
   document.addEventListener("pointerdown", (event) => {
     const button = (event.target as HTMLElement).closest<HTMLButtonElement>(
-      "button.icon, .switch button, .panel-body button",
+      "button.icon, .panel-body button",
     );
     if (!button || button.disabled) {
       return;
@@ -270,12 +312,5 @@ export function initAbout(labelSets: LabelSet[]): void {
       return entry;
     }),
   );
-  const button = getElement<HTMLButtonElement>("about-button");
-  button.addEventListener("click", () => {
-    const opening =
-      panel.hidden !== false || panel.classList.contains("leaving");
-    showPanel(panel, opening);
-    button.setAttribute("aria-expanded", String(opening));
-    button.setAttribute("aria-pressed", String(opening));
-  });
+  initPanelButton(getElement<HTMLButtonElement>("about-button"), panel);
 }

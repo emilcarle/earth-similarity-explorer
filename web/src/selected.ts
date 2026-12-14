@@ -13,7 +13,7 @@ import {
   SELECTION_MAX_CELLS,
   SELECTION_MAX_CLASSES,
 } from "./settings";
-import { cellLimit, classLimit, TEXT } from "./text";
+import { cellLimit, signatureLimit, TEXT } from "./text";
 
 async function changeSelection(app: App): Promise<void> {
   // A tooltip on a part of the selection may describe a part that changed
@@ -79,7 +79,7 @@ export async function addClass(app: App, key: string): Promise<void> {
     return;
   }
   if (app.classes.length >= SELECTION_MAX_CLASSES) {
-    app.onError(classLimit(SELECTION_MAX_CLASSES));
+    app.onError(signatureLimit(SELECTION_MAX_CLASSES));
     return;
   }
   try {
@@ -93,7 +93,7 @@ export async function addClass(app: App, key: string): Promise<void> {
     }
   } catch (error) {
     app.onError(
-      `${TEXT.classFailed} ${error instanceof Error ? error.message : error}`,
+      `${TEXT.signatureFailed} ${error instanceof Error ? error.message : error}`,
     );
   }
 }

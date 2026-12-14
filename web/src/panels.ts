@@ -19,10 +19,10 @@ import {
   SELECTION_COLOR,
 } from "./settings";
 import {
-  classOverlayLimit,
   formatPercent,
   OVERLAY_NAMES,
   OVERLAY_TIPS,
+  signatureOverlayLimit,
   TEXT,
 } from "./text";
 
@@ -60,11 +60,23 @@ export function initPanels(
   }
 }
 
+/** Write a picker's current choice beside its icons, easing its width to the new name. */
 function showPicker(picker: HTMLElement, name: string): void {
   const label = picker.querySelector<HTMLElement>(".picker-name");
-  if (label) {
-    label.textContent = name;
+  if (!label || label.textContent === name) {
+    return;
   }
+  // Measure the name's width before and after the change
+  const oldWidth = label.getBoundingClientRect().width;
+  label.textContent = name;
+  label.style.width = "auto";
+  const newWidth = label.getBoundingClientRect().width;
+  // Start from the old width, so the transition runs to the new one
+  if (oldWidth > 0) {
+    label.style.width = `${oldWidth}px`;
+    void label.offsetWidth;
+  }
+  label.style.width = `${newWidth}px`;
 }
 
 function listLegendRows(app: App): LegendRow[] {
@@ -173,7 +185,7 @@ export function showPanels(app: App): void {
     const tip = button.querySelector(".tip");
     if (tip) {
       tip.textContent = unavailable
-        ? classOverlayLimit(MAX_SHOWN_CLASSES)
+        ? signatureOverlayLimit(MAX_SHOWN_CLASSES)
         : OVERLAY_TIPS[overlay];
     }
   }
@@ -185,10 +197,6 @@ export function showPanels(app: App): void {
       String(button.dataset.view === app.view),
     );
   }
-  getElement("view-switch").style.setProperty(
-    "--index",
-    app.view === "cloud" ? "1" : "0",
-  );
   showPicker(getElement("overlays"), OVERLAY_NAMES[app.overlay]);
   showPicker(
     getElement("view-toggle"),

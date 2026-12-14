@@ -8,11 +8,13 @@ import {
 } from "./app";
 import {
   blink,
+  buildIconButton,
   createElement,
   createMarquee,
   getElement,
+  initPanelButton,
   scrollOnHover,
-  showPanel,
+  spanPanel,
 } from "./feedback";
 import {
   SELECTION_MAX_CELLS,
@@ -44,7 +46,7 @@ type Item = {
 
 const REMOVE_ICON =
   '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17" /></svg>';
-const INSPECT_ICON =
+export const INSPECT_ICON =
   '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="5.5" /><path d="M15 15l4.5 4.5" /></svg>';
 const PREVIEW_SIZE: [number, number] = [116, 24];
 const CHART_SIZE: [number, number] = [380, 64];
@@ -52,19 +54,6 @@ const CHART_SIZE: [number, number] = [380, 64];
 let shownPreview = "";
 let shownParts = "";
 let shownCount = 0;
-
-function buildIconButton(
-  className: string,
-  label: string,
-  icon: string,
-): HTMLButtonElement {
-  const button = createElement("button", className);
-  button.type = "button";
-  button.setAttribute("aria-label", label);
-  button.title = label;
-  button.innerHTML = icon;
-  return button;
-}
 
 /** Return each part's weight from the search, if the search matches the selection. */
 function getPartWeights(app: App): {
@@ -198,7 +187,7 @@ function listGroups(app: App, handlers: SignatureHandlers): HTMLElement[] {
   if (app.classes.length > 0) {
     groups.push(
       buildGroup(
-        TEXT.classes,
+        TEXT.signatures,
         groupCount(app.classes.length, SELECTION_MAX_CLASSES),
         app.classes.map(({ key }, index) => {
           const labelClass = getLabelClass(app, key);
@@ -230,33 +219,24 @@ function showPreview(app: App): void {
   getElement("signature-preview").replaceChildren(
     drawSignature(query, ...PREVIEW_SIZE),
   );
-  getElement("signature-chart").replaceChildren(
-    drawSignature(query, ...CHART_SIZE),
-  );
+  // The panel's chart stretches to the panel's width, which follows the toolbar
+  const chart = drawSignature(query, ...CHART_SIZE);
+  chart.setAttribute("preserveAspectRatio", "none");
+  getElement("signature-chart").replaceChildren(chart);
 }
 
-/** Centre the panel over the button, within the toolbar's left and right ends. */
-function placePanel(panel: HTMLElement, button: HTMLElement): void {
-  const toolbar = getElement("dock").getBoundingClientRect();
-  const box = button.getBoundingClientRect();
-  const width = panel.getBoundingClientRect().width;
-  const centred = box.left + box.width / 2 - width / 2;
-  panel.style.left = `${Math.min(Math.max(centred, toolbar.left), toolbar.right - width)}px`;
-}
-
+/** Open the signature panel from its toolbar button, as wide as the button and slider. */
 export function initSignaturePanel(): void {
   const button = getElement<HTMLButtonElement>("signature-button");
   const panel = getElement("signature-panel");
-  button.addEventListener("click", () => {
-    const opening =
-      panel.hidden !== false || panel.classList.contains("leaving");
-    showPanel(panel, opening);
-    if (opening) {
-      placePanel(panel, button);
-    }
-    button.setAttribute("aria-expanded", String(opening));
-    button.setAttribute("aria-pressed", String(opening));
-  });
+  const place = () =>
+    spanPanel(
+      panel,
+      button.getBoundingClientRect().left,
+      getElement("threshold").getBoundingClientRect().right,
+    );
+  initPanelButton(button, panel, place);
+  window.addEventListener("resize", place);
 }
 
 export function showSignature(app: App, handlers: SignatureHandlers): void {

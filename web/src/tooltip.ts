@@ -10,10 +10,10 @@ import { listTooltipClasses } from "./inspect";
 import { TOOLTIP_GROW_MS } from "./settings";
 import { drawSignature } from "./signature";
 import {
-  classFacts,
   formatPercent,
   partFacts,
   polygonName,
+  signatureFacts,
   TEXT,
   tooltipSimilarity,
 } from "./text";
@@ -50,7 +50,7 @@ function getFacts(app: App, inspection: Inspection): string {
   if (target.kind === "class") {
     const index = app.classes.findIndex(({ key }) => key === target.key);
     const weight = parts?.classes[index]?.weight ?? null;
-    return classFacts(getLabelClass(app, target.key).best_f1, weight);
+    return signatureFacts(getLabelClass(app, target.key).best_f1, weight);
   }
   const part =
     target.kind === "polygon"
@@ -70,7 +70,7 @@ function buildClassRows(app: App, inspection: Inspection): HTMLElement[] {
     return [];
   }
   if (classes.length === 0) {
-    return [createElement("li", "tooltip-note", TEXT.tooltipNoClasses)];
+    return [createElement("li", "tooltip-note", TEXT.tooltipNoSignatures)];
   }
   return classes.map(({ key, value }) => {
     const labelClass = getLabelClass(app, key);
@@ -90,7 +90,7 @@ function buildClassRows(app: App, inspection: Inspection): HTMLElement[] {
       createElement(
         "span",
         "tooltip-value mono",
-        `${TEXT.classF1} ${labelClass.best_f1.toFixed(2)}`,
+        `${TEXT.f1} ${labelClass.best_f1.toFixed(2)}`,
       ),
     );
     return row;
@@ -117,6 +117,14 @@ function replaceContent(body: HTMLElement, children: HTMLElement[]): void {
   for (const marquee of body.querySelectorAll<HTMLElement>(".marquee")) {
     scrollMarquee(marquee, true);
   }
+}
+
+/** Close the tooltip from its close button. */
+export function initTooltip(app: App): void {
+  getElement("tooltip-close").addEventListener("click", () => {
+    app.inspection = null;
+    app.onChange();
+  });
 }
 
 export function showTooltip(app: App): void {
