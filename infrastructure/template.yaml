@@ -266,11 +266,11 @@ Resources:
 
   # KILL SWITCH
 
-  # Fires when the search API is called more than 500 requests in five minutes means about 25 visitors at
-  # once or a bot. Five minutes is short enough that a bot at the concurrency cap runs
-  # for at most about ten minutes before the kill switch stops it.
+  # Fires when the search API gets more than 2,000 requests in each of three five-minute
+  # periods in a row. A crowd of visitors stays below that, since one visitor sends
+  # a few requests a minute. A bot at the concurrency cap sends about 5,000 requests in
+  # five minutes, so the kill switch stops it after about 15 minutes.
   ApiInvocationsAlarm:
-
     Type: AWS::CloudWatch::Alarm
     Properties:
       AlarmDescription: The search API is called far more often than expected
@@ -281,8 +281,9 @@ Resources:
           Value: !Ref ApiFunction
       Statistic: Sum
       Period: 300
-      EvaluationPeriods: 1
-      Threshold: 500
+      EvaluationPeriods: 3
+      DatapointsToAlarm: 3
+      Threshold: 2000
       ComparisonOperator: GreaterThanThreshold
       # Five minutes without any request count as quiet, not as unknown
       TreatMissingData: notBreaching
@@ -293,7 +294,8 @@ Resources:
   KillSwitchTopic:
     Type: AWS::SNS::Topic
 
-  # Stops the search API and the distribution. Restoring them is done by hand.
+  # Stops the search API. The distribution stays on, so the page still shows the map and
+  # the release files. Restoring the API is done by hand.
   KillSwitchFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -305,9 +307,8 @@ Resources:
       Environment:
         Variables:
           API_FUNCTION: !Ref ApiFunction
-          DISTRIBUTION_ID: !Ref Distribution
       InlineCode: |
-        """Kill switch that stops the search API and its CloudFront distribution."""
+        """Kill switch that stops the search API."""
 
         import os
 
@@ -315,7 +316,7 @@ Resources:
 
 
         def handler(event: dict, context: object) -> None:
-            """Refuse every request to the API and disable the distribution.
+            """Refuse every request to the API.
 
             Args:
                 event: Notification from the alarm's topic (unused).
@@ -325,26 +326,12 @@ Resources:
             boto3.client("lambda").put_function_concurrency(
                 FunctionName=os.environ["API_FUNCTION"], ReservedConcurrentExecutions=0
             )
-            # Disable the distribution, which needs its whole current configuration
-            cloudfront = boto3.client("cloudfront")
-            current = cloudfront.get_distribution_config(Id=os.environ["DISTRIBUTION_ID"])
-            current["DistributionConfig"]["Enabled"] = False
-            cloudfront.update_distribution(
-                Id=os.environ["DISTRIBUTION_ID"],
-                IfMatch=current["ETag"],
-                DistributionConfig=current["DistributionConfig"],
-            )
-      # The kill switch may change the API's concurrency and the distribution, nothing else
+      # The kill switch may change the API's concurrency, nothing else
       Policies:
         - Statement:
             - Effect: Allow
               Action: lambda:PutFunctionConcurrency
               Resource: !GetAtt ApiFunction.Arn
-            - Effect: Allow
-              Action:
-                - cloudfront:GetDistributionConfig
-                - cloudfront:UpdateDistribution
-              Resource: !Sub "arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
       LoggingConfig:
         LogGroup: !Ref KillSwitchLogGroup
       Events:
