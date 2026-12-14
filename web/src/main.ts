@@ -19,13 +19,14 @@ import {
 import { TileCache } from "./cache";
 import { assignClassSlots } from "./classes";
 import { areClassOverlaysAvailable, refreshClasses } from "./classOverlay";
+import {
+  type ClassPanelHandlers,
+  initClassPanel,
+  showClassPanel,
+} from "./classPanel";
 import { createPositionTexture } from "./cloud";
 import { pickView, prepareCloudPoints } from "./cloudView";
-import {
-  createClassTexture,
-  createScoreTexture,
-  createSelectionMask,
-} from "./codes";
+import { createClassTexture, createScoreTexture } from "./codes";
 import {
   fillText,
   getElement,
@@ -43,9 +44,9 @@ import {
   findImageryTiles,
   type ImageryTile,
 } from "./imagery";
+import { inspectPart } from "./inspect";
 import { showTile, showViewport } from "./map";
 import { initPanels, showPanels } from "./panels";
-import { showPixelTooltip } from "./pixelTooltip";
 import {
   applyControls,
   createPointerHandlers,
@@ -63,6 +64,7 @@ import {
 import { createScene, type PointerHandlers, sceneBounds } from "./scene";
 import {
   addClass,
+  clearCells,
   clearClasses,
   clearPolygons,
   clearSelection,
@@ -70,7 +72,7 @@ import {
   removePolygon,
   toggleActiveClass,
   toggleLabelSet,
-  zoomToClass,
+  zoomToCells,
   zoomToPolygon,
 } from "./selected";
 import {
@@ -87,10 +89,15 @@ import {
   type Overlay,
   SMALL_SCREEN_WIDTH_PX,
 } from "./settings";
-import { initSidebar, type SidebarHandlers, showSidebar } from "./sidebar";
+import {
+  initSignaturePanel,
+  type SignatureHandlers,
+  showSignature,
+} from "./signaturePanel";
 import { TEXT } from "./text";
 import { initThresholdSlider, showThresholdSlider } from "./thresholdSlider";
 import { type CodeTile, getTileKey } from "./tiles";
+import { showTooltip } from "./tooltip";
 
 function showTools(app: App): void {
   for (const button of document.querySelectorAll<HTMLButtonElement>(
@@ -143,7 +150,6 @@ function createApp(metadata: ReleaseMetadata, labels: ReleaseLabels): App {
           device,
           new Uint16Array(metadata.stage2_codes),
         ),
-        emptyMask: createSelectionMask(device, new Uint8Array(1), 1, 1),
         emptyClasses: createClassTexture(
           device,
           Uint8Array.from([NO_CLASS, 0]),
@@ -223,6 +229,7 @@ function createApp(metadata: ReleaseMetadata, labels: ReleaseLabels): App {
     view: "map",
     tool: "inspect",
     polygons: [],
+    cells: [],
     classes: [],
     activeClasses: new Set(activeClasses.map(({ key }) => key)),
     classSlots: assignClassSlots(new Map(), activeClasses),
@@ -234,8 +241,6 @@ function createApp(metadata: ReleaseMetadata, labels: ReleaseLabels): App {
     pointer: null,
     pointerScreen: null,
     press: null,
-    masks: new Map(),
-    latestMask: 0,
     search: null,
     previous: null,
     fadeStart: Number.NEGATIVE_INFINITY,
@@ -288,13 +293,17 @@ async function main(): Promise<void> {
   }
   initAbout(labels.label_sets);
   const app = createApp(metadata, labels);
-  const sidebarHandlers: SidebarHandlers = {
+  const signatureHandlers: SignatureHandlers = {
     onZoomPolygon: (index) => zoomToPolygon(app, index),
     onRemovePolygon: (index) => removePolygon(app, index),
     onClearPolygons: () => clearPolygons(app),
-    onZoomClass: (key) => zoomToClass(app, key),
+    onZoomCells: () => zoomToCells(app),
+    onClearCells: () => clearCells(app),
     onRemoveClass: (key) => removeClass(app, key),
     onClearClasses: () => clearClasses(app),
+    onInspect: (target, screen) => inspectPart(app, target, { screen }),
+  };
+  const classPanelHandlers: ClassPanelHandlers = {
     onToggleClass: (key) => toggleActiveClass(app, key),
     onToggleSet: (setId) => toggleLabelSet(app, setId),
     onAddClass: (key) => {
@@ -305,14 +314,16 @@ async function main(): Promise<void> {
     showLoading(app.loading !== null);
     showTools(app);
     showPanels(app);
-    showSidebar(app, sidebarHandlers);
+    showClassPanel(app);
+    showSignature(app, signatureHandlers);
     showThresholdSlider(app);
-    showPixelTooltip(app);
+    showTooltip(app);
     applyControls(app);
   };
   initPressFeedback();
   initPointer(app);
-  initSidebar(app, sidebarHandlers);
+  initClassPanel(app, classPanelHandlers);
+  initSignaturePanel();
   initThresholdSlider(app);
   initPanels(
     (overlay) => setOverlay(app, overlay),

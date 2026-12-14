@@ -86,28 +86,43 @@ export function blink(element: Element | null): void {
   }
 }
 
-export function scrollOnHover(trigger: HTMLElement, text: HTMLElement): void {
-  trigger.addEventListener("pointerenter", () => {
-    const overflow = text.scrollWidth - text.clientWidth;
-    if (overflow <= 0) {
-      return;
-    }
-    text.style.setProperty("--overflow", `${-overflow}px`);
-    text.style.setProperty(
-      "--scroll-time",
-      `${MARQUEE_PAUSE_S + overflow / MARQUEE_SPEED_PX_S}s`,
-    );
-    text.classList.add("scrolling");
-  });
-  trigger.addEventListener("pointerleave", () =>
-    text.classList.remove("scrolling"),
+/** Wrap a text in a marquee that can scroll the text when it is too long for its box. */
+export function createMarquee(className: string, text: string): HTMLElement {
+  const marquee = createElement("span", `marquee ${className}`);
+  marquee.append(createElement("span", "marquee-text", text));
+  return marquee;
+}
+
+/** Scroll a marquee's text back and forth while it overflows, or stop it. */
+export function scrollMarquee(marquee: HTMLElement, scrolling: boolean): void {
+  const text = marquee.firstElementChild;
+  const overflow =
+    text instanceof HTMLElement ? text.scrollWidth - marquee.clientWidth : 0;
+  if (!scrolling || overflow <= 0) {
+    marquee.classList.remove("scrolling");
+    return;
+  }
+  marquee.style.setProperty("--overflow", `${-overflow}px`);
+  marquee.style.setProperty(
+    "--scroll-time",
+    `${MARQUEE_PAUSE_S + overflow / MARQUEE_SPEED_PX_S}s`,
   );
+  marquee.classList.add("scrolling");
+}
+
+/** Scroll a marquee while the pointer rests on its trigger. */
+export function scrollOnHover(
+  trigger: HTMLElement,
+  marquee: HTMLElement,
+): void {
+  trigger.addEventListener("pointerenter", () => scrollMarquee(marquee, true));
+  trigger.addEventListener("pointerleave", () => scrollMarquee(marquee, false));
 }
 
 export function initPressFeedback(): void {
   document.addEventListener("pointerdown", (event) => {
     const button = (event.target as HTMLElement).closest<HTMLButtonElement>(
-      "button.icon, .switch button, .sidebar-body button",
+      "button.icon, .switch button, .panel-body button",
     );
     if (!button || button.disabled) {
       return;
@@ -188,7 +203,11 @@ export function showCloudLabels(
       `.cloud-label[data-key="${label.key}"]`,
     );
     if (!element) {
-      element = createElement("button", "cloud-label", label.text);
+      element = createElement("button", "cloud-label");
+      element.append(
+        createElement("span", "label-set", label.setName),
+        createElement("span", "", label.text),
+      );
       element.dataset.key = label.key;
       element.addEventListener("pointerenter", () => onHover(label.key));
       element.addEventListener("pointerleave", () => onHover(null));

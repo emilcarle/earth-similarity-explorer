@@ -2,7 +2,7 @@ import {
   type App,
   getLabelClass,
   getSetName,
-  hasSelection,
+  hasGround,
   type ViewMode,
 } from "./app";
 import { areClassOverlaysAvailable } from "./classOverlay";
@@ -62,18 +62,9 @@ export function initPanels(
 
 function showPicker(picker: HTMLElement, name: string): void {
   const label = picker.querySelector<HTMLElement>(".picker-name");
-  if (!label || label.textContent === name) {
-    return;
+  if (label) {
+    label.textContent = name;
   }
-  const oldWidth = label.getBoundingClientRect().width;
-  label.textContent = name;
-  label.style.width = "auto";
-  const newWidth = label.getBoundingClientRect().width;
-  if (oldWidth > 0) {
-    label.style.width = `${oldWidth}px`;
-    void label.offsetWidth;
-  }
-  label.style.width = `${newWidth}px`;
 }
 
 function listLegendRows(app: App): LegendRow[] {
@@ -118,7 +109,7 @@ function listLegendRows(app: App): LegendRow[] {
       glow: false,
     });
   }
-  if (hasSelection(app)) {
+  if (hasGround(app)) {
     rows.push({
       kind: "item",
       text: TEXT.legendSelection,

@@ -5,6 +5,7 @@ import {
   CLOUD_CENTRE_HEADER,
   CLOUD_EXPLAINED_VARIANCE_HEADER,
   CLOUD_SIMILARITY_UNIT_HEADER,
+  SELECTION_PARTS_HEADER,
   SLIDER_MARKS_HEADER,
   SLIDER_POSITIONS,
 } from "../src/settings";
@@ -55,6 +56,21 @@ test.each([
     expect(result.table.marks).toEqual(marks);
   },
 );
+
+test("a search response names each part's pixels and weight by kind", async () => {
+  const response = new Response(buildBody(), {
+    headers: {
+      [SELECTION_PARTS_HEADER]:
+        '{"cells":[{"pixels":1,"weight":0.5}],"polygons":[],"similar":[],"classes":[{"pixels":800,"weight":0.5}]}',
+    },
+  });
+
+  const result = await readSearchResult(response, release);
+
+  expect(result.parts.cells).toEqual([{ pixels: 1, weight: 0.5 }]);
+  expect(result.parts.polygons).toEqual([]);
+  expect(result.parts.classes).toEqual([{ pixels: 800, weight: 0.5 }]);
+});
 
 test.each([
   ["with a query", "0.5", 0.5],

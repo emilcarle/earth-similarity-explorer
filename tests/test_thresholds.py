@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import numpy as np
+import pytest
 from obstore.store import LocalStore
 
 from earth_similarity_explorer.api.thresholds import (
@@ -165,8 +166,29 @@ def test_a_position_lights_the_pixels_at_or_above_its_threshold() -> None:
     np.testing.assert_array_equal(actual=lit_pixels, desired=[4, 3, 0])
 
 
-def test_only_a_class_the_search_finds_better_than_chance_gets_a_mark() -> None:
-    """A class at the top of the search gets a mark, a class spread evenly gets none."""
+@pytest.mark.parametrize(
+    argnames=(
+        "selected_class_ids",
+        "expected_ids",
+        "expected_positions",
+        "expected_f1s",
+    ),
+    argvalues=[
+        # Class 1 is found best by lighting everything, which random lighting matches
+        ([], [0], [2], [1.0]),
+        # Selected, class 1 gets a mark at its best position anyway. Class 2 has no
+        # labelled pixels and still gets none.
+        ([1, 2], [0, 1], [2, 0], [1.0, 20 / 110]),
+    ],
+    ids=["none-selected", "two-selected"],
+)
+def test_a_class_gets_a_mark_if_found_better_than_chance_or_selected(
+    selected_class_ids: list[int],
+    expected_ids: list[int],
+    expected_positions: list[int],
+    expected_f1s: list[float],
+) -> None:
+    """A class at the top of the search or a selected class gets a mark."""
     # 100 labelled pixels with the similarities 0 to 99, and four slider positions
     # that light all, the top 50, the top 10 and the top 5 of them
     similarities: np.ndarray = np.arange(100, dtype=np.float64)
@@ -182,10 +204,11 @@ def test_only_a_class_the_search_finds_better_than_chance_gets_a_mark() -> None:
         class_ids=class_ids,
         class_count=3,
         thresholds=thresholds,
+        selected_class_ids=selected_class_ids,
     )
 
-    # Position 2 lights exactly the 10 pixels of class 0. Class 1 is found best by
-    # lighting everything, which random lighting matches.
-    np.testing.assert_array_equal(actual=marked_class_ids, desired=[0])
-    np.testing.assert_array_equal(actual=mark_positions, desired=[2])
-    np.testing.assert_allclose(actual=mark_f1s, desired=[1.0])
+    # Position 2 lights exactly the 10 pixels of class 0 (F1 1). Position 0 lights all
+    # 100 pixels with the 10 of class 1 (F1 2 · 10 / (100 + 10)).
+    np.testing.assert_array_equal(actual=marked_class_ids, desired=expected_ids)
+    np.testing.assert_array_equal(actual=mark_positions, desired=expected_positions)
+    np.testing.assert_allclose(actual=mark_f1s, desired=expected_f1s)

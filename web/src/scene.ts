@@ -36,6 +36,7 @@ import {
   CLOUD_AXIS_FONT,
   CLOUD_AXIS_LABEL_COLOR,
   CLOUD_AXIS_LABEL_SIZE_PX,
+  CLOUD_AXIS_WIDTH_PX,
   CLOUD_HALO_OPACITY,
   CLOUD_HAZE_ALPHA,
   CLOUD_PLANE_FILL_ALPHA,
@@ -47,6 +48,10 @@ import {
   HOVER_RING_PX,
   MERCATOR_WORLD_WIDTH_M,
   type Rgb,
+  SELECTED_FILL_OPACITY,
+  SELECTED_GLOW,
+  SELECTED_LINE_PX,
+  SELECTION_COLOR,
   SELECTOR_COLOR,
   SELECTOR_WIDTH_PX,
 } from "./settings";
@@ -317,19 +322,66 @@ export function backgroundLayer(
   });
 }
 
-export function drawnPolygonsLayer(
-  rings: Ring[],
+/**
+ * Draw the selected polygons and pixels as white shapes with a soft glow around them.
+ *
+ * Each shape is a ring in the scene's metres, so the outline stays smooth at any zoom.
+ */
+export function selectionLayers(rings: Ring[], opacity: number): Layer[] {
+  const closed = rings.map((ring) => [...ring, ring[0]]);
+  return [
+    ...SELECTED_GLOW.map(
+      ([width, glowOpacity], i) =>
+        new PathLayer<Ring>({
+          id: `selection-glow-${i}`,
+          data: closed,
+          opacity,
+          getPath: (ring) => ring,
+          getColor: [...SELECTION_COLOR, Math.round(255 * glowOpacity)],
+          widthUnits: "pixels",
+          getWidth: width,
+          jointRounded: true,
+          parameters: onTop,
+        }),
+    ),
+    new PolygonLayer<Ring>({
+      id: "selection",
+      data: rings,
+      opacity,
+      getPolygon: (ring) => ring,
+      getFillColor: [
+        ...SELECTION_COLOR,
+        Math.round(255 * SELECTED_FILL_OPACITY),
+      ],
+      getLineColor: SELECTION_COLOR,
+      lineWidthUnits: "pixels",
+      getLineWidth: SELECTED_LINE_PX,
+      lineJointRounded: true,
+      parameters: onTop,
+    }),
+  ];
+}
+
+/** Cover the map beyond a ring with the background, as a frame with the ring as its hole. */
+export function coverLayer(
+  ring: Ring,
+  raster: Bounds,
   opacity: number,
-): PolygonLayer<Ring> {
-  return new PolygonLayer<Ring>({
-    id: "drawn-polygons",
-    data: rings,
+): SolidPolygonLayer<Ring[]> {
+  const [left, bottom, right, top] = raster;
+  const width = MERCATOR_WORLD_WIDTH_M;
+  const outer: Ring = [
+    [left - width, bottom - width],
+    [right + width, bottom - width],
+    [right + width, top + width],
+    [left - width, top + width],
+  ];
+  return new SolidPolygonLayer<Ring[]>({
+    id: "cover",
+    data: [[outer, ring]],
     opacity,
-    getPolygon: (ring) => ring,
-    filled: false,
-    getLineColor: SELECTOR_COLOR,
-    lineWidthUnits: "pixels",
-    getLineWidth: SELECTOR_WIDTH_PX,
+    getPolygon: (rings) => rings,
+    getFillColor: BACKGROUND_COLOR,
     parameters: onTop,
   });
 }
@@ -507,7 +559,8 @@ export function cloudAxesLayers(
       getTargetPosition: (axis) => axis.to,
       getColor: CLOUD_AXIS_COLOR,
       widthUnits: "pixels",
-      getWidth: 1,
+      getWidth: CLOUD_AXIS_WIDTH_PX,
+      parameters: onTop,
     }),
     new TextLayer<CloudAxis>({
       id: "cloud-axis-labels",
@@ -519,9 +572,13 @@ export function cloudAxesLayers(
       getSize: CLOUD_AXIS_LABEL_SIZE_PX,
       getTextAnchor: "start",
       getAlignmentBaseline: "center",
-      getPixelOffset: [6, 0],
+      getPixelOffset: [8, 0],
       fontFamily: CLOUD_AXIS_FONT,
+      fontWeight: 600,
       characterSet: "auto",
+      background: true,
+      getBackgroundColor: [...BACKGROUND_COLOR, 220],
+      backgroundPadding: [5, 3],
       parameters: onTop,
     }),
   ];
@@ -547,7 +604,8 @@ export function cloudTickLayers(
       getTargetPosition: (tick) => [tick.x, length, 0],
       getColor: CLOUD_AXIS_LABEL_COLOR,
       widthUnits: "pixels",
-      getWidth: 1,
+      getWidth: CLOUD_AXIS_WIDTH_PX,
+      parameters: onTop,
     }),
     new TextLayer<AxisTick>({
       id: "cloud-tick-labels",

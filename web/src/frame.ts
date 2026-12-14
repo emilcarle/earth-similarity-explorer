@@ -9,9 +9,9 @@ import {
 } from "./cloudView";
 import { showCloudLabels, showMapLabels } from "./feedback";
 import { listPolygonLabels, mapLayers } from "./map";
-import { placePixelTooltip } from "./pixelTooltip";
 import { interpolateCamera } from "./scene";
 import { HIGHLIGHT_FADE_S } from "./settings";
+import { placeTooltip } from "./tooltip";
 
 export function draw(app: App): void {
   const now = clock();
@@ -36,7 +36,7 @@ export function placeOverlays(app: App): void {
     },
     (key) => flyToCloudClass(app, key),
   );
-  placePixelTooltip(app);
+  placeTooltip(app);
 }
 
 export function tick(app: App): void {

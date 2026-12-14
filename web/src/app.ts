@@ -3,8 +3,8 @@ import type { Device, Texture } from "@luma.gl/core";
 import type {
   ClassScores,
   CloudResult,
-  PixelClass,
   Scores,
+  SelectionParts,
   SliderTable,
 } from "./api";
 import type { TileCache } from "./cache";
@@ -17,7 +17,7 @@ import type { Ring, SelectionPolygons } from "./selection";
 import type { Overlay } from "./settings";
 import type { CodeTile } from "./tiles";
 
-export type Tool = "inspect" | "polygon";
+export type Tool = "inspect" | "pixel" | "polygon";
 export type ViewMode = "map" | "cloud";
 
 export type Search = {
@@ -26,6 +26,7 @@ export type Search = {
   scores: Scores;
   table: SliderTable;
   query: number[];
+  parts: SelectionParts;
 };
 
 export type PreviousSearch = {
@@ -40,13 +41,14 @@ export type SelectedClass = {
   scores: ClassScores;
 };
 
-export type SelectionMask = {
-  tile: CodeTile;
-  bounds: Bounds;
-  texture: Texture | null;
-  readyAt: number;
-  requested: number;
-  drawn: number;
+/** A clicked cell with the codes and inverse length of its pixel. */
+export type Cell = {
+  level: number;
+  col: number;
+  row: number;
+  stage1Code: number;
+  stage2Code: number;
+  inverseLength: number;
 };
 
 export type ShownClass = {
@@ -73,6 +75,7 @@ export type Cloud = {
   points: CloudPoints;
   pixelSize: number;
   view: SelectionPolygons;
+  viewRing: Ring;
   query: number[] | null;
   positions: CloudResult | null;
   positionTexture: Texture | null;
@@ -112,10 +115,29 @@ export type Flight = {
   duration: number;
 };
 
+/** What a tooltip describes: a pixel, a polygon, the clicked pixels or a class. */
+export type InspectTarget =
+  | { kind: "pixel" }
+  | { kind: "polygon"; index: number }
+  | { kind: "cells" }
+  | { kind: "class"; key: string };
+
+/** A class with a value between 0 and 1 that a tooltip lists. */
+export type ClassValue = {
+  key: string;
+  value: number;
+};
+
 export type Inspection = {
-  place: Place;
+  target: InspectTarget;
+  // A tooltip points at a place in the scene or at a point on the screen
+  place: Place | null;
+  screen: [number, number] | null;
   similarity: number | null;
-  classes: PixelClass[] | null;
+  signature: number[] | null;
+  // The pixel's class similarities, or the share of a part's pixels per class
+  classes: ClassValue[] | null;
+  loaded: boolean;
 };
 
 export type MapState = {
@@ -137,7 +159,6 @@ export type Gpu = {
   device: Device;
   neutralStage1: Texture;
   neutralStage2: Texture;
-  emptyMask: Texture;
   emptyClasses: Texture;
   emptyPositions: Texture;
 };
@@ -164,6 +185,7 @@ export type App = {
   view: ViewMode;
   tool: Tool;
   polygons: Ring[];
+  cells: Cell[];
   classes: SelectedClass[];
   activeClasses: Set<string>;
   classSlots: Map<string, number>;
@@ -175,8 +197,6 @@ export type App = {
   pointer: [number, number] | null;
   pointerScreen: [number, number] | null;
   press: { screen: [number, number]; point: [number, number] } | null;
-  masks: Map<string, SelectionMask>;
-  latestMask: number;
   search: Search | null;
   previous: PreviousSearch | null;
   fadeStart: number;
@@ -236,7 +256,12 @@ export function retire(app: App, texture: Texture | null | undefined): void {
 }
 
 export function hasSelection(app: App): boolean {
-  return app.polygons.length > 0 || app.classes.length > 0;
+  return hasGround(app) || app.classes.length > 0;
+}
+
+/** Tell whether the selection has drawn polygons or clicked pixels, which the map shows. */
+export function hasGround(app: App): boolean {
+  return app.polygons.length > 0 || app.cells.length > 0;
 }
 
 export function isSettledCloud(app: App): boolean {

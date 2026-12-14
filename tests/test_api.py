@@ -13,7 +13,6 @@ from httpx import Response
 
 from earth_similarity_explorer.api import app as app_module
 from earth_similarity_explorer.api.search import decode_scores
-from earth_similarity_explorer.api.selection import Selection
 from earth_similarity_explorer.pipeline.stages.release import (
     encode_code_tile,
     pack_code_ids,
@@ -25,7 +24,7 @@ from earth_similarity_explorer.settings import (
     CLASS_MEANS_BIN_FILE,
     CLASS_MEANS_DTYPE,
     CLASS_SCALE_HEADER,
-    CLASS_THRESHOLD_HEADER,
+    CLASS_SIGNATURE_HEADER,
     CLOUD_CENTRE_HEADER,
     CLOUD_EXPLAINED_VARIANCE_HEADER,
     CLOUD_SIMILARITY_UNIT_HEADER,
@@ -47,12 +46,14 @@ from earth_similarity_explorer.settings import (
     RELEASE_LABELS_FILE,
     RELEASE_METADATA_FILE,
     SCORE_DTYPE,
+    SELECTION_ALPHA_HEADER,
     SELECTION_LEVEL_HEADER,
     SELECTION_MAX_BODY_BYTES,
     SELECTION_MAX_CELLS,
     SELECTION_MAX_CLASSES,
     SELECTION_MAX_POLYGONS,
     SELECTION_MAX_SIMILAR,
+    SELECTION_PARTS_HEADER,
     SITE_ORIGIN,
     SLIDER_DTYPE,
     SLIDER_MARKS_HEADER,
@@ -106,6 +107,18 @@ def read_cloud_body(response: Response) -> tuple[np.ndarray, list[dict]]:
     ).reshape(5, 3)
     cloud_classes: list[dict] = json.loads(s=response.content[position_bytes:])
     return positions, cloud_classes
+
+
+def read_query(response: Response) -> np.ndarray:
+    """Read the query of a search from its response's header.
+
+    Args:
+        response: Response to a search.
+
+    Returns:
+        The search's query (float64 array, 64).
+    """
+    return np.array(object=response.headers[QUERY_HEADER].split(","), dtype=float)
 
 
 # FIXTURES
@@ -318,10 +331,12 @@ def test_the_site_may_send_searches_with_the_body_hash_and_read_their_headers(
     assert response.headers["access-control-allow-origin"] == SITE_ORIGIN
     assert set(response.headers["access-control-expose-headers"].split(", ")) == {
         SELECTION_LEVEL_HEADER,
+        SELECTION_PARTS_HEADER,
+        SELECTION_ALPHA_HEADER,
         SLIDER_MARKS_HEADER,
         QUERY_HEADER,
-        CLASS_THRESHOLD_HEADER,
         CLASS_SCALE_HEADER,
+        CLASS_SIGNATURE_HEADER,
         CLOUD_EXPLAINED_VARIANCE_HEADER,
         CLOUD_CENTRE_HEADER,
         CLOUD_SIMILARITY_UNIT_HEADER,
@@ -448,75 +463,137 @@ def test_similar_part_scores_the_codes_against_the_mean_of_the_highlighted_pixel
     assert response.headers[SELECTION_LEVEL_HEADER] == "0"
 
 
-def test_similar_counts_a_pixel_in_several_parts_once(client: TestClient) -> None:
-    """A pixel in a cell, a polygon and a similar part counts once in the mean."""
-    # The cell (0, 0) is the east pixel. The polygon and the similar part both hold the
-    # east and the north pixel. Counted once each, their mean points north-east as in
-    # the top row's search. Counted per part, the east pixel would weigh 3 and the
-    # north pixel 2.
-    response: Response = client.post(
-        url="/areas/test/similar",
-        json={
-            "cells": [[0, 0, 0]],
-            "polygons": TOP_ROW,
-            "similar": [{"query": NORTH_EAST, "threshold": 0.0}],
-        },
-    )
-
-    levels: np.ndarray = np.frombuffer(
-        buffer=response.content, dtype=SCORE_DTYPE, count=5
-    )
-    assert levels.tolist() == [65535, 65535, 0, 65535, 65535]
-
-
-def test_class_part_adds_the_pixels_its_own_search_highlights(
+def test_similar_scores_the_codes_against_the_weighted_mean_of_the_part_means(
     client: TestClient,
 ) -> None:
-    """A class selects the pixels that its signature highlights at its threshold."""
-    # R's signature points north-east and its threshold 0.5 becomes 0.707 at the score
-    # scale √2. The top row's pixels lie at about 1.0 and the bottom pixel at about
-    # −0.82, so R selects the top row.
+    """A selection's mean weighs each part's mean by its part weight."""
+    # The cell (0, 0) is the east pixel (1.1, 0). The polygon holds the east and the
+    # north pixel, whose mean is (0.55, 0.55). Cells and polygons weigh a half each, so
+    # the mean (0.825, 0.275) points along (3, 1). Counted once per pixel, it would
+    # point north-east.
     response: Response = client.post(
-        url="/areas/test/similar", json={"classes": ["test-set:R"]}
+        url="/areas/test/similar", json={"cells": [[0, 0, 0]], "polygons": TOP_ROW}
     )
 
-    levels: np.ndarray = np.frombuffer(
-        buffer=response.content, dtype=SCORE_DTYPE, count=5
+    np.testing.assert_allclose(
+        actual=read_query(response=response)[:2],
+        desired=np.array(object=[3, 1]) / 10**0.5,
     )
-    assert levels.tolist() == [65535, 65535, 0, 65535, 65535]
 
 
 @pytest.mark.parametrize(
-    argnames=("selection", "expected_ground_share"),
+    argnames=("selection", "expected_parts"),
     argvalues=[
-        # Both top-row pixels of the polygon are ground pixels
-        ({"polygons": TOP_ROW}, 1.0),
-        # Class R holds the top row, so the polygon adds no ground pixel
-        ({"polygons": TOP_ROW, "classes": ["test-set:R"]}, 0.0),
-        # The clicked bottom pixel is one of three pixels next to R's top row
-        ({"cells": [[0, 1, 1]], "classes": ["test-set:R"]}, 1 / 3),
+        # Two polygons share the polygons' weight, and the pixel (0, 0) counts in both
+        (
+            {
+                "polygons": {
+                    "type": "MultiPolygon",
+                    "coordinates": [
+                        TOP_ROW["coordinates"][0],
+                        RIGHT_COLUMN["coordinates"][0],
+                    ],
+                }
+            },
+            {
+                "polygons": [
+                    {"pixels": 2, "weight": 0.5},
+                    {"pixels": 2, "weight": 0.5},
+                ],
+                "cells": [],
+            },
+        ),
+        # Cells, a polygon and a class weigh a third each. R covers 2 pixels of the area
+        (
+            {"cells": [[0, 1, 1]], "polygons": TOP_ROW, "classes": ["test-set:R"]},
+            {
+                "polygons": [{"pixels": 2, "weight": 0.3333}],
+                "cells": [{"pixels": 1, "weight": 0.3333}],
+                "classes": [{"pixels": 2, "weight": 0.3333}],
+            },
+        ),
+        # A polygon beyond the raster has no pixels and weighs nothing
+        (
+            {
+                "cells": [[0, 0, 0]],
+                "polygons": {
+                    "type": "MultiPolygon",
+                    "coordinates": [
+                        [[[100, 100], [200, 100], [200, 200], [100, 200], [100, 100]]]
+                    ],
+                },
+            },
+            {
+                "polygons": [{"pixels": 0, "weight": 0.0}],
+                "cells": [{"pixels": 1, "weight": 1.0}],
+            },
+        ),
     ],
-    ids=["ground-only", "ground-inside-class", "click-and-class"],
+    ids=["two-polygons", "three-kinds", "empty-polygon"],
 )
-def test_ground_share_counts_the_ground_pixels_that_no_highlight_part_holds(
-    client: TestClient, selection: dict, expected_ground_share: float
+def test_similar_lists_the_pixels_and_part_weight_of_each_part_by_kind(
+    client: TestClient, selection: dict, expected_parts: dict
 ) -> None:
-    """The ground share counts only the ground pixels outside every highlight part."""
-    _, _, ground_share = app_module.read_selection(
-        loaded=app_module.app.state.areas["test"],
-        selection=Selection.model_validate(obj=selection),
+    """The parts header gives each part's pixels and weight under its kind, in order."""
+    response: Response = client.post(url="/areas/test/similar", json=selection)
+
+    assert json.loads(s=response.headers[SELECTION_PARTS_HEADER]) == {
+        "cells": [],
+        "polygons": [],
+        "similar": [],
+        "classes": [],
+        **expected_parts,
+    }
+
+
+def test_class_part_adds_the_class_mean(client: TestClient) -> None:
+    """A class part adds its class's mean, not the pixels its own search highlights."""
+    # The cell (1, 0) is the north pixel, at about (0, 1.0) after its inverse length.
+    # The class W adds its mean (−1, 0). Both weigh a half, so the mean points
+    # north-west. The pixels that W's own search highlights lie nearer the area's mean
+    # than W's mean does, and their mean would turn the query towards north.
+    response: Response = client.post(
+        url="/areas/test/similar",
+        json={"cells": [[0, 1, 0]], "classes": ["test-set:W"]},
     )
 
-    assert ground_share == pytest.approx(expected=expected_ground_share)
+    np.testing.assert_allclose(
+        actual=read_query(response=response)[:2],
+        desired=np.array(object=[-1, 1]) / 2**0.5,
+        rtol=1e-3,
+    )
+
+
+@pytest.mark.parametrize(
+    argnames=("selection", "expected_alpha"),
+    argvalues=[
+        # Ground parts only take the ground alpha
+        ({"polygons": TOP_ROW}, 3.0),
+        # A class part only takes the class alpha
+        ({"classes": ["test-set:R"]}, 0.003),
+        # A polygon and a class weigh a half each
+        ({"polygons": TOP_ROW, "classes": ["test-set:R"]}, (0.003 * 3.0) ** 0.5),
+    ],
+    ids=["ground-only", "class-only", "ground-and-class"],
+)
+def test_alpha_moves_from_the_class_alpha_to_the_ground_alpha_by_the_ground_weight(
+    client: TestClient, selection: dict, expected_alpha: float
+) -> None:
+    """The alpha header follows the part weights of the polygons and cells."""
+    response: Response = client.post(url="/areas/test/similar", json=selection)
+
+    assert float(response.headers[SELECTION_ALPHA_HEADER]) == pytest.approx(
+        expected=expected_alpha
+    )
 
 
 def test_selected_pixels_count_the_full_resolution_pixels_they_stand_for(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Pixels of a coarser level weigh as many full-resolution pixels as they cover."""
-    # Code pixel counts at level 1 make each of R's two top-row pixels stand for 4
-    # pixels. The clicked west pixel at level 0 stands for 1. The mean then points
-    # along 4 · (1.1, 0) + 4 · (0, 1.1) + (−0.9, 0), which is (3.5, 4.4).
+    """Pixels of a coarser level count as many full-resolution pixels as they cover."""
+    # Code pixel counts at level 1 make each of the two top-row pixels that the similar
+    # part highlights stand for 4 pixels. The clicked west pixel at level 0 stands for
+    # 1.
     loaded: app_module.LoadedArea = app_module.app.state.areas["test"]
     monkeypatch.setitem(
         app_module.app.state.areas,
@@ -529,15 +606,15 @@ def test_selected_pixels_count_the_full_resolution_pixels_they_stand_for(
 
     response: Response = client.post(
         url="/areas/test/similar",
-        json={"cells": [[0, 1, 1]], "classes": ["test-set:R"]},
+        json={
+            "cells": [[0, 1, 1]],
+            "similar": [{"query": NORTH_EAST, "threshold": 0.0}],
+        },
     )
 
-    query: np.ndarray = np.array(
-        object=response.headers[QUERY_HEADER].split(","), dtype=float
-    )
-    np.testing.assert_allclose(
-        actual=query[:2], desired=np.array(object=[3.5, 4.4]) / np.hypot(3.5, 4.4)
-    )
+    parts: dict = json.loads(s=response.headers[SELECTION_PARTS_HEADER])
+    assert parts["cells"][0]["pixels"] == 1
+    assert parts["similar"][0]["pixels"] == 8
     # The level is that of the ground, which holds the clicked pixel
     assert response.headers[SELECTION_LEVEL_HEADER] == "0"
 
@@ -855,16 +932,52 @@ def test_pixel_info_refuses_other_releases_and_pixels_without_codes_of_the_area(
     assert response.status_code == expected_status
 
 
-def test_class_scores_rank_the_codes_by_the_class_signature_with_its_scaled_threshold(
+def test_pixel_info_gives_the_signature_that_a_click_on_the_pixel_searches(
     client: TestClient,
 ) -> None:
-    """A class's scores and threshold are stretched by the scale it sends, for good."""
+    """A pixel's signature is the query of a search for the pixel's cell alone."""
+    # The packed ID 0 is the pair (0, 0) of the cell at level 0, column 0, row 0
+    pixel_info: Response = client.get(
+        url="/areas/test/pixel-info",
+        params={"release": "v1", "packed_id": 0, "inverse_length_byte": 12},
+    )
+    search: Response = client.post(
+        url="/areas/test/similar", json={"cells": [[0, 0, 0]]}
+    )
+
+    np.testing.assert_allclose(
+        actual=pixel_info.json()["signature"],
+        desired=read_query(response=search),
+        atol=1e-4,
+    )
+
+
+def test_pixel_info_gives_no_signature_for_a_pixel_near_the_area_mean(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pixel near the area's mean has no signature but still its classes."""
+    # Every pixel of the test area lies within this distance of the area's mean
+    monkeypatch.setattr(target=app_module, name="SIGNATURE_MIN_DIFFERENCE", value=10.0)
+
+    response: Response = client.get(
+        url="/areas/test/pixel-info",
+        params={"release": "v1", "packed_id": 0, "inverse_length_byte": 12},
+    )
+
+    assert response.json()["signature"] is None
+    assert len(response.json()["classes"]) == 2
+
+
+def test_class_scores_rank_the_codes_by_the_class_signature_with_its_score_scale(
+    client: TestClient,
+) -> None:
+    """A class sends its signature, its scaled scores and the score scale."""
     response: Response = client.get(
         url="/areas/test/classes/test-set:R", params={"release": "v1"}
     )
 
     # R's signature points north-east, so its scores reach only 1/√2 of the bounds and
-    # the search stretches them and the threshold 0.5 by √2
+    # the search stretches them by √2
     scores: np.ndarray = np.frombuffer(buffer=response.content, dtype=SCORE_DTYPE)
     np.testing.assert_allclose(
         actual=decode_scores(encoded_scores=scores[:3].tobytes(), score_bound=1.0),
@@ -876,11 +989,16 @@ def test_class_scores_rank_the_codes_by_the_class_signature_with_its_scaled_thre
         desired=[0.1, 0.1],
         atol=1e-5,
     )
-    assert float(response.headers[CLASS_THRESHOLD_HEADER]) == pytest.approx(
-        expected=0.5 * np.sqrt(2)
-    )
     assert float(response.headers[CLASS_SCALE_HEADER]) == pytest.approx(
         expected=np.sqrt(2)
+    )
+    # The covariance I keeps R's signature along its mean, north-east
+    np.testing.assert_allclose(
+        actual=np.array(
+            object=response.headers[CLASS_SIGNATURE_HEADER].split(","), dtype=float
+        ),
+        desired=NORTH_EAST,
+        atol=1e-12,
     )
     assert response.headers["Cache-Control"] == IMMUTABLE_CACHE_CONTROL
 

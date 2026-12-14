@@ -67,6 +67,7 @@ function showScores(app: App, result: SearchResult): void {
     scores: result.scores,
     table: result.table,
     query: result.query,
+    parts: result.parts,
   };
   app.onChange();
   animate(app);
@@ -97,6 +98,7 @@ export async function runSearch(app: App): Promise<void> {
       app.polygons.length > 0
         ? buildSelectionPolygons(app.polygons, app.metadata)
         : null,
+      app.cells.map(({ level, col, row }) => [level, col, row]),
       app.classes.map(({ key }) => key),
       app.metadata,
     );

@@ -4,10 +4,10 @@ The release counts the area's pixels once per combination of codes and inverse l
 For each search, the slider's positions split the range of these combinations'
 similarities into equal steps. Counting the area's pixels in each step gives the share
 that each position's threshold highlights. The thresholds then light the release's
-labelled pixels. For every class, the F1 at each
-slider position says how well that position finds the class's labelled pixels. A class
-gets a mark at its best position when the search finds the class clearly better than
-lighting pixels at random would.
+labelled pixels. For every class, the F1 at each slider position says how well that
+position finds the class's labelled pixels. A class gets a mark at its best position
+when the search finds the class clearly better than lighting pixels at random would. A
+class that the selection holds always gets a mark there.
 
 Terms:
     slider position: One step of the similarity slider. Position 0 stands for the
@@ -16,7 +16,8 @@ Terms:
     share: Fraction of the area's pixels (0 to 1).
     threshold: Similarity at or above which a pixel is highlighted.
     class mark: Slider position at which a search finds a class best. The slider marks
-        it when the class's chance gain there reaches CLASS_MARK_MIN_GAIN.
+        it when the class's chance gain there reaches CLASS_MARK_MIN_GAIN, and always
+        for a class that the selection holds.
     chance gain: A position's F1 for a class minus the F1 that lighting as many
         labelled pixels at random would reach. Lighting the whole area already gives a
         large class a high F1 but a chance gain of 0.
@@ -278,10 +279,12 @@ def find_class_marks(
     class_ids: np.ndarray,
     class_count: int,
     thresholds: np.ndarray,
+    selected_class_ids: list[int],
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Find the classes that a search finds clearly better than chance, and where.
 
-    A class without labelled pixels gets no mark.
+    A selected class gets a mark however well the search finds it. A class without
+    labelled pixels gets no mark.
 
     Args:
         similarities: Similarity of each labelled pixel to the query (float64 array,
@@ -290,6 +293,8 @@ def find_class_marks(
             (int16 array, pixels × label sets).
         class_count: Number of classes in the release.
         thresholds: Threshold of each slider position (float64 array, positions).
+        selected_class_ids: Class IDs of the classes that the selection holds (list of
+            int).
 
     Returns:
         marked_class_ids: Class ID of each mark, from the lowest class ID up (int64
@@ -326,8 +331,9 @@ def find_class_marks(
             * (lit_class_pixels[best] - expected_class_pixels)
             / (lit_pixels[best] + class_pixels)
         )
-        # Keep the classes that the search finds clearly better than chance
-        if chance_gain >= CLASS_MARK_MIN_GAIN:
+        # Keep the classes that the search finds clearly better than chance, and the
+        # selected classes
+        if chance_gain >= CLASS_MARK_MIN_GAIN or class_id in selected_class_ids:
             marked_class_ids.append(class_id)
             mark_positions.append(best)
             mark_f1s.append(float(f1[best]))

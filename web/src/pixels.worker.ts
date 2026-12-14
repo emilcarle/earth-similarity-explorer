@@ -1,7 +1,6 @@
 import { findPixelClasses, findTileClasses } from "./classes";
 import { findSelectedPixels } from "./points";
-import { drawPolygonMask } from "./selection";
-import { decodeCodeTile, findHighlightedPixels } from "./tiles";
+import { decodeCodeTile } from "./tiles";
 import type { WorkerRequest, WorkerResponse } from "./workers";
 
 function runTask(request: WorkerRequest): {
@@ -14,21 +13,6 @@ function runTask(request: WorkerRequest): {
       output,
       transfer: [output.rgba.buffer, output.area.buffer] as ArrayBuffer[],
     };
-  }
-  if (request.task === "drawMask") {
-    const { png, area, rings, classes, bounds, metadata } = request.input;
-    const size = metadata.tile_size_px;
-    const output = drawPolygonMask(rings, bounds, size, size);
-    if (classes.length > 0) {
-      const highlighted = findHighlightedPixels(png, classes, metadata);
-      for (let pixel = 0; pixel < output.length; pixel++) {
-        output[pixel] |= highlighted[pixel];
-      }
-    }
-    for (let pixel = 0; pixel < output.length; pixel++) {
-      output[pixel] &= area[pixel];
-    }
-    return { output, transfer: [output.buffer as ArrayBuffer] };
   }
   if (request.task === "findTileClasses") {
     const { png, tables, metadata } = request.input;

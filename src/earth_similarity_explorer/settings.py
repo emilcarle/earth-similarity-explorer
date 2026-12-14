@@ -261,7 +261,7 @@ SELECTION_MAX_POLYGONS: int = SHARED_SETTINGS["SELECTION_MAX_POLYGONS"]
 SELECTION_MAX_VERTICES: int = SHARED_SETTINGS["SELECTION_MAX_VERTICES"]
 # A selection holds at most this many clicked cells, so merging them stays within a few
 # tenths of a second. It holds at most this many similar parts and class parts, which
-# keeps the selection panel short. Each of these parts is also a search over the area's
+# keeps the selection panel short. Each similar part is also a search over the area's
 # code pixel counts.
 SELECTION_MAX_CELLS: int = SHARED_SETTINGS["SELECTION_MAX_CELLS"]
 SELECTION_MAX_SIMILAR: int = SHARED_SETTINGS["SELECTION_MAX_SIMILAR"]
@@ -270,17 +270,19 @@ SELECTION_MAX_CLASSES: int = SHARED_SETTINGS["SELECTION_MAX_CLASSES"]
 # least similar pixel to its most similar pixel. The API sends one threshold per
 # position and the page picks them by position.
 SLIDER_STEPS: int = SHARED_SETTINGS["SLIDER_STEPS"]
-# Response headers that name the pyramid level a selection was read at, the class marks
-# of a search, the query of a search, the threshold and score scale of a class's own
-# search, the share of a selection's variance along each of its cloud's three axes, the
-# cloud's centre along them, and the page's similarity per unit along a query's axis
-# (lists separated by commas). A last header lists the classes that label a cloud as
-# JSON.
+# Response headers that name the pyramid level a selection was read at, the pixels and
+# part weight of each part of a selection (JSON), the alpha of its signature, the class
+# marks of a search, the query of a search, the score scale and signature of a class's
+# own search, the share of a selection's variance along each of its cloud's
+# three axes, the cloud's centre along them, and the page's similarity per unit along a
+# query's axis (lists separated by commas).
 SELECTION_LEVEL_HEADER: str = SHARED_SETTINGS["SELECTION_LEVEL_HEADER"]
+SELECTION_PARTS_HEADER: str = SHARED_SETTINGS["SELECTION_PARTS_HEADER"]
+SELECTION_ALPHA_HEADER: str = SHARED_SETTINGS["SELECTION_ALPHA_HEADER"]
 SLIDER_MARKS_HEADER: str = SHARED_SETTINGS["SLIDER_MARKS_HEADER"]
 QUERY_HEADER: str = SHARED_SETTINGS["QUERY_HEADER"]
-CLASS_THRESHOLD_HEADER: str = SHARED_SETTINGS["CLASS_THRESHOLD_HEADER"]
 CLASS_SCALE_HEADER: str = SHARED_SETTINGS["CLASS_SCALE_HEADER"]
+CLASS_SIGNATURE_HEADER: str = SHARED_SETTINGS["CLASS_SIGNATURE_HEADER"]
 CLOUD_EXPLAINED_VARIANCE_HEADER: str = SHARED_SETTINGS[
     "CLOUD_EXPLAINED_VARIANCE_HEADER"
 ]

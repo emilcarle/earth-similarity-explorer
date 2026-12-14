@@ -4,12 +4,13 @@ import {
   API_URL,
   BODY_HASH_HEADER,
   CLASS_SCALE_HEADER,
-  CLASS_THRESHOLD_HEADER,
+  CLASS_SIGNATURE_HEADER,
   CLOUD_CENTRE_HEADER,
   CLOUD_EXPLAINED_VARIANCE_HEADER,
   CLOUD_SIMILARITY_UNIT_HEADER,
   PINNED_RELEASES,
   QUERY_HEADER,
+  SELECTION_PARTS_HEADER,
   SLIDER_MARKS_HEADER,
   SLIDER_POSITIONS,
 } from "./settings";
@@ -32,11 +33,28 @@ export type SliderTable = {
   marks: ClassMark[];
 };
 
+/** A selection part's full-resolution pixels and its share of the search's weight. */
+export type PartWeight = {
+  pixels: number;
+  weight: number;
+};
+
+/** The parts of a search's selection by kind, each kind in the selection's order. */
+export type SelectionParts = {
+  polygons: PartWeight[];
+  cells: PartWeight[];
+  classes: PartWeight[];
+};
+
 export type SearchResult = {
   scores: Scores;
   table: SliderTable;
   query: number[];
+  parts: SelectionParts;
 };
+
+/** A clicked cell as the API takes it: pyramid level, column and row. */
+export type CellKey = [number, number, number];
 
 export type CloudClass = {
   key: string;
@@ -49,13 +67,15 @@ export type CloudResult = {
   centre: [number, number, number];
   explainedVariance: number[];
   similarityUnit: number | null;
+  // The slider's 0 % and 100 % similarity once the first axis is stretched to them
+  axisRamp: [number, number] | null;
   classes: CloudClass[];
 };
 
 export type ClassScores = {
   scores: Scores;
-  threshold: number;
   scale: number;
+  signature: number[] | null;
 };
 
 export type PixelClass = {
@@ -64,8 +84,21 @@ export type PixelClass = {
   similarity: number;
 };
 
+export type PixelInfo = {
+  classes: PixelClass[];
+  signature: number[] | null;
+};
+
 function readNumbers(response: Response, header: string): number[] {
   return (response.headers.get(header) ?? "").split(",").map(Number);
+}
+
+/** Read a list of numbers from a header, or null if an older cached answer lacks it. */
+function readOptionalNumbers(
+  response: Response,
+  header: string,
+): number[] | null {
+  return response.headers.has(header) ? readNumbers(response, header) : null;
 }
 
 async function hashBody(body: string): Promise<string> {
@@ -147,16 +180,27 @@ export async function readSearchResult(
       marks: JSON.parse(response.headers.get(SLIDER_MARKS_HEADER) ?? "[]"),
     },
     query: readNumbers(response, QUERY_HEADER),
+    parts: {
+      polygons: [],
+      cells: [],
+      classes: [],
+      ...JSON.parse(response.headers.get(SELECTION_PARTS_HEADER) ?? "{}"),
+    },
   };
 }
 
 export async function fetchSelectionSearch(
   area: string,
   polygons: SelectionPolygons | null,
+  cells: CellKey[],
   classes: string[],
   release: ReleaseMetadata,
 ): Promise<SearchResult> {
-  const response = await post(`/areas/${area}/similar`, { polygons, classes });
+  const response = await post(`/areas/${area}/similar`, {
+    polygons,
+    cells,
+    classes,
+  });
   return readSearchResult(response, release);
 }
 
@@ -177,6 +221,7 @@ export async function readCloudResult(
     centre: [x, y, z],
     explainedVariance: readNumbers(response, CLOUD_EXPLAINED_VARIANCE_HEADER),
     similarityUnit: similarityUnit === null ? null : Number(similarityUnit),
+    axisRamp: null,
     classes: JSON.parse(
       new TextDecoder().decode(new Uint8Array(buffer, positionBytes)),
     ),
@@ -203,21 +248,23 @@ export async function fetchClassScores(
   );
   return {
     scores: readScores(await response.arrayBuffer(), release),
-    threshold: Number(response.headers.get(CLASS_THRESHOLD_HEADER)),
     scale: Number(response.headers.get(CLASS_SCALE_HEADER)),
+    signature: readOptionalNumbers(response, CLASS_SIGNATURE_HEADER),
   };
 }
 
-export async function fetchPixelClasses(
+export async function fetchPixelInfo(
   area: string,
   packedId: number,
   inverseLengthByte: number,
-): Promise<PixelClass[]> {
+): Promise<PixelInfo> {
   const query = new URLSearchParams({
     release: PINNED_RELEASES[area],
     packed_id: String(packedId),
     inverse_length_byte: String(inverseLengthByte),
   });
   const response = await request(`/areas/${area}/pixel-info?${query}`);
-  return (await response.json()).classes;
+  const info = await response.json();
+  // An answer cached before pixels had signatures has none
+  return { classes: info.classes, signature: info.signature ?? null };
 }

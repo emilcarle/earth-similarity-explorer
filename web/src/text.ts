@@ -4,24 +4,31 @@ export const TEXT = {
   pageTitle: "Earth Similarity Explorer",
   title: "Earth Similarity Explorer",
   subtitle: "Upper Bavaria, 2024",
-  selectionTab: "Selection",
-  classesTab: "Classes",
-  sidebarSwitch: "Selection or classes",
+  classesHeading: "Datasets and Classes",
   polygons: "Polygons",
+  cells: "Pixels",
   classes: "Classes",
   clearGroup: "Clear",
   clearItem: "Remove",
+  inspectItem: "Inspect",
   emptySelection:
-    "Nothing selected yet. Draw a polygon on the map, or add classes from the Classes tab.",
+    "Nothing selected yet. Click pixels, draw polygons, or add classes from the Datasets and Classes panel.",
+  signature: "Search signature",
+  signatureTip: "Show the search signature",
+  signatureHeading: "Search signature",
+  signatureIntro:
+    "The search ranks every pixel by this signature. Polygons, pixels and classes weigh the same, and so does each part of a kind.",
   addClass: "Add to selection",
-  setAll: "All",
-  setNone: "None",
+  classAdded: "In the selection",
+  setAll: "Activate every class of this set",
+  setNone: "Deactivate every class of this set",
   classF1: "F1",
   viewToggle: "View",
   mapView: "Map View",
   cloudView: "Cloud View",
   overlayPanel: "Overlay",
   inspect: "Inspect",
+  pixel: "Pixel",
   polygon: "Polygon",
   clear: "Clear",
   clearTip: "Clear the selection",
@@ -42,16 +49,16 @@ export const TEXT = {
     "The explorer can't be reached. It may be paused after unusual traffic, so please try again later.",
   aboutHeading: "About this map",
   aboutBody: [
-    "Every 10 m pixel of Upper Bavaria carries 64 numbers that describe its surface through the year, from Google's AlphaEarth satellite embeddings of 2024. Draw polygons, or add land cover and crop classes, and the map highlights similar places.",
-    "A place is similar when it shares what sets your selection apart from Upper Bavaria as a whole. A difference counts more the less the area varies in it, so a trait that few places have weighs more than one that most places share.",
-    "The slider sets the similarity threshold on a linear scale from 100 % (the area's most similar pixel) to 0 % (its least similar). Marks above it point out where the highlight best matches a land cover or crop class from the maps below, with its F1 score there (1 for a perfect match).",
-    "The overlays colour the map and the cloud alike: true colour, desaturated imagery, a similarity heatmap, each pixel's most probable class among the active classes, and how probable that class is (its association). Choose the active classes in the Classes tab. Inspect a pixel to see the classes it most likely belongs to.",
-    "The Cloud places the pixels in view in three dimensions. With a selection, the first axis is each pixel's similarity, on the same scale as the other axes, and a plane marks the slider's threshold. The other axes are the directions in which the pixels differ most apart from their similarity (a principal component analysis), and without a selection all three are. Points close together in the cloud are often similar, but not always, since three directions keep only part of the 64 numbers.",
+    "Every 10 m pixel of Upper Bavaria carries 64 numbers that describe its surface through the year, from Google's AlphaEarth satellite embeddings of 2024. Click pixels, draw polygons, or add land cover and crop classes, and the map highlights similar places.",
+    "A place is similar when it shares what sets your selection apart from Upper Bavaria as a whole. A difference counts more the less the area varies in it, so a trait that few places have weighs more than one that most places share. Pixels, polygons and classes weigh the same in the search, and so does each part of a kind. The Signature panel shows the search's signature, the direction in the 64 numbers that it ranks by, and the weight of each part.",
+    "The slider sets the similarity threshold on a linear scale from 100 % (the area's most similar pixel) to 0 % (its least similar). Marks above it point out where the highlight best matches a land cover or crop class from the maps below, with its F1 score there (1 for a perfect match). A class in your selection always has its mark, however poorly the highlight matches it.",
+    "The overlays colour the map and the cloud alike: true colour, desaturated imagery, a similarity heatmap, each pixel's most probable class among the active classes, and how probable that class is (its association). Choose the active classes in the Datasets and Classes panel. Inspect a pixel to see the classes it most likely belongs to.",
+    "The Cloud places the pixels in view in three dimensions. With a selection, the first axis is each pixel's similarity, from 100 % on the left to 0 % on the right like the slider, and a plane marks the slider's threshold. The other axes are the directions in which the pixels differ most apart from their similarity (a principal component analysis), and without a selection all three are. Points close together in the cloud are often similar, but not always, since three directions keep only part of the 64 numbers.",
   ],
   aboutSources:
     'Imagery <a href="https://cloudless.eox.at">EOxCloudless</a> by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2024). Embeddings from the AlphaEarth Foundations Satellite Embedding dataset, produced by Google and Google DeepMind, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, compressed into a codebook. Boundary © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors.',
   tooltipNothingSelected: "Similarity: nothing selected",
-  tooltipLoading: "Reading the classes…",
+  tooltipCells: "Clicked pixels",
   tooltipNoClasses: "No active class",
   outsideView: "Move the area into view to see its cloud",
   searchFailed: "Search failed.",
@@ -97,12 +104,8 @@ export function classSelectionName(setName: string, className: string): string {
   return `${setName}, ${className}`;
 }
 
-export function classLabel(setName: string, className: string): string {
-  return `${className} · ${setName}`;
-}
-
 export function groupCount(count: number, max: number): string {
-  return `${count} / ${max}`;
+  return `${count.toLocaleString("en")} / ${max.toLocaleString("en")}`;
 }
 
 export function polygonLimit(max: number): string {
@@ -117,11 +120,34 @@ export function classOverlayLimit(max: number): string {
   return `Activate between 1 and ${max} classes`;
 }
 
+export function cellLimit(max: number): string {
+  return `At most ${max.toLocaleString("en")} pixels. Remove some to click new ones`;
+}
+
 export function classLimit(max: number): string {
   return `At most ${max} classes. Remove one to add another`;
 }
 
 export const TOO_FEW_VERTICES = "Place at least 3 vertices";
+
+export function pixelCount(count: number): string {
+  return `${count.toLocaleString("en")} ${count === 1 ? "pixel" : "pixels"}`;
+}
+
+/** Describe a part's full-resolution pixels and its weight in the search. */
+export function partFacts(pixels: number, weight: number): string {
+  return `${pixels.toLocaleString("en")} px · weight ${formatPercent(weight * 100, 0)}`;
+}
+
+export function classFacts(f1: number, weight: number | null): string {
+  return weight === null
+    ? `F1 ${f1.toFixed(2)}`
+    : `F1 ${f1.toFixed(2)} · weight ${formatPercent(weight * 100, 0)}`;
+}
+
+export function partWeight(weight: number): string {
+  return `${formatPercent(weight * 100, 0)} weight`;
+}
 
 export function tooltipSimilarity(percent: string): string {
   return `Similarity: ${percent}`;

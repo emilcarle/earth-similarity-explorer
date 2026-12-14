@@ -13,9 +13,10 @@ from shapely.geometry.base import BaseGeometry
 from earth_similarity_explorer.api.selection import (
     Selection,
     SelectionPolygons,
-    build_ground,
+    build_ground_parts,
     choose_selection_level,
     find_selected_pixels,
+    get_part_weights,
 )
 from earth_similarity_explorer.pipeline.stages.release import (
     encode_code_tile,
@@ -155,31 +156,40 @@ def test_selection_accepts_only_polygons_within_the_caps_and_with_finite_coordin
             SelectionPolygons.model_validate(obj=polygons)
 
 
-def test_ground_merges_the_squares_of_the_cells_with_the_polygons() -> None:
-    """A cell at level L is a square 2^L pixels wide, merged with the polygons."""
+def test_ground_has_a_part_per_polygon_and_one_for_all_cells() -> None:
+    """Each polygon is a ground part, and so are all cells together, each 2^L wide."""
     # The level-0 cell (column 1, row 0) is the square x 10–20, y 10–20 below the
     # raster's top-left corner (0, 20). The level-1 cell (1, 0) is x 20–40, y 0–20. The
-    # polygon x 0–15, y 10–20 overlaps the first cell.
+    # polygons x 0–15 and x 5–10 (both y 10–20) overlap each other and the first cell.
     selection: Selection = Selection.model_validate(
         obj={
             "cells": [(0, 1, 0), (1, 1, 0)],
             "polygons": {
                 "type": "MultiPolygon",
-                "coordinates": [[[[0, 10], [15, 10], [15, 20], [0, 20], [0, 10]]]],
+                "coordinates": [
+                    [[[0, 10], [15, 10], [15, 20], [0, 20], [0, 10]]],
+                    [[[5, 10], [10, 10], [10, 20], [5, 20], [5, 10]]],
+                ],
             },
         }
     )
 
-    ground: BaseGeometry = build_ground(
+    ground_parts: list[BaseGeometry] = build_ground_parts(
         metadata=build_metadata().model_copy(update={"west": 0.0, "north": 20.0}),
         selection=selection,
     )
 
-    expected: BaseGeometry = shapely.union(
-        a=shapely.box(xmin=0, ymin=10, xmax=20, ymax=20),
-        b=shapely.box(xmin=20, ymin=0, xmax=40, ymax=20),
-    )
-    assert shapely.equals(a=ground, b=expected)
+    expected: list[BaseGeometry] = [
+        shapely.box(xmin=0, ymin=10, xmax=15, ymax=20),
+        shapely.box(xmin=5, ymin=10, xmax=10, ymax=20),
+        shapely.union(
+            a=shapely.box(xmin=10, ymin=10, xmax=20, ymax=20),
+            b=shapely.box(xmin=20, ymin=0, xmax=40, ymax=20),
+        ),
+    ]
+    assert len(ground_parts) == len(expected)
+    for part, expected_part in zip(ground_parts, expected, strict=True):
+        assert shapely.equals(a=part, b=expected_part)
 
 
 @pytest.mark.parametrize(
@@ -234,7 +244,7 @@ def test_selection_level_is_the_finest_within_the_pixel_and_tile_budgets(
 def test_golden_polygon_selects_the_area_pixels_whose_centres_lie_inside_it(
     tmp_path: Path,
 ) -> None:
-    """A polygon selects the pixels of the area in any tile whose centres it holds."""
+    """Polygons select the pixels of the area in any tile whose centres they hold."""
     # A raster of 4 × 2 pixels of 10 m in two tiles of 2 × 2, with its top-left corner
     # at 0, 20 m, 10 stage-1 and 8 stage-2 codes (3 bits), and inverse lengths whose
     # bytes are steps of 0.001 from 0.9
@@ -295,10 +305,10 @@ def test_golden_polygon_selects_the_area_pixels_whose_centres_lie_inside_it(
         }
     )
 
-    stage1_codes, stage2_codes, inverse_lengths = find_selected_pixels(
+    stage1_codes, stage2_codes, inverse_lengths, is_inside = find_selected_pixels(
         release=LocalStore(prefix=tmp_path),
         metadata=metadata,
-        geometry=polygons.geometry,
+        geometries=polygons.parts,
         level=0,
     )
 
@@ -306,3 +316,28 @@ def test_golden_polygon_selects_the_area_pixels_whose_centres_lie_inside_it(
     assert stage1_codes.tolist() == [5, 5, 9]
     assert stage2_codes.tolist() == [2, 7, 2]
     np.testing.assert_allclose(actual=inverse_lengths, desired=[1.01, 0.99, 1.02])
+    # The first polygon holds all three pixels, the second only the outside pixel
+    assert is_inside.tolist() == [[True, True, True], [False, False, False]]
+
+
+@pytest.mark.parametrize(
+    argnames=("part_kinds", "part_pixels", "expected_weights"),
+    argvalues=[
+        # Two polygons and a class: each kind weighs a half, split between the polygons
+        (["polygons", "polygons", "classes"], [300, 20, 5_000], [0.25, 0.25, 0.5]),
+        # Polygons, cells and a class weigh a third each
+        (["polygons", "cells", "classes"], [1, 1, 1], [1 / 3, 1 / 3, 1 / 3]),
+        # A polygon without pixels weighs nothing and leaves its kind to the other one
+        (["polygons", "polygons", "cells"], [0, 40, 9], [0.0, 0.5, 0.5]),
+    ],
+    ids=["kinds-alike", "three-kinds", "empty-part"],
+)
+def test_part_weights_split_equally_between_kinds_and_then_between_parts(
+    part_kinds: list[str], part_pixels: list[int], expected_weights: list[float]
+) -> None:
+    """Each kind with pixels weighs alike, and so does each part with pixels in it."""
+    part_weights: np.ndarray = get_part_weights(
+        part_kinds=part_kinds, part_pixels=part_pixels
+    )
+
+    np.testing.assert_allclose(actual=part_weights, desired=expected_weights)

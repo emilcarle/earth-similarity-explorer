@@ -2,11 +2,11 @@ import type { Layer, Viewport } from "@deck.gl/core";
 import {
   type App,
   animate,
+  type Cell,
   clamp01,
   clock,
   easeInOut,
   isOnMap,
-  type SelectionMask,
   type TileClasses,
 } from "./app";
 import {
@@ -23,22 +23,22 @@ import {
   type ImageryTile,
   loadImageryTile,
 } from "./imagery";
-import { freeUnusedMasks, getSelectionMask } from "./masks";
 import {
   type Bounds,
   backgroundLayer,
   codeTileLayer,
   draftLayers,
-  drawnPolygonsLayer,
   getFrameAround,
   hoverCellLayers,
   imageryTileLayer,
+  selectionLayers,
   standInLayer,
   visibleBounds,
 } from "./scene";
 import { getSearchProps } from "./search";
 import {
   findPixel,
+  getCellRing,
   getPixelBounds,
   getRingArea,
   getRingTop,
@@ -62,9 +62,12 @@ import {
   findVisibleTiles,
   getAncestorKeys,
   getChildTiles,
+  getInverseLength,
   getTileBounds,
   getTileKey,
   loadCodeTile,
+  readTilePixel,
+  splitPackedId,
 } from "./tiles";
 
 export type MapLabel = {
@@ -173,11 +176,7 @@ function imageryLayers(app: App, opacity: number, now: number): Layer[] {
 
 function codeLayers(app: App, opacity: number, now: number): Layer[] {
   const { map, metadata, gpu } = app;
-  const props = {
-    ...getSearchProps(app, now),
-    emptyMask: gpu?.emptyMask ?? null,
-  };
-  const drawnMasks = new Set<SelectionMask>();
+  const props = getSearchProps(app, now);
   const drawnClasses = new Set<TileClasses>();
   const paintsClasses = CLASS_OVERLAYS.includes(app.overlay);
   const getTileProps = (tile: CodeTile, fade: number): CodeExtensionProps => {
@@ -186,28 +185,10 @@ function codeLayers(app: App, opacity: number, now: number): Layer[] {
     if (tileClasses) {
       drawnClasses.add(tileClasses);
     }
-    const masks = [-1, 0, 1].flatMap((dy) =>
-      [-1, 0, 1].map((dx) => {
-        const around = app.codeTiles.get(
-          getTileKey(tile.level, tile.col + dx, tile.row + dy),
-        );
-        return around ? getSelectionMask(app, around) : null;
-      }),
-    );
-    for (const mask of masks) {
-      if (mask) {
-        drawnMasks.add(mask);
-      }
-    }
-    const own = masks[4];
     return {
       ...props,
       classTexture: tileClasses?.texture ?? gpu?.emptyClasses ?? null,
-      selectionMasks: masks.map((mask) => mask?.texture ?? null),
       contentOpacity: opacity * fade,
-      selectionOpacity: own
-        ? getTileFade(Math.max(tile.shownAt, own.readyAt), now)
-        : 1,
     };
   };
   const loadedLayer = (tile: CodeTile, fade = 1) =>
@@ -261,7 +242,6 @@ function codeLayers(app: App, opacity: number, now: number): Layer[] {
     const under = fade < 1 || waitsForClasses ? standInLayers(col, row) : [];
     return [...under, loadedLayer(tile, under.length > 0 ? fade : 1)];
   });
-  freeUnusedMasks(app, drawnMasks);
   freeUnusedTileClasses(app, drawnClasses);
   return layers;
 }
@@ -274,7 +254,13 @@ export function mapLayers(app: App, opacity: number, now: number): Layer[] {
     ...imageryLayers(app, opacity, now),
     backgroundLayer([...getFrameAround(app.rasterBounds), ...emptySquares]),
     ...codeLayers(app, opacity, now),
-    drawnPolygonsLayer(app.polygons, opacity),
+    ...selectionLayers(
+      [
+        ...app.polygons,
+        ...app.cells.map((cell) => getCellRing(app.metadata, cell)),
+      ],
+      opacity,
+    ),
   ];
   if (!isOnMap(app)) {
     return layers;
@@ -282,7 +268,7 @@ export function mapLayers(app: App, opacity: number, now: number): Layer[] {
   if (app.draft) {
     layers.push(...draftLayers(app.draft, app.pointer, isNearFirstVertex(app)));
   }
-  if (app.pointer && app.tool === "inspect") {
+  if (app.pointer && app.tool !== "polygon") {
     const cell = findHoveredPixel(app, app.pointer);
     if (cell) {
       layers.push(...hoverCellLayers(cell));
@@ -417,11 +403,36 @@ export function findLoadedTile(
   return { tile: null, pixel: [0, 0] };
 }
 
+/** Find the pixel of the drawn level under a point as a cell, or null off the area. */
+export function findMapCell(app: App, point: [number, number]): Cell | null {
+  const found = findLoadedTile(app, point);
+  if (!found?.tile) {
+    return null;
+  }
+  const { tile, pixel } = found;
+  const { metadata } = app;
+  const { id, inverseLengthByte } = readTilePixel(tile.png, pixel[0], pixel[1]);
+  const [stage1Code, stage2Code] = splitPackedId(id, metadata);
+  // A tile's pixel counts its column and row from the tile's own corner
+  return {
+    level: tile.level,
+    col: tile.col * metadata.tile_size_px + pixel[0],
+    row: tile.row * metadata.tile_size_px + pixel[1],
+    stage1Code,
+    stage2Code,
+    inverseLength: getInverseLength(inverseLengthByte, metadata),
+  };
+}
+
+/**
+ * Find the square under the pointer: a full-resolution pixel for Inspect, and the
+ * pixel of the drawn level that a click would select for the Pixel tool.
+ */
 function findHoveredPixel(app: App, point: [number, number]): Bounds | null {
-  const pixel = findPixel(app.metadata, 0, point);
-  return pixel && findLoadedTile(app, point)
-    ? getPixelBounds(app.metadata, 0, pixel)
-    : null;
+  const found = findLoadedTile(app, point);
+  const level = app.tool === "pixel" && found?.tile ? found.tile.level : 0;
+  const pixel = findPixel(app.metadata, level, point);
+  return pixel && found ? getPixelBounds(app.metadata, level, pixel) : null;
 }
 
 export function isNearFirstVertex(app: App): boolean {
