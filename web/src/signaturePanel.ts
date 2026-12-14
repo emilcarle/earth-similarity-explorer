@@ -14,6 +14,7 @@ import {
   getElement,
   initPanelButton,
   scrollOnHover,
+  spanPanel,
 } from "./feedback";
 import {
   SELECTION_MAX_CELLS,
@@ -218,25 +219,24 @@ function showPreview(app: App): void {
   getElement("signature-preview").replaceChildren(
     drawSignature(query, ...PREVIEW_SIZE),
   );
-  getElement("signature-chart").replaceChildren(
-    drawSignature(query, ...CHART_SIZE),
-  );
+  // The panel's chart stretches to the panel's width, which follows the toolbar
+  const chart = drawSignature(query, ...CHART_SIZE);
+  chart.setAttribute("preserveAspectRatio", "none");
+  getElement("signature-chart").replaceChildren(chart);
 }
 
-/** Centre the panel over the button, within the toolbar's left and right ends. */
-function placePanel(panel: HTMLElement, button: HTMLElement): void {
-  const toolbar = getElement("dock").getBoundingClientRect();
-  const box = button.getBoundingClientRect();
-  const width = panel.getBoundingClientRect().width;
-  const centred = box.left + box.width / 2 - width / 2;
-  panel.style.left = `${Math.min(Math.max(centred, toolbar.left), toolbar.right - width)}px`;
-}
-
-/** Open the signature panel from its toolbar button, centred over the button. */
+/** Open the signature panel from its toolbar button, as wide as the button and slider. */
 export function initSignaturePanel(): void {
   const button = getElement<HTMLButtonElement>("signature-button");
   const panel = getElement("signature-panel");
-  initPanelButton(button, panel, () => placePanel(panel, button));
+  const place = () =>
+    spanPanel(
+      panel,
+      button.getBoundingClientRect().left,
+      getElement("threshold").getBoundingClientRect().right,
+    );
+  initPanelButton(button, panel, place);
+  window.addEventListener("resize", place);
 }
 
 export function showSignature(app: App, handlers: SignatureHandlers): void {

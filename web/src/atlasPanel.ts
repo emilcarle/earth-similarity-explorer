@@ -6,6 +6,7 @@ import {
   getElement,
   initPanelButton,
   scrollOnHover,
+  spanPanel,
   toCssColor,
 } from "./feedback";
 import { CLASS_COLORS, SELECTION_MAX_CLASSES } from "./settings";
@@ -118,10 +119,17 @@ export function initAtlasPanel(app: App, handlers: AtlasHandlers): void {
     }),
   );
   openAtlasDataset(null);
-  initPanelButton(
-    getElement<HTMLButtonElement>("atlas-button"),
-    getElement("atlas-panel"),
-  );
+  // The atlas spans the toolbar from its left end to the line after the tools
+  const panel = getElement("atlas-panel");
+  const place = () =>
+    spanPanel(
+      panel,
+      getElement("dock").getBoundingClientRect().left,
+      document.querySelector("#tools + .divider")?.getBoundingClientRect()
+        .left ?? 0,
+    );
+  initPanelButton(getElement<HTMLButtonElement>("atlas-button"), panel, place);
+  window.addEventListener("resize", place);
 }
 
 /** Show which signatures are active and which are in the search. */

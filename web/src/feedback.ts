@@ -98,6 +98,16 @@ export function initPanelButton(
   });
 }
 
+/** Stretch a panel above the toolbar across a span of the screen, given in pixels. */
+export function spanPanel(
+  panel: HTMLElement,
+  left: number,
+  right: number,
+): void {
+  panel.style.left = `${left}px`;
+  panel.style.width = `${right - left}px`;
+}
+
 /** Build a small button that shows an icon and names its action in a tip. */
 export function buildIconButton(
   className: string,
