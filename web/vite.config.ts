@@ -2,7 +2,7 @@ import sirv from "sirv";
 import { defineConfig } from "vite";
 
 export default defineConfig(({ mode }) => ({
-  base: mode === "production" ? "/earth-similarity-explorer/" : "/",
+  base: mode === "production" ? "/signature-atlas/" : "/",
   plugins: [
     {
       name: "serve-releases",

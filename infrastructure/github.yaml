@@ -7,7 +7,7 @@
 # provider instead of stored keys. AWS accepts the token only from the main branch of
 # this repository.
 AWSTemplateFormatVersion: "2010-09-09"
-Description: Roles that let GitHub Actions deploy the Earth Similarity Explorer
+Description: Roles that let GitHub Actions deploy the Signature Atlas
 
 Resources:
   # Lets AWS check the tokens that GitHub Actions issues. AWS trusts GitHub's
@@ -39,7 +39,7 @@ Resources:
             Condition:
               StringEquals:
                 token.actions.githubusercontent.com:aud: sts.amazonaws.com
-                token.actions.githubusercontent.com:sub: repo:emilcarle@78595931/earth-similarity-explorer@1466373494:ref:refs/heads/main
+                token.actions.githubusercontent.com:sub: repo:emilcarle@78595931/signature-atlas@1466373494:ref:refs/heads/main
       Policies:
         - PolicyName: deploy
           PolicyDocument:

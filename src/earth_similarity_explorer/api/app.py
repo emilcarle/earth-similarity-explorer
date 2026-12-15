@@ -349,7 +349,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     yield
 
 
-app: FastAPI = FastAPI(title="Earth Similarity Explorer", lifespan=lifespan)
+app: FastAPI = FastAPI(title="The Signature Atlas", lifespan=lifespan)
 # Let the web page call the API from its own origin, send the body hash and read the
 # headers of the responses. Content-Type is always allowed.
 app.add_middleware(

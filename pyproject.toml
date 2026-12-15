@@ -1,7 +1,7 @@
 [project]
 name = "earth-similarity-explorer"
 version = "0.1.0"
-description = "Similarity search application based on AlphaEarth Embeddings"
+description = "The Signature Atlas, similarity search over AlphaEarth satellite embeddings"
 readme = "README.md"
 authors = [
     { name = "Emil Dietrich", email = "emil.c.dietrich@gmail.com" }
