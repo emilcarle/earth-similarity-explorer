@@ -6,7 +6,7 @@
 
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
-Description: Search API and release files of the Earth Similarity Explorer
+Description: Search API and release files of the Signature Atlas
 
 Resources:
   # STORAGE
@@ -105,7 +105,7 @@ Resources:
     Properties:
       DistributionConfig:
         Enabled: true
-        Comment: Search API and release files of the Earth Similarity Explorer
+        Comment: Search API and release files of the Signature Atlas
         HttpVersion: http2and3
         IPV6Enabled: true
         # Edge locations in Europe and North America only, the cheapest beyond the free tier
