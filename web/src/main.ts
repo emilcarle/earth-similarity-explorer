@@ -32,6 +32,7 @@ import {
   fillText,
   getElement,
   initPressFeedback,
+  initUiScale,
   showLoading,
   showSmallScreenNote,
   showToast,
@@ -270,6 +271,7 @@ function createApp(metadata: ReleaseMetadata, labels: ReleaseLabels): App {
 }
 
 async function main(): Promise<void> {
+  initUiScale();
   fillText();
   wakeApi();
   if (

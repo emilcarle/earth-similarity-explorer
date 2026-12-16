@@ -5,6 +5,7 @@ import {
   getElement,
   scrollMarquee,
   showPanel,
+  toUiPixels,
 } from "./feedback";
 import { listTooltipClasses } from "./inspect";
 import { TOOLTIP_GROW_MS } from "./settings";
@@ -103,10 +104,10 @@ function buildClassRows(app: App, inspection: Inspection): HTMLElement[] {
  */
 function replaceContent(body: HTMLElement, children: HTMLElement[]): void {
   const panel = getElement("tooltip");
-  const from = panel.hidden ? 0 : body.getBoundingClientRect().height;
+  const from = panel.hidden ? 0 : body.offsetHeight;
   body.style.height = "";
   body.replaceChildren(...children);
-  const to = body.getBoundingClientRect().height;
+  const to = body.offsetHeight;
   if (from > 0 && Math.abs(to - from) > 1) {
     body.animate([{ height: `${from}px` }, { height: `${to}px` }], {
       duration: TOOLTIP_GROW_MS,
@@ -187,8 +188,8 @@ export function placeTooltip(app: App): void {
   // A tooltip on a panel row sits to its right, one in the scene above its place
   if (inspection.screen) {
     panel.dataset.side = "right";
-    panel.style.left = `${inspection.screen[0]}px`;
-    panel.style.top = `${inspection.screen[1]}px`;
+    panel.style.left = `${toUiPixels(inspection.screen[0])}px`;
+    panel.style.top = `${toUiPixels(inspection.screen[1])}px`;
     return;
   }
   const viewport = app.scene.makeViewport(app.scene.getCamera());
@@ -197,6 +198,6 @@ export function placeTooltip(app: App): void {
   }
   const [x, y] = viewport.project(inspection.place);
   panel.dataset.side = "top";
-  panel.style.left = `${x}px`;
-  panel.style.top = `${y}px`;
+  panel.style.left = `${toUiPixels(x)}px`;
+  panel.style.top = `${toUiPixels(y)}px`;
 }

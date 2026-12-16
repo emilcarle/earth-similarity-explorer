@@ -21,7 +21,8 @@
   --panel-height: var(--bar-height);
   --dock-height: var(--bar-height);
   --dock-bottom: var(--edge);
-  --dock-width: min(1320px, 100% - 2 * var(--edge));
+  --dock-width: calc(100% - 2 * var(--edge));
+  --ui-scale: 1;
   --icon-size: 44px;
   --thumb: 16px;
   --font-title: "Space Grotesk", system-ui, sans-serif;
@@ -44,6 +45,25 @@ body {
   color: var(--text);
   font-family: var(--font-text);
   font-size: 14px;
+}
+
+/* The interface lays out at the reference size and scales to the window, above the map */
+#ui {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  width: calc(100vw / var(--ui-scale));
+  height: calc(100vh / var(--ui-scale));
+  transform: scale(var(--ui-scale));
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+
+/* The notes open in the browser's top layer, outside the interface, so they scale themselves.
+   They never shrink, so a phone can still read them */
+:is(#small-screen, #unavailable) {
+  zoom: max(1, var(--ui-scale));
 }
 
 :is(#legend, #toast, #about, #tooltip, #signature-panel, #atlas-panel)[hidden] {
@@ -79,6 +99,7 @@ ol {
 
 .panel {
   position: absolute;
+  pointer-events: auto;
   z-index: 2;
   box-sizing: border-box;
   border: 1px solid var(--panel-line);
@@ -1413,7 +1434,7 @@ body[data-idle="true"]
   white-space: nowrap;
 }
 
-/* About dims the map behind it and covers the screen above the toolbar, which stays on top */
+/* About dims the map behind it and fills the space between the pickers and the toolbar */
 #about-backdrop {
   position: absolute;
   inset: 0;
@@ -1431,13 +1452,13 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
 
 #about {
   z-index: 5;
-  top: var(--edge);
+  top: calc(var(--edge) + var(--panel-height) + var(--gap));
   bottom: calc(var(--dock-bottom) + var(--dock-height) + var(--gap));
   left: calc(50% - var(--dock-width) / 2);
   width: var(--dock-width);
   display: flex;
   flex-direction: column;
-  background: rgb(9 12 17 / 80%);
+  background: rgb(9 12 17 / 82%);
   line-height: 1.45;
 }
 
@@ -1445,59 +1466,19 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
   display: none;
 }
 
-#about-header,
-#about-footer {
+/* The bar holds the links, the page's name between its arrows, and the close button */
+#about-bar {
   flex: none;
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  padding: 6px 12px 6px 14px;
-}
-
-#about-header {
-  border-bottom: 1px solid var(--panel-line);
-}
-
-#about-footer {
-  gap: 20px;
+  padding: 8px 12px 8px 16px;
   border-top: 1px solid var(--panel-line);
 }
 
-#about-tabs {
-  flex: 1;
+#about-links {
   display: flex;
-  gap: 4px;
-}
-
-.about-tab {
-  padding: 8px 14px;
-  border-radius: 4px;
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  color: var(--text-muted);
-  font-size: 14px;
-  font-weight: 500;
-  transition:
-    background var(--fast),
-    color var(--fast);
-}
-
-.about-tab:hover {
-  background: rgb(255 255 255 / 8%);
-  color: var(--text);
-}
-
-.about-tab[aria-selected="true"] {
-  color: var(--text);
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-}
-
-#about-tabs .mono {
-  color: var(--text-faint);
-}
-
-#about-tabs [aria-selected="true"] .mono {
-  color: var(--accent);
+  gap: 20px;
 }
 
 .about-link {
@@ -1522,16 +1503,15 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
   stroke-linecap: round;
 }
 
-#about-footer .filled {
+#about-bar .filled {
   fill: currentColor;
   stroke: none;
 }
 
 #about-pager {
-  margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 10px;
 }
 
 #about-pager .small-button:disabled {
@@ -1539,10 +1519,20 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
   cursor: default;
 }
 
-#about-counter {
-  min-width: 44px;
-  color: var(--text-faint);
+#about-name {
+  min-width: 170px;
+  font-family: var(--font-title);
+  font-size: 15px;
+  font-weight: 600;
   text-align: center;
+}
+
+#about-counter {
+  color: var(--text-faint);
+}
+
+#about-close {
+  justify-self: end;
 }
 
 #about-pages {
@@ -1553,15 +1543,15 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
   scrollbar-color: rgb(255 255 255 / 20%) transparent;
 }
 
-/* Each page lays its cards out on a twelve-column grid */
+/* A page stacks its parts with room between them, centred in the panel's height */
 .about-page {
   box-sizing: border-box;
   min-height: 100%;
-  padding: 14px;
+  padding: 14px 26px;
   display: grid;
-  grid-template-columns: repeat(12, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   align-content: center;
-  gap: 12px;
+  gap: 14px 40px;
   animation: fade-in var(--medium) var(--ease-out) both;
 }
 
@@ -1571,64 +1561,46 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
 
 .about-page > * {
   grid-column: 1 / -1;
+  min-width: 0;
 }
 
-#about-atlas .about-search {
-  grid-column: 1 / 9;
+.about-page > .about-half {
+  grid-column: auto;
 }
 
-#about-atlas .about-why {
-  grid-column: 1 / 5;
+/* The first page puts its words on the left and the illustration on the right */
+#about-atlas {
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  align-items: center;
 }
 
-#about-atlas .about-features {
-  grid-column: 5 / 9;
+#about-atlas > * {
+  grid-column: auto;
 }
 
-#about-atlas .about-terms {
-  grid-column: 9 / -1;
-  grid-row: 2 / span 2;
+.about-column {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
 
-#about-design .about-card:not(.about-system) {
-  grid-column: span 4;
-}
-
-.about-lead p {
+.about-description {
   margin: 0;
-  color: var(--text-muted);
-  font-size: 14px;
+  font-family: var(--font-title);
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.4;
 }
 
-.about-lead .about-headline {
-  margin-bottom: 4px;
-  color: var(--text);
+.about-headline {
+  margin: 0;
   font-family: var(--font-title);
   font-size: 20px;
   font-weight: 600;
-  line-height: 1.25;
+  line-height: 1.3;
 }
 
-.about-lead-row {
-  display: flex;
-  align-items: center;
-  gap: 32px;
-}
-
-.about-lead-row .about-headline {
-  flex: 1;
-  margin: 0;
-}
-
-.about-card {
-  min-width: 0;
-  padding: 10px 14px;
-  border: 1px solid var(--panel-line);
-  border-radius: var(--radius);
-  background: rgb(255 255 255 / 2.5%);
-}
-
-.about-card h3,
+.about-section h3,
 .about-chart h4 {
   margin: 0 0 10px;
   color: var(--text-faint);
@@ -1646,81 +1618,69 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
   overflow: visible;
 }
 
-.about-f1 {
-  max-width: 290px;
-  margin-top: 2px;
+/* Page 2's figures keep their height on wide screens, so everything fits below them */
+#about-design .about-system .about-svg {
+  max-height: 150px;
 }
 
-.about-stats {
-  display: flex;
-  gap: 24px;
-}
-
-.about-stat {
-  display: flex;
-  flex-direction: column;
-  color: var(--text-muted);
-  font-size: 12px;
-}
-
-.about-stat-value {
-  color: var(--accent);
-  font-family: var(--font-title);
-  font-size: 20px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.about-card .about-stats {
-  margin: 8px 0 4px;
-}
-
-.about-card .about-stat {
-  flex: 1;
-}
-
-.about-card .about-stat-value {
-  font-size: 17px;
+#about-design .about-half .about-svg {
+  max-height: 104px;
 }
 
 .about-page table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12px;
 }
 
 .about-page th {
-  padding: 0 8px 6px 0;
+  padding: 0 16px 8px 0;
+  text-align: left;
+}
+
+.about-page td {
+  border-top: 1px solid var(--panel-line);
+  vertical-align: top;
+}
+
+/* The comparison opens the first page in large type */
+.about-why th {
+  font-family: var(--font-title);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.about-why th:last-child {
+  color: var(--accent);
+}
+
+.about-why td {
+  width: 50%;
+  padding: 5px 16px 5px 0;
+  font-size: 14px;
+}
+
+.about-why td:first-child {
+  color: var(--text-muted);
+}
+
+.about-why b {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.about-sources-table th {
   color: var(--text-faint);
   font-family: var(--font-mono);
   font-size: 10px;
   font-weight: 500;
   letter-spacing: 0.12em;
-  text-align: left;
   text-transform: uppercase;
-}
-
-.about-page td {
-  padding: 3px 10px 3px 0;
-  border-top: 1px solid var(--panel-line);
-  vertical-align: top;
-}
-
-.about-why-table td:first-child {
-  color: var(--text-muted);
-}
-
-.about-why-table b {
-  color: var(--accent);
-  font-weight: 600;
-}
-
-.about-sources-table {
-  font-size: 13px;
 }
 
 .about-sources-table td {
   padding: 10px 16px 10px 0;
+  font-size: 13px;
   overflow-wrap: anywhere;
 }
 
@@ -1737,83 +1697,53 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
   color: var(--text-muted);
 }
 
-.about-terms-list {
-  margin: 0;
-}
-
-.about-term {
-  margin-bottom: 6px;
-}
-
-.about-terms-list dt {
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.about-terms-list dd {
-  margin: 1px 0 0;
-  color: var(--text-muted);
-  font-size: 12px;
-}
-
-/* Features sit in two columns, the name beside what it does */
-.about-features-list {
+/* Terms stand side by side, the last one with its sketch */
+.about-terms {
   margin: 0;
   display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 5px 14px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 28px;
+}
+
+/* A term's name runs into its definition */
+.about-term {
   font-size: 12.5px;
 }
 
-.about-features-list .about-term {
-  display: contents;
-}
-
-.about-features-list dt {
+.about-term dt {
+  display: inline;
+  margin-right: 6px;
   font-weight: 600;
 }
 
-.about-features-list dd {
+.about-term dd {
+  display: inline;
   margin: 0;
   color: var(--text-muted);
 }
 
-.about-formula {
-  margin: 0;
-  padding: 10px 12px;
-  border-radius: 4px;
-  background: rgb(255 255 255 / 5%);
-  font-family: var(--font-mono);
-  font-size: 13px;
-  line-height: 1.9;
-}
-
-.about-note {
-  margin: 8px 0 10px;
-  color: var(--text-muted);
-  font-size: 12.5px;
-}
-
-.about-flow {
+/* The pipeline's stages run left to right, each with what it does */
+.about-pipeline {
   display: flex;
   gap: 18px;
 }
 
-.about-step {
+.about-stage {
   position: relative;
   flex: 1;
-  padding: 6px 8px;
+  padding: 8px 10px;
   border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
   border-radius: 4px;
   background: color-mix(in srgb, var(--accent) 7%, transparent);
   display: flex;
   flex-direction: column;
   gap: 2px;
-  font-size: 11.5px;
   color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.35;
 }
 
-.about-step + .about-step::before {
+.about-stage + .about-stage::before {
   content: "→";
   position: absolute;
   top: 50%;
@@ -1822,36 +1752,63 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
   color: var(--text-faint);
 }
 
-.about-flow b {
+#about-design .about-stage .mono {
+  color: var(--accent);
+}
+
+.about-stage b {
   color: var(--text);
-  font-weight: 500;
+  font-size: 13px;
+  font-weight: 600;
 }
 
-.about-chart {
-  margin-top: 14px;
-}
-
-/* Facts read as one line each, the number in front */
-.about-facts {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+.about-note {
+  margin: 6px 0 0;
   color: var(--text-muted);
   font-size: 12.5px;
 }
 
-.about-facts .about-stat-value {
-  display: inline-block;
-  min-width: 76px;
-  font-size: 17px;
+/* A sketch and its facts sit side by side */
+.about-pair {
+  display: flex;
+  align-items: center;
+  gap: 32px;
+}
+
+.about-codebook {
+  flex: 1.3;
+}
+
+.about-pair .about-chart {
+  flex: 1.5;
+}
+
+.about-facts {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.about-fact-value {
+  display: block;
+  color: var(--accent);
+  font-family: var(--font-title);
+  font-size: 20px;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 .chart-head {
   margin-bottom: 8px;
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: 12px;
+  gap: 6px 12px;
+  white-space: nowrap;
 }
 
 .chart-head h4 {
@@ -1924,12 +1881,6 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
   text-transform: uppercase;
 }
 
-.about-figure .fig-formula {
-  fill: var(--text-muted);
-  font-family: var(--font-mono);
-  font-size: 11px;
-}
-
 .fig-caption {
   fill: var(--text-muted);
   font-size: 12px;
@@ -1948,8 +1899,7 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
 
 .fig-line,
 .fig-strong-line,
-.fig-accent-line,
-.fig-ring {
+.fig-accent-line {
   fill: none;
   stroke-width: 1.3;
 }
@@ -1958,8 +1908,7 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
   stroke: rgb(255 255 255 / 38%);
 }
 
-.fig-strong-line,
-.fig-ring {
+.fig-strong-line {
   stroke: rgb(233 237 240 / 80%);
   stroke-width: 1.6;
 }
@@ -2006,6 +1955,18 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
 
 .fig-faded {
   opacity: 0.3;
+}
+
+.sig-0 {
+  fill: var(--signature-0);
+}
+
+.sig-1 {
+  fill: var(--signature-1);
+}
+
+.sig-2 {
+  fill: var(--signature-2);
 }
 
 /* Land of the sketched map, close to the imagery's own colours */

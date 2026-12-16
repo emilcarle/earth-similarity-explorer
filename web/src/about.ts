@@ -1,13 +1,22 @@
 import codebookFigure from "./about/codebook.svg?raw";
-import f1Figure from "./about/f1.svg?raw";
 import searchFigure from "./about/search.svg?raw";
 import systemFigure from "./about/system.svg?raw";
-import { createElement, getElement, initPanelButton } from "./feedback";
+import {
+  createElement,
+  getElement,
+  initPanelButton,
+  toCssColor,
+} from "./feedback";
 import type { LabelSet } from "./release";
-import { ABOUT_CHART_MAX_F1, ABOUT_CHART_TICKS } from "./settings";
+import {
+  ABOUT_CHART_MAX_F1,
+  ABOUT_CHART_TICKS,
+  CLASS_COLORS,
+} from "./settings";
+import { drawSignature } from "./signature";
 import { ABOUT, labelSetNames } from "./text";
 
-/** Build the About panel's pages and let the tabs, buttons and arrow keys turn them. */
+/** Build the About panel's pages and let the arrows, buttons and keys turn them. */
 export function initAbout(labelSets: LabelSet[]): void {
   const panel = getElement("about");
   const aboutButton = getElement<HTMLButtonElement>("about-button");
@@ -17,25 +26,17 @@ export function initAbout(labelSets: LabelSet[]): void {
     buildSourcesPage(labelSets),
   ];
   getElement("about-pages").replaceChildren(...pages);
-  // One tab per page, numbered like slides
-  const tabs = ABOUT.pages.map((name, index) => {
-    const tab = createElement("button", "about-tab");
-    tab.type = "button";
-    tab.setAttribute("role", "tab");
-    tab.append(createElement("span", "mono", `0${index + 1}`), name);
-    tab.addEventListener("click", () => showPage(index));
-    return tab;
+  // The figures colour composed signatures like the map's first signature slots
+  CLASS_COLORS.slice(0, 3).forEach((color, slot) => {
+    panel.style.setProperty(`--signature-${slot}`, toCssColor(color));
   });
-  getElement("about-tabs").replaceChildren(...tabs);
   let currentPage = 0;
   const showPage = (index: number) => {
     currentPage = Math.min(Math.max(index, 0), pages.length - 1);
     pages.forEach((page, pageIndex) => {
       page.hidden = pageIndex !== currentPage;
     });
-    tabs.forEach((tab, tabIndex) => {
-      tab.setAttribute("aria-selected", String(tabIndex === currentPage));
-    });
+    getElement("about-name").textContent = ABOUT.pages[currentPage];
     getElement("about-counter").textContent =
       `${currentPage + 1} / ${pages.length}`;
     getElement<HTMLButtonElement>("about-previous").disabled =
@@ -44,14 +45,11 @@ export function initAbout(labelSets: LabelSet[]): void {
       currentPage === pages.length - 1;
   };
   showPage(0);
-  // The buttons of the header and footer
   onClick("about-previous", () => showPage(currentPage - 1));
   onClick("about-next", () => showPage(currentPage + 1));
   // Closing goes through the toolbar's button, which keeps its pressed state
   onClick("about-close", () => aboutButton.click());
-  getElement("about-backdrop").addEventListener("click", () =>
-    aboutButton.click(),
-  );
+  onClick("about-backdrop", () => aboutButton.click());
   // Arrow keys turn the pages and Escape closes the panel, before the map sees the keys
   document.addEventListener(
     "keydown",
@@ -78,61 +76,83 @@ export function initAbout(labelSets: LabelSet[]): void {
 
 // PAGES
 
-/** Build the page on what the atlas is, why it exists, what it does and its terms. */
+/** Build the page on what the atlas is, why it exists, how it works and its terms. */
 function buildAtlasPage(): HTMLElement {
-  return buildPage(
-    "about-atlas",
-    `
-    <div class="about-lead">
-      <p class="about-headline">${ABOUT.lead}</p>
-      <p>${ABOUT.leadMore}</p>
-    </div>
-    ${buildCard(ABOUT.searchHeading, `<figure class="about-figure">${searchFigure}</figure>`, "about-search")}
-    ${buildCard(ABOUT.whyHeading, buildTable(ABOUT.whyColumns, ABOUT.whyRows, "about-why-table"), "about-why")}
-    ${buildCard(ABOUT.featuresHeading, buildTerms(ABOUT.features, "about-features-list"), "about-features")}
-    ${buildCard(
-      ABOUT.termsHeading,
-      `${buildTerms(ABOUT.terms)}<figure class="about-figure about-f1">${f1Figure}</figure>`,
-      "about-terms",
-    )}`,
-  );
-}
-
-/** Build the page on the system, the codebook, the search and the evaluation. */
-function buildDesignPage(): HTMLElement {
-  const stats = ABOUT.designStats
-    .map(([value, label]) => buildStat(value, label))
-    .join("");
-  const serving = ABOUT.servingSteps
+  const terms = ABOUT.terms
     .map(
       ([name, text]) =>
-        `<li class="about-step"><b class="mono">${name}</b>${text}</li>`,
+        `<div class="about-term"><dt>${name}</dt><dd>${text}</dd></div>`,
+    )
+    .join("");
+  // The words stand on the left, the illustration of its use fills the right
+  const page = buildPage(
+    "about-atlas",
+    `
+    <div class="about-column">
+      <p class="about-description">${ABOUT.description}</p>
+      ${buildSection(ABOUT.whyHeading, buildTable(ABOUT.whyColumns, ABOUT.whyRows, "about-why"))}
+      ${buildSection(ABOUT.termsHeading, `<dl class="about-terms">${terms}</dl>`)}
+    </div>
+    ${buildSection(ABOUT.howHeading, `<figure class="about-figure">${searchFigure}</figure>`, "about-how")}`,
+  );
+  // An illustrative signature, a smooth wave over the 64 dimensions, in the app's own line
+  const signature = drawSignature(
+    Array.from(
+      { length: 64 },
+      (_, dimension) =>
+        Math.sin(dimension / 5) + 0.6 * Math.sin(dimension / 2.2 + 1),
+    ),
+    180,
+    96,
+  );
+  // Place the line inside the figure's signature step
+  signature.setAttribute("x", "10");
+  signature.setAttribute("y", "30");
+  signature.setAttribute("width", "180");
+  signature.setAttribute("height", "96");
+  page.querySelector("#about-signature")?.append(signature);
+  return page;
+}
+
+/** Build the page on the system, its pipeline, and the codebook and evaluation it makes. */
+function buildDesignPage(): HTMLElement {
+  const compressionFacts = ABOUT.compressionStats
+    .map(([value, label]) => buildFact(value, label))
+    .join("");
+  const evaluationFacts = ABOUT.evaluationStats
+    .map(([value, label]) => buildFact(value, label))
+    .join("");
+  const stages = ABOUT.pipelineStages
+    .map(
+      ([name, text], index) =>
+        `<li class="about-stage"><b><span class="mono">${index}</span> ${name}</b>${text}</li>`,
     )
     .join("");
   return buildPage(
     "about-design",
     `
-    <div class="about-lead about-lead-row">
-      <p class="about-headline">${ABOUT.designLead}</p>
-      <div class="about-stats">${stats}</div>
-    </div>
-    ${buildCard(ABOUT.systemHeading, `<figure class="about-figure">${systemFigure}</figure>`, "about-system")}
-    ${buildCard(
+    <p class="about-headline">${ABOUT.designLead}</p>
+    ${buildSection(ABOUT.systemHeading, `<figure class="about-figure">${systemFigure}</figure>`, "about-system")}
+    ${buildSection(
+      ABOUT.pipelineHeading,
+      `<ol class="about-pipeline">${stages}</ol>
+      <p class="about-note">${ABOUT.pipelineNote}</p>`,
+    )}
+    ${buildSection(
       ABOUT.compressionHeading,
-      `<figure class="about-figure">${codebookFigure}</figure>
-      <div class="about-stats">${ABOUT.compressionStats.map(([value, label]) => buildStat(value, label)).join("")}</div>`,
+      `<div class="about-pair">
+        <figure class="about-figure about-codebook">${codebookFigure}</figure>
+        <ul class="about-facts">${compressionFacts}</ul>
+      </div>`,
+      "about-half",
     )}
-    ${buildCard(
-      ABOUT.searchDesignHeading,
-      `<p class="about-formula">${ABOUT.formula}</p>
-      <p class="about-note">${ABOUT.formulaNote}</p>
-      <ol class="about-flow">${serving}</ol>
-      <p class="about-note">${ABOUT.servingNote}</p>`,
-    )}
-    ${buildCard(
+    ${buildSection(
       ABOUT.evaluationHeading,
-      `<ul class="about-facts">${ABOUT.evaluationStats.map(([value, label]) => `<li><b class="about-stat-value">${value}</b>${label}</li>`).join("")}</ul>
-      ${buildF1Chart()}`,
+      `<div class="about-pair">
+        <ul class="about-facts">${evaluationFacts}</ul>
+        ${buildF1Chart()}
+      </div>`,
+      "about-half",
     )}`,
   );
 }
@@ -142,8 +162,8 @@ function buildSourcesPage(labelSets: LabelSet[]): HTMLElement {
   const page = buildPage(
     "about-sources",
     `
-    <div class="about-lead"><p class="about-headline">${ABOUT.sourcesLead}</p></div>
-    ${buildCard("", buildTable(ABOUT.sourcesColumns, ABOUT.sources, "about-sources-table"))}`,
+    <p class="about-headline">${ABOUT.sourcesLead}</p>
+    ${buildTable(ABOUT.sourcesColumns, ABOUT.sources, "about-sources-table")}`,
   );
   // Label sets that share a source, attribution and changes share one row
   const groups = new Map<string, LabelSet[]>();
@@ -177,19 +197,17 @@ function buildSourcesPage(labelSets: LabelSet[]): HTMLElement {
 
 // BUILDING BLOCKS
 
-/** Make one page from its markup, hidden until its tab is picked. */
+/** Make one page from its markup, hidden until it is turned to. */
 function buildPage(id: string, html: string): HTMLElement {
   const page = createElement("article", "about-page");
   page.id = id;
-  page.setAttribute("role", "tabpanel");
   page.innerHTML = html;
   return page;
 }
 
-/** Wrap content in a card under a small heading. */
-function buildCard(heading: string, html: string, className = ""): string {
-  const title = heading ? `<h3 class="mono">${heading}</h3>` : "";
-  return `<section class="about-card ${className}">${title}${html}</section>`;
+/** Put content under a small heading. */
+function buildSection(heading: string, html: string, className = ""): string {
+  return `<section class="about-section ${className}"><h3 class="mono">${heading}</h3>${html}</section>`;
 }
 
 /** Lay out rows of cells under column headings. */
@@ -205,23 +223,9 @@ function buildTable(
   return `<table class="${className}"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
 }
 
-/** List names with their explanations. */
-function buildTerms(
-  terms: readonly (readonly [string, string])[],
-  className = "about-terms-list",
-): string {
-  const entries = terms
-    .map(
-      ([name, text]) =>
-        `<div class="about-term"><dt>${name}</dt><dd>${text}</dd></div>`,
-    )
-    .join("");
-  return `<dl class="${className}">${entries}</dl>`;
-}
-
-/** Show a large number above what it counts. */
-function buildStat(value: string, label: string): string {
-  return `<div class="about-stat"><b class="about-stat-value">${value}</b>${label}</div>`;
+/** Show a number in front of what it counts. */
+function buildFact(value: string, label: string): string {
+  return `<li><b class="about-fact-value">${value}</b>${label}</li>`;
 }
 
 /** Draw the median best F1 of each source dataset as grouped bars, one per kind of selection. */
@@ -266,7 +270,7 @@ function buildF1Chart(): string {
   </div>`;
 }
 
-/** Run an action when a button is clicked. */
+/** Run an action when an element is clicked. */
 function onClick(id: string, action: () => void): void {
   getElement(id).addEventListener("click", action);
 }

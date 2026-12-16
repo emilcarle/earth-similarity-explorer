@@ -177,11 +177,13 @@ export function labelSetNames(names: string[]): string {
 }
 
 export const ABOUT = {
-  pages: ["The atlas", "Design", "Sources"],
-  lead: "The Signature Atlas turns land-cover classes into signatures in an embedding space instead of areas on a map.",
-  leadMore:
-    "Query them for similar pixels, combine them into new land-cover maps, or search for land cover no existing signature captures.",
-  searchHeading: "How a search works",
+  pages: [
+    "What is the Signature Atlas?",
+    "How is the Signature Atlas built?",
+    "Sources",
+  ],
+  description:
+    "The Signature Atlas turns land-cover classes into signatures in an embedding space instead of areas on a map. Query them for similar pixels, combine them into new land-cover maps, or search for land cover no existing signature captures.",
   whyHeading: "Why",
   whyColumns: ["Land-cover products", "The Signature Atlas"],
   whyRows: [
@@ -203,31 +205,12 @@ export const ABOUT = {
       "Shows both the spatial distribution and the relationships between signatures",
     ],
   ],
-  featuresHeading: "What it can do",
-  features: [
-    ["Similarity search", "Click pixels, draw polygons or select signatures."],
-    ["Threshold slider", "Control how strict “similar” is."],
-    ["Blend signatures", "Mix pixels, polygons and signatures."],
-    ["Compose land-cover maps", "Assign every pixel its strongest signature."],
-    [
-      "Inspect pixels",
-      "See a pixel's similarity score and closest signatures.",
-    ],
-    ["Assess quality", "Every signature shows its F1 score."],
-    [
-      "Explore relationships",
-      "Follow the pixels between map and 3D cloud view.",
-    ],
-  ],
+  howHeading: "How it works",
   termsHeading: "Terms",
   terms: [
     [
-      "Embedding",
-      "64 numbers per 10 m pixel that describe its surface through the year (AlphaEarth, 2024).",
-    ],
-    [
       "Signature",
-      "A direction in embedding space. A pixel is similar when it shares what sets the selection apart from the area as a whole.",
+      "A direction in embedding space. It points to what sets the selection apart from the area.",
     ],
     [
       "Similarity score",
@@ -242,38 +225,31 @@ export const ABOUT = {
       "A pixel's probability for its most probable active signature.",
     ],
     [
-      "Cloud view",
-      "The pixels in view in 3D, with similarity as the first axis.",
-    ],
-    [
       "F1",
-      "The harmonic mean of precision and recall against the signature's class in the source dataset. Best F1 is the F1 at the best threshold. 0–1, higher is better.",
+      "The harmonic mean of precision and recall against the signature's class, at its best threshold. 0–1.",
     ],
   ],
   designLead:
     "An offline pipeline and an online system that serves its output.",
-  designStats: [
-    ["€0", "a month, within free tiers"],
-    ["175 M", "pixels at 10 m"],
-    ["73", "signatures from 3 source datasets"],
-    ["~140 KB", "per search"],
+  systemHeading: "System overview",
+  pipelineHeading: "Offline: the DVC pipeline",
+  pipelineStages: [
+    ["Inputs", "Config, boundary, source datasets"],
+    ["Export", "Earth Engine embeddings as int8 tiles"],
+    ["Sampling", "Held-out pixels, rarity-weighted sample"],
+    ["Training", "Sweep of 15 two-stage k-means codebooks"],
+    ["Assignment", "Two codes per pixel"],
+    ["Labels", "Signatures and F1 from source datasets"],
+    ["Evaluation", "Metrics on held-out pixels"],
+    ["Release", "Files the API and page serve"],
   ],
-  systemHeading: "Systems design",
+  pipelineNote:
+    "dvc.lock records the code, parameters and outputs of every stage, so dvc repro only reruns what changed. Tuned variables live in params.yaml, the data in a DVC remote in Google Drive.",
   compressionHeading: "Compression: a two-stage codebook",
   compressionStats: [
     ["11.2 GB → 66 MB", "in memory, −99.42 %"],
     ["6.23 GB → 422 MB", "in storage, −93.23 %"],
   ],
-  searchDesignHeading: "Search: signatures",
-  formula:
-    "w = (S + ατI)<sup>−1</sup> (μ<sub>sel</sub> − μ<sub>area</sub>)<br>score(x) = ŵ · x̂",
-  formulaNote: "Fisher's discriminant beat cosine on 71 of 73 classes.",
-  servingSteps: [
-    ["API", "scores the codes"],
-    ["~140 KB", "one response"],
-    ["GPU", "scores 175 M pixels"],
-  ],
-  servingNote: "Moving the slider costs nothing.",
   evaluationHeading: "Evaluation",
   evaluationStats: [
     ["93.6 %", "variance explained by the codebook"],
