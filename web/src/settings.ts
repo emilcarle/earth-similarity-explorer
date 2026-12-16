@@ -226,3 +226,6 @@ export const SMALL_SCREEN_WIDTH_PX = 900;
 export const TOAST_DURATION_MS = 5000;
 export const MARQUEE_SPEED_PX_S = 40;
 export const MARQUEE_PAUSE_S = 1.2;
+
+export const ABOUT_CHART_MAX_F1 = 0.6;
+export const ABOUT_CHART_TICKS = [0, 0.2, 0.4, 0.6];

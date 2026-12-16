@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="about-svg" viewBox="0 0 340 80" role="img" aria-label="Precision, recall and F1 from the lit pixels and the class's pixels">
+  <defs>
+    <clipPath id="f1-lit"><circle cx="38" cy="40" r="34"/></clipPath>
+  </defs>
+  <circle class="fig-accent" cx="80" cy="40" r="34" clip-path="url(#f1-lit)" opacity=".45"/>
+  <circle class="fig-accent-line" cx="38" cy="40" r="34"/>
+  <circle class="fig-line" cx="80" cy="40" r="34"/>
+  <text class="fig-small fig-accent-text" x="22" y="44" text-anchor="middle">lit</text>
+  <text class="fig-small" x="98" y="44" text-anchor="middle">class</text>
+  <text class="fig-formula" x="138" y="22">precision = overlap ÷ lit</text>
+  <text class="fig-formula" x="138" y="44">recall = overlap ÷ class</text>
+  <text class="fig-formula fig-accent-text" x="138" y="66">F1 = 2·P·R ÷ (P + R)</text>
+</svg>

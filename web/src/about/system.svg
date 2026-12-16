@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="about-svg" viewBox="0 0 1290 208" role="img" aria-label="System overview, from the offline pipeline to the browser">
+  <defs>
+    <marker id="system-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="fig-text-fill" d="M0 0L10 5L0 10z"/></marker>
+    <marker id="system-arrow-accent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="fig-accent" d="M0 0L10 5L0 10z"/></marker>
+  </defs>
+
+  <!-- Offline lane with the pipeline's stages in DVC -->
+  <text class="fig-mono" x="0" y="10">Offline · local, DVC</text>
+  <rect class="fig-box" x="0" y="20" width="130" height="44" rx="4"/>
+  <text class="fig-title" x="12" y="38">Earth Engine</text>
+  <text class="fig-small" x="12" y="54">AlphaEarth embeddings</text>
+  <g>
+    <rect class="fig-box fig-box-accent" x="150" y="20" width="108" height="44" rx="4"/>
+    <rect class="fig-box fig-box-accent" x="274" y="20" width="108" height="44" rx="4"/>
+    <rect class="fig-box fig-box-accent" x="398" y="20" width="108" height="44" rx="4"/>
+    <rect class="fig-box fig-box-accent" x="522" y="20" width="108" height="44" rx="4"/>
+    <rect class="fig-box fig-box-accent" x="646" y="20" width="108" height="44" rx="4"/>
+    <rect class="fig-box fig-box-accent" x="770" y="20" width="108" height="44" rx="4"/>
+    <rect class="fig-box fig-box-accent" x="894" y="20" width="108" height="44" rx="4"/>
+  </g>
+  <g class="fig-title">
+    <text x="160" y="38">export</text>
+    <text x="284" y="38">sampling</text>
+    <text x="408" y="38">training</text>
+    <text x="532" y="38">assignment</text>
+    <text x="656" y="38">labels</text>
+    <text x="780" y="38">evaluation</text>
+    <text x="904" y="38">release</text>
+  </g>
+  <g class="fig-small">
+    <text x="160" y="54">int8 tiles</text>
+    <text x="284" y="54">rarity weights</text>
+    <text x="408" y="54">codebook sweep</text>
+    <text x="532" y="54">2 codes per pixel</text>
+    <text x="656" y="54">signatures</text>
+    <text x="780" y="54">metrics</text>
+    <text x="904" y="54">release files</text>
+  </g>
+  <path class="fig-line" d="M130 42h18" marker-end="url(#system-arrow)"/>
+  <path class="fig-line" d="M258 42h14" marker-end="url(#system-arrow)"/>
+  <path class="fig-line" d="M382 42h14" marker-end="url(#system-arrow)"/>
+  <path class="fig-line" d="M506 42h14" marker-end="url(#system-arrow)"/>
+  <path class="fig-line" d="M630 42h14" marker-end="url(#system-arrow)"/>
+  <path class="fig-line" d="M754 42h14" marker-end="url(#system-arrow)"/>
+  <path class="fig-line" d="M878 42h14" marker-end="url(#system-arrow)"/>
+  <path class="fig-accent-line" d="M1002 42H1190V94" marker-end="url(#system-arrow-accent)"/>
+  <text class="fig-small fig-accent-text" x="1016" y="34">publish.sh, by hand</text>
+
+  <!-- Online lane, from the release files to the browser -->
+  <text class="fig-mono" x="0" y="84">Online · AWS, GitHub Pages</text>
+  <rect class="fig-box" x="0" y="92" width="230" height="24" rx="4"/>
+  <text class="fig-small" x="12" y="108">GitHub Pages · the page</text>
+  <rect class="fig-box" x="0" y="122" width="230" height="24" rx="4"/>
+  <text class="fig-small" x="12" y="138">EOX · Sentinel-2 imagery</text>
+  <rect class="fig-box fig-box-accent" x="290" y="96" width="230" height="44" rx="4"/>
+  <text class="fig-title" x="302" y="114">Browser · deck.gl</text>
+  <text class="fig-small" x="302" y="130">the GPU renders every pixel</text>
+  <rect class="fig-box" x="570" y="96" width="200" height="44" rx="4"/>
+  <text class="fig-title" x="582" y="114">CloudFront</text>
+  <text class="fig-small" x="582" y="130">HTTPS and cache</text>
+  <rect class="fig-box fig-box-accent" x="820" y="96" width="220" height="44" rx="4"/>
+  <text class="fig-title" x="832" y="114">Lambda · FastAPI</text>
+  <text class="fig-small" x="832" y="130">scores the codes</text>
+  <rect class="fig-box" x="1090" y="96" width="200" height="44" rx="4"/>
+  <text class="fig-title" x="1102" y="114">S3</text>
+  <text class="fig-small" x="1102" y="130">release files</text>
+  <path class="fig-line" d="M230 104H260V112H288" marker-end="url(#system-arrow)"/>
+  <path class="fig-line" d="M230 134H260V126H288" marker-end="url(#system-arrow)"/>
+  <path class="fig-line" d="M570 118H522" marker-end="url(#system-arrow)"/>
+  <path class="fig-line" d="M772 118H818" marker-start="url(#system-arrow)" marker-end="url(#system-arrow)"/>
+  <path class="fig-line" d="M1090 118H1042" marker-end="url(#system-arrow)"/>
+  <path class="fig-line" d="M1190 140V154H670V142" marker-end="url(#system-arrow)"/>
+  <text class="fig-small" x="1080" y="150">code tiles</text>
+
+  <!-- Automation and guardrails -->
+  <rect class="fig-box fig-dashed" x="0" y="166" width="790" height="40" rx="4"/>
+  <text class="fig-title" x="12" y="182">GitHub Actions</text>
+  <text class="fig-small" x="12" y="198">CI on every pull request: checks, tests, fixture pipeline · deploy on merge to main: SAM → Lambda, build → Pages</text>
+  <path class="fig-line fig-dashed" d="M790 186H870V142" marker-end="url(#system-arrow)"/>
+  <text class="fig-small" x="800" y="180">deploy</text>
+  <rect class="fig-box fig-dashed" x="1090" y="166" width="200" height="40" rx="4"/>
+  <text class="fig-title" x="1102" y="182">Alarm and kill switch</text>
+  <text class="fig-small" x="1102" y="198">stop the API on a surge</text>
+  <path class="fig-line fig-dashed" d="M1090 186H990V142" marker-end="url(#system-arrow)"/>
+</svg>

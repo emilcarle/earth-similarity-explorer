@@ -52,15 +52,9 @@ export const TEXT = {
   unavailableBody:
     "The atlas can't be reached. It may be paused after unusual traffic, so please try again later.",
   aboutHeading: "About the Signature Atlas",
-  aboutBody: [
-    "Every 10 m pixel of Upper Bavaria carries 64 numbers that describe its surface through the year, from Google's AlphaEarth satellite embeddings of 2024. Click pixels, draw polygons, or add signatures from the Signature Atlas, and the map highlights similar places.",
-    "A place is similar when it shares what sets your selection apart from Upper Bavaria as a whole. A difference counts more the less the area varies in it, so a trait that few places have weighs more than one that most places share. Pixels, polygons and signatures weigh the same in the search, and so does each part of a kind. The Search signature panel shows the search's signature, the direction in the 64 numbers that it ranks by, and the weight of each part.",
-    "The slider sets the similarity threshold on a linear scale from 100 % (the area's most similar pixel) to 0 % (its least similar). Marks above it point out where the highlight best matches an active signature, measured against the map it was derived from, with its F1 score there (1 for a perfect match). A signature in your search always has its mark, however poorly the highlight matches it.",
-    "The overlays colour the map and the cloud alike: true colour, desaturated imagery, a similarity heatmap, each pixel's most probable signature among the active signatures, and how probable that signature is (its association). Click the title to open the Signature Atlas, where every signature comes from a dataset and can be activated. Inspect a pixel to see the signatures it most likely belongs to.",
-    "The Cloud places the pixels in view in three dimensions. With a selection, the first axis is each pixel's similarity, from 100 % on the left to 0 % on the right like the slider, and a plane marks the slider's threshold. The other axes are the directions in which the pixels differ most apart from their similarity (a principal component analysis), and without a selection all three are. Points close together in the cloud are often similar, but not always, since three directions keep only part of the 64 numbers.",
-  ],
-  aboutSources:
-    'Imagery <a href="https://cloudless.eox.at">EOxCloudless</a> by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2024). Embeddings from the AlphaEarth Foundations Satellite Embedding dataset, produced by Google and Google DeepMind, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, compressed into a codebook. Boundary © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors.',
+  aboutClose: "Close",
+  aboutPrevious: "Previous page",
+  aboutNext: "Next page",
   tooltipNothingSelected: "Similarity: nothing selected",
   tooltipCells: "Clicked pixels",
   tooltipNoSignatures: "No active signature",
@@ -177,14 +171,142 @@ export function answered(what: string, status: number): string {
   return `${what} answered ${status}`;
 }
 
-export function labelSources(
-  names: string[],
-  producer: string,
-  attribution: string,
-  changes: string,
-): [string, string] {
-  return [
-    `${names.join(" and ")} signatures derived from `,
-    ` by ${producer}. ${attribution.replace(/\.$/, "")}. Changes: ${changes}.`,
-  ];
+/** Join the names of label sets that share a source into one data cell's prefix. */
+export function labelSetNames(names: string[]): string {
+  return `${names.join(" and ")} signatures, from `;
 }
+
+export const ABOUT = {
+  pages: ["The atlas", "Design", "Sources"],
+  lead: "The Signature Atlas turns land-cover classes into signatures in an embedding space instead of areas on a map.",
+  leadMore:
+    "Query them for similar pixels, combine them into new land-cover maps, or search for land cover no existing signature captures.",
+  searchHeading: "How a search works",
+  whyHeading: "Why",
+  whyColumns: ["Land-cover products", "The Signature Atlas"],
+  whyRows: [
+    [
+      "A class is defined by <b>where it is</b>",
+      "A signature is defined by <b>what characterizes it</b>",
+    ],
+    [
+      "Each product holds one fixed set of classes",
+      "Signatures from every source dataset exist together and can be combined freely",
+    ],
+    [
+      "Most products give each pixel exactly one class",
+      "Every pixel has a probability for every signature",
+    ],
+    ["Class boundaries are fixed", "The user sets the boundary on-the-fly"],
+    [
+      "Shows the spatial distribution of classes",
+      "Shows both the spatial distribution and the relationships between signatures",
+    ],
+  ],
+  featuresHeading: "What it can do",
+  features: [
+    ["Similarity search", "Click pixels, draw polygons or select signatures."],
+    ["Threshold slider", "Control how strict “similar” is."],
+    ["Blend signatures", "Mix pixels, polygons and signatures."],
+    ["Compose land-cover maps", "Assign every pixel its strongest signature."],
+    [
+      "Inspect pixels",
+      "See a pixel's similarity score and closest signatures.",
+    ],
+    ["Assess quality", "Every signature shows its F1 score."],
+    [
+      "Explore relationships",
+      "Follow the pixels between map and 3D cloud view.",
+    ],
+  ],
+  termsHeading: "Terms",
+  terms: [
+    [
+      "Embedding",
+      "64 numbers per 10 m pixel that describe its surface through the year (AlphaEarth, 2024).",
+    ],
+    [
+      "Signature",
+      "A direction in embedding space. A pixel is similar when it shares what sets the selection apart from the area as a whole.",
+    ],
+    [
+      "Similarity score",
+      "A pixel's position along the signature, from 100 % (most similar) to 0 % (least similar).",
+    ],
+    [
+      "Threshold",
+      "The slider's similarity score. Every pixel above it lights up.",
+    ],
+    [
+      "Association",
+      "A pixel's probability for its most probable active signature.",
+    ],
+    [
+      "Cloud view",
+      "The pixels in view in 3D, with similarity as the first axis.",
+    ],
+    [
+      "F1",
+      "The harmonic mean of precision and recall against the signature's class in the source dataset. Best F1 is the F1 at the best threshold. 0–1, higher is better.",
+    ],
+  ],
+  designLead:
+    "An offline pipeline and an online system that serves its output.",
+  designStats: [
+    ["€0", "a month, within free tiers"],
+    ["175 M", "pixels at 10 m"],
+    ["73", "signatures from 3 source datasets"],
+    ["~140 KB", "per search"],
+  ],
+  systemHeading: "Systems design",
+  compressionHeading: "Compression: a two-stage codebook",
+  compressionStats: [
+    ["11.2 GB → 66 MB", "in memory, −99.42 %"],
+    ["6.23 GB → 422 MB", "in storage, −93.23 %"],
+  ],
+  searchDesignHeading: "Search: signatures",
+  formula:
+    "w = (S + ατI)<sup>−1</sup> (μ<sub>sel</sub> − μ<sub>area</sub>)<br>score(x) = ŵ · x̂",
+  formulaNote: "Fisher's discriminant beat cosine on 71 of 73 classes.",
+  servingSteps: [
+    ["API", "scores the codes"],
+    ["~140 KB", "one response"],
+    ["GPU", "scores 175 M pixels"],
+  ],
+  servingNote: "Moving the slider costs nothing.",
+  evaluationHeading: "Evaluation",
+  evaluationStats: [
+    ["93.6 %", "variance explained by the codebook"],
+    ["96–98 %", "of the raw search's F1 reached"],
+  ],
+  chartHeading: "Median best F1",
+  chartSeries: ["Class signature", "Polygon", "Single pixel"],
+  chartRows: [
+    ["LBM-DE", [0.514, 0.311, 0.245]],
+    ["CORINE", [0.493, 0.32, 0.275]],
+    ["Crop types", [0.355, 0.188, 0.148]],
+  ] as [string, number[]][],
+  sourcesLead:
+    'The code is released under the <a href="https://github.com/emilcarle/signature-atlas/blob/main/LICENSE">MIT License</a>. The data comes from third parties and keeps their licenses.',
+  sourcesColumns: ["Data", "License", "Attribution", "Changes"],
+  sources: [
+    [
+      "AlphaEarth Foundations Satellite Embedding, 2024, read through Earth Engine",
+      '<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>',
+      "The AlphaEarth Foundations Satellite Embedding dataset is produced by Google and Google DeepMind.",
+      "Compressed into a codebook",
+    ],
+    [
+      '<a href="https://cloudless.eox.at">EOxCloudless</a> Sentinel-2 cloudless 2024, EOX\'s tile service',
+      '<a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>, <a href="https://cloudless.eox.at/license-non-commercial">noncommercial use</a>',
+      'EOxCloudless <a href="https://cloudless.eox.at">https://cloudless.eox.at</a> by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2024)',
+      "None",
+    ],
+    [
+      "OpenStreetMap administrative boundaries",
+      '<a href="https://opendatacommons.org/licenses/odbl/1-0/">ODbL 1.0</a>',
+      '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+      "None",
+    ],
+  ],
+} as const;

@@ -6,6 +6,7 @@ import "@fontsource/jetbrains-mono/500.css";
 import "@fontsource/jetbrains-mono/600.css";
 import "@fontsource/space-grotesk/600.css";
 import "./style.css";
+import { initAbout } from "./about";
 import { wakeApi } from "./api";
 import {
   type App,
@@ -30,7 +31,6 @@ import { createClassTexture, createScoreTexture } from "./codes";
 import {
   fillText,
   getElement,
-  initAbout,
   initPressFeedback,
   showLoading,
   showSmallScreenNote,

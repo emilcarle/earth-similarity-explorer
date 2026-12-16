@@ -19,7 +19,7 @@ Live webpage: <https://emilcarle.github.io/signature-atlas/>
 
 ## Motivation
 
-Land-cover products answer the question "what is here?" in a pre-defined spatial, temporal, and taxonomical scope. They are, by definition, inflexible. Varying spatial and temporal scopes makes it difficult to combine products and fixed taxonomies makes identifying new classes gated behind data collection and model training. The Signature Atlas solves both of those issues by describing classes by **what characterizes them** instead of **where they are**. All source datasets are unified in a single 10x10m grid, embedding space and annual release, elimating mismatches between datasets. Signatures from different source datasets can be combined freely and the user can create entirely new ones, removing restrictions related to fixed taxonomies.
+Land-cover products answer the question "what is here?" in a pre-defined spatial, temporal, and taxonomical scope. They are, by definition, inflexible. Varying spatial and temporal scopes makes it difficult to combine products and fixed taxonomies makes identifying new classes gated behind training data collection and model training. The Signature Atlas solves both of those issues by describing classes by **what characterizes them** instead of **where they are**. All source datasets are unified in a single 10x10m grid, embedding space and annual release, elimating mismatches between datasets. Flexibility is at the core of the Signature Atlas: land-cover maps can be generated from any set of signatures or input pixels and polygons - using any similarity threshold.
 
 The availability of global standardized embedding datasets challenges us to reimagine how land-cover classification can be stored, shared and communicated. The Signature Atlas brings the embedding space to the user in an easily queryable form, enabling non-technical persons to explore the similarity space that otherwise would only be accessible to remote-sensing specialists.
 
@@ -264,7 +264,7 @@ The median F1 is **0.19–0.32** for a polygon and **0.15–0.28** for a single 
 | Cloud | AWS Lambda (container image, arm64, Lambda Web Adapter), S3, CloudFront, ECR, CloudWatch, SNS, AWS SAM; GitHub Pages |
 | Quality | uv, ruff, ty, pytest, pre-commit, Biome, Vitest (browser mode, Playwright), GitHub Actions |
 
-## Repository layout
+## Repository
 
 ```text
 src/earth_similarity_explorer/
@@ -281,7 +281,7 @@ dvc.yaml, params.yaml   pipeline definition and tuned parameters
 Dockerfile           the API's container image
 ```
 
-## Running it
+## How to run it
 
 Locally, anyone can run the checks, the tests and the whole pipeline on the small fixture area. The page itself needs a release of Upper Bavaria (or another region) which requires exporting via Google Earth Engine in addition to a set of source datasets.
 

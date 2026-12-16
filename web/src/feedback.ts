@@ -1,13 +1,12 @@
 import type { CloudLabel } from "./cloudView";
 import type { MapLabel } from "./map";
-import type { LabelSet } from "./release";
 import {
   MARQUEE_PAUSE_S,
   MARQUEE_SPEED_PX_S,
   type Rgb,
   TOAST_DURATION_MS,
 } from "./settings";
-import { labelSources, TEXT } from "./text";
+import { TEXT } from "./text";
 
 export function getElement<T extends HTMLElement>(id: string): T {
   const element = document.getElementById(id);
@@ -284,33 +283,4 @@ export function showSmallScreenNote(): void {
 
 export function showUnavailableNote(): void {
   getElement<HTMLDialogElement>("unavailable").showModal();
-}
-
-export function initAbout(labelSets: LabelSet[]): void {
-  getElement("about-body").replaceChildren(
-    ...TEXT.aboutBody.map((paragraph) => createElement("p", "", paragraph)),
-  );
-  const groups = new Map<string, LabelSet[]>();
-  for (const set of labelSets) {
-    const key = `${set.attribution} ${set.changes}`;
-    groups.set(key, [...(groups.get(key) ?? []), set]);
-  }
-  const panel = getElement("about");
-  panel.append(
-    ...[...groups.values()].map((sets) => {
-      const [first] = sets;
-      const [before, after] = labelSources(
-        sets.map((set) => set.name),
-        first.producer,
-        first.attribution,
-        first.changes,
-      );
-      const link = createElement("a", "", first.source);
-      link.href = first.url;
-      const entry = createElement("p", "sources");
-      entry.append(before, link, after);
-      return entry;
-    }),
-  );
-  initPanelButton(getElement<HTMLButtonElement>("about-button"), panel);
 }

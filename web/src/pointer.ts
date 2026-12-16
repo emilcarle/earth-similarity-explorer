@@ -121,7 +121,7 @@ function isInScrollingBox(element: Element): boolean {
 
 export function initPointer(app: App): void {
   const canvas = () => app.scene.deck.getCanvas();
-  // A wheel over a panel zooms the scene, unless the panel scrolls or a note is open
+  // A wheel over a panel zooms the scene, unless the panel scrolls or a note or About is open
   window.addEventListener(
     "wheel",
     (event) => {
@@ -131,7 +131,7 @@ export function initPointer(app: App): void {
         !scene ||
         !(target instanceof Element) ||
         target === scene ||
-        target.closest("dialog") ||
+        target.closest("dialog, #about, #about-backdrop") ||
         isInScrollingBox(target)
       ) {
         return;

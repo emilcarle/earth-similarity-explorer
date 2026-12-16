@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="about-svg" viewBox="0 0 420 124" role="img" aria-label="A pixel approximated by a stage-1 mean and a stage-2 code, stored in one PNG pixel">
+  <defs>
+    <marker id="codebook-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path class="fig-accent" d="M0 0L10 5L0 10z"/></marker>
+    <marker id="codebook-arrow-dim" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path class="fig-text-fill" d="M0 0L10 5L0 10z"/></marker>
+  </defs>
+  <path class="fig-line" d="M10 114h170M10 114V10"/>
+  <path class="fig-strong-line" d="M10 114L118 46" marker-end="url(#codebook-arrow-dim)"/>
+  <path class="fig-accent-line" d="M120 45L152 22" marker-end="url(#codebook-arrow)"/>
+  <circle class="fig-point-strong" cx="158" cy="20" r="3.5"/>
+  <text class="fig-small" x="150" y="14" text-anchor="end">embedding</text>
+  <text class="fig-small" x="70" y="94">stage-1 mean</text>
+  <text class="fig-mono" x="70" y="107">K₁ = 65,535</text>
+  <text class="fig-small fig-accent-text" x="134" y="58">+ stage-2 code</text>
+  <text class="fig-mono" x="134" y="72">K₂ = 256</text>
+  <text class="fig-mono" x="254" y="10">One PNG pixel</text>
+  <g class="fig-mono">
+    <rect class="fig-box fig-box-accent" x="254" y="20" width="40" height="34" rx="3"/>
+    <rect class="fig-box fig-box-accent" x="296" y="20" width="40" height="34" rx="3"/>
+    <rect class="fig-box fig-box-accent" x="338" y="20" width="40" height="34" rx="3"/>
+    <rect class="fig-box" x="380" y="20" width="40" height="34" rx="3"/>
+    <text x="274" y="41" text-anchor="middle">R</text>
+    <text x="316" y="41" text-anchor="middle">G</text>
+    <text x="358" y="41" text-anchor="middle">B</text>
+    <text x="400" y="41" text-anchor="middle">A</text>
+  </g>
+  <path class="fig-line" d="M256 62v4h120v-4M382 62v4h36v-4"/>
+  <text class="fig-small" x="316" y="82" text-anchor="middle">two codes</text>
+  <text class="fig-mono" x="316" y="98" text-anchor="middle">16 + 8 bits</text>
+  <text class="fig-small" x="400" y="82" text-anchor="middle">inverse</text>
+  <text class="fig-small" x="400" y="98" text-anchor="middle">length</text>
+</svg>
