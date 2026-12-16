@@ -5,6 +5,7 @@ import {
   MARQUEE_SPEED_PX_S,
   type Rgb,
   TOAST_DURATION_MS,
+  UI_MIN_SCALE,
   UI_REFERENCE_HEIGHT_PX,
   UI_REFERENCE_WIDTH_PX,
 } from "./settings";
@@ -15,9 +16,12 @@ let uiScale = 1;
 /** Scale the interface with the window, so it covers the same share of any screen. */
 export function initUiScale(): void {
   const apply = () => {
-    uiScale = Math.min(
-      window.innerWidth / UI_REFERENCE_WIDTH_PX,
-      window.innerHeight / UI_REFERENCE_HEIGHT_PX,
+    uiScale = Math.max(
+      UI_MIN_SCALE,
+      Math.min(
+        window.innerWidth / UI_REFERENCE_WIDTH_PX,
+        window.innerHeight / UI_REFERENCE_HEIGHT_PX,
+      ),
     );
     document.documentElement.style.setProperty("--ui-scale", String(uiScale));
   };

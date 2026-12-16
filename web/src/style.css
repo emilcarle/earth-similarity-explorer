@@ -21,7 +21,7 @@
   --panel-height: calc(var(--icon-size) + 10px);
   --dock-height: var(--bar-height);
   --dock-bottom: var(--edge);
-  --dock-width: calc(100% - 2 * var(--edge));
+  --dock-width: calc(0.8 * (100% - 2 * var(--edge)));
   --ui-scale: 1;
   --icon-size: 44px;
   --thumb: 16px;
@@ -1454,8 +1454,8 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
   z-index: 5;
   top: calc(var(--edge) + var(--panel-height) + var(--gap));
   bottom: calc(var(--dock-bottom) + var(--dock-height) + var(--gap));
-  left: calc(50% - var(--dock-width) / 2);
-  width: var(--dock-width);
+  right: var(--edge);
+  left: var(--edge);
   display: flex;
   flex-direction: column;
   background: rgb(9 12 17 / 82%);
@@ -1822,6 +1822,15 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
 
 .about-result + .about-result {
   margin-top: 14px;
+}
+
+/* Page 2's figures keep their reference height when a wide window widens the columns */
+.about-result .about-svg {
+  max-height: 145px;
+}
+
+#about-design .group-release .about-svg {
+  max-height: 430px;
 }
 
 .about-result > h4 {
