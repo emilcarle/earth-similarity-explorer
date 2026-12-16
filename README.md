@@ -19,7 +19,7 @@ Live webpage: <https://emilcarle.github.io/signature-atlas/>
 
 ## Motivation
 
-Land-cover products answer the question "what is here?" in a pre-defined spatial, temporal, and taxonomical scope. They are, by definition, inflexible. Varying spatial and temporal scopes makes it difficult to combine products and fixed taxonomies makes identifying new classes gated behind training data collection and model training. The Signature Atlas solves both of those issues by describing classes by **what characterizes them** instead of **where they are**. All source datasets are unified in a single 10x10m grid, embedding space and annual release, elimating mismatches between datasets. Flexibility is at the core of the Signature Atlas: land-cover maps can be generated from any set of signatures or input pixels and polygons - using any similarity threshold.
+Land-cover products answer the question "what is here?" in a pre-defined spatial, temporal, and taxonomical scope. They are, by definition, inflexible. Varying spatial and temporal scopes makes it difficult to combine products and fixed taxonomies makes identifying new classes gated behind training data collection and model training. The Signature Atlas solves both of those issues by describing classes by **what characterizes them** instead of **where they are**. All source datasets are unified in a single 10x10m grid, embedding space and annual release, elimating mismatches between datasets. Flexibility is at the core of the Signature Atlas: land-cover maps can be generated from any set of signatures or costum pixels and polygons - using any similarity threshold.
 
 The availability of global standardized embedding datasets challenges us to reimagine how land-cover classification can be stored, shared and communicated. The Signature Atlas brings the embedding space to the user in an easily queryable form, enabling non-technical persons to explore the similarity space that otherwise would only be accessible to remote-sensing specialists.
 
@@ -33,7 +33,7 @@ The availability of global standardized embedding datasets challenges us to reim
 
 ## Systems design
 
-The system consists of an offline pipeline and an online system that serves its output. Offline, a DVC pipeline runs locally and produces release files, which publish.sh uploads to AWS S3. Online, GitHub Pages hosts the page, CloudFront delivers the release files, the API (FastAPI on AWS Lambda) calculates the scores, and the browser's GPU renders the visuals. GitHub Actions is responsible for testing, a fixture pipeline, and deployment.
+The repository consists of an offline pipeline and an online system that serves its output. Offline, a DVC pipeline runs locally and produces release files, which publish.sh uploads to AWS S3. Online, GitHub Pages hosts the page, CloudFront delivers the release files, the API (FastAPI on AWS Lambda) calculates the scores, and the browser's GPU renders the visuals. GitHub Actions is responsible for testing, a fixture pipeline, and deployment.
 
 ```mermaid
 flowchart LR
@@ -85,7 +85,7 @@ The project runs as a staged DVC pipeline (`export → sampling → training →
 
 ### Compression: a two-stage codebook
 
-The raw AlphaEarth embeddings are too large to be hostable and instantly queryable at scale, especially within free-tier limits. This project trains a k-means two-stage codebook to describe the embeddings with residual vector quantization. The codebook represents Upper Bavaria with 66 MB in memory and 422 MB in storage instead of 11.2 GB in memory and 6.23 GB in storage: a **compression of 99.42 % in memory and 93.23 % in storage**.
+The raw embeddings are too large to be hostable and instantly queryable at scale - especially within free-tier limits. This project trains a k-means two-stage codebook to describe the embeddings using residual vector quantization. The codebook represents Upper Bavaria with 66 MB in memory and 422 MB in storage instead of 11.2 GB in memory and 6.23 GB in storage: a **compression of 99.42 % in memory and 93.23 % in storage**.
 
 | Code | Description | Winning K |
 | --- | --- | --- |
@@ -112,7 +112,7 @@ A training sweep compares models with different K₁ and K₂ splits and trainin
 
 ### Search: signatures
 
-A search ranks pixels by a **signature**, a direction in embedding space computed from the selection and the area. A pixel is similar when it shares what sets the selection apart from the area as a whole. Calculated with Fisher's linear discriminant:
+A search ranks pixels by a **signature**, a direction in embedding space computed from the selection and the area. A pixel is similar when it shares what sets the selection apart from the area as a whole. It is calculated with Fisher's linear discriminant:
 
 ```math
 w = \left(S + \alpha\,\tau\,I\right)^{-1}\left(\mu_{\text{sel}} - \mu_{\text{area}}\right),
@@ -147,7 +147,7 @@ Pixel-level signature probabilities, P(signature | score), are fitted by the pip
 
 ### Operations and deployment
 
-The project has a fully integrated CI/CD pipeline run by GitHub Actions on merge into `main` (squash required). The CI pipeline runs the Python and TypeScript test suites (pytest, Vitest), ty, ruff and Biome in addition to a full pipeline run on a small fixture area (the municipality of Schlehdorf, 25 km²) stored in the repository. The fixture run is evaluated on its performance. The CD pipeline rebuilds and redeploys the API with AWS SAM if relevant files have changed.
+The project has a fully integrated CI/CD pipeline run by GitHub Actions on merge into `main` (squash required). The CI pipeline runs the Python and TypeScript test suites (pytest, Vitest), ty, ruff and Biome in addition to a full pipeline run on a small fixture area (the municipality of Schlehdorf, 25 km²) stored in the repository. The fixture run is evaluated on its performance. The CD pipeline rebuilds and redeploys the API with AWS SAM and the GitHub Page if relevant files have changed.
 
 `dvc.lock` records the code, parameters and outputs of every stage so that `dvc repro` only reruns what changed. Tuned variables are stored in `params.yaml`.
 
@@ -232,7 +232,7 @@ Signatures of classes that cover large areas and are physically distinct score h
 | LBM-DE 2024 CORINE classes | 0.320 | 0.275 |
 | Thünen crop types 2024 | 0.188 | 0.148 |
 
-The median F1 is **0.19–0.32** for a polygon and **0.15–0.28** for a single pixel, against 0.36–0.51 for a class signature. Polygons perform better than pixels because their custom signature carries less noise.
+The median F1 is **0.19–0.32** for a polygon and **0.15–0.28** for a single pixel, against 0.36–0.51 for a class signature. Polygons perform better than pixels because their custom signature carries less noise. The F1 values are expectedly low - single selections carry a lot of noise and information that is not captured by the class as a whole.
 
 ## Limitations
 
