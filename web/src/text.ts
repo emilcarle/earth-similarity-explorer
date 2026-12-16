@@ -184,28 +184,28 @@ export const ABOUT = {
   ],
   description:
     "The Signature Atlas turns land-cover classes into signatures in an embedding space instead of areas on a map. Query them for similar pixels, combine them into new land-cover maps, or search for land cover no existing signature captures.",
-  whyHeading: "Why",
-  whyColumns: ["Land-cover products", "The Signature Atlas"],
+  whyColumns: ["The Signature Atlas", "Land-cover products"],
   whyRows: [
     [
-      "A class is defined by <b>where it is</b>",
       "A signature is defined by <b>what characterizes it</b>",
+      "A class is defined by <b>where it is</b>",
     ],
     [
-      "Each product holds one fixed set of classes",
       "Signatures from every source dataset exist together and can be combined freely",
+      "Each product holds one fixed set of classes",
     ],
     [
-      "Most products give each pixel exactly one class",
       "Every pixel has a probability for every signature",
+      "Most products give each pixel exactly one class",
     ],
-    ["Class boundaries are fixed", "The user sets the boundary on-the-fly"],
+    ["The user sets the boundary on-the-fly", "Class boundaries are fixed"],
     [
-      "Shows the spatial distribution of classes",
       "Shows both the spatial distribution and the relationships between signatures",
+      "Shows the spatial distribution of classes",
     ],
   ],
-  howHeading: "How it works",
+  searchHeading: "How a search works",
+  functionsHeading: "Beyond a search",
   termsHeading: "Terms",
   terms: [
     [
@@ -218,7 +218,7 @@ export const ABOUT = {
     ],
     [
       "Threshold",
-      "The slider's similarity score. Every pixel above it lights up.",
+      "The slider's similarity score. Every pixel above it lights up. A marker above the slider shows the threshold where the highlight best matches an active signature, with the F1 it reaches there.",
     ],
     [
       "Association",
@@ -226,25 +226,26 @@ export const ABOUT = {
     ],
     [
       "F1",
-      "The harmonic mean of precision and recall against the signature's class, at its best threshold. 0–1.",
+      "Always the best F1. It is the harmonic mean of precision and recall against the signature's class in the source dataset, at the threshold where the signature performs best. 0–1, higher is better.",
     ],
   ],
   designLead:
     "An offline pipeline and an online system that serves its output.",
-  systemHeading: "System overview",
-  pipelineHeading: "Offline: the DVC pipeline",
+  pipelineHeading: "Offline · the DVC pipeline",
   pipelineStages: [
-    ["Inputs", "Config, boundary, source datasets"],
-    ["Export", "Earth Engine embeddings as int8 tiles"],
-    ["Sampling", "Held-out pixels, rarity-weighted sample"],
-    ["Training", "Sweep of 15 two-stage k-means codebooks"],
-    ["Assignment", "Two codes per pixel"],
-    ["Labels", "Signatures and F1 from source datasets"],
-    ["Evaluation", "Metrics on held-out pixels"],
-    ["Release", "Files the API and page serve"],
+    ["Inputs", "Config, boundary, source datasets", ""],
+    ["Export", "Earth Engine embeddings as int8 tiles", ""],
+    ["Sampling", "Held-out pixels, rarity-weighted sample", ""],
+    ["Training", "Sweep of 15 two-stage k-means codebooks", "codebook"],
+    ["Assignment", "Two codes per pixel", "codebook"],
+    ["Labels", "Signatures and their F1 from source datasets", "labels"],
+    ["Evaluation", "Metrics on held-out pixels", "evaluation"],
+    ["Release", "Files the API and the page serve", "release"],
   ],
   pipelineNote:
     "dvc.lock records the code, parameters and outputs of every stage, so dvc repro only reruns what changed. Tuned variables live in params.yaml, the data in a DVC remote in Google Drive.",
+  resultsHeading: "What the pipeline produces",
+  servingHeading: "Online · serving the release",
   compressionHeading: "Compression: a two-stage codebook",
   compressionStats: [
     ["11.2 GB → 66 MB", "in memory, −99.42 %"],

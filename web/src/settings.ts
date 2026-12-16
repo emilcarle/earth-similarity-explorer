@@ -223,8 +223,8 @@ export const POLYGON_CURSOR = toCursor(
 );
 
 // The interface is laid out for a window of this size and scaled to fit any other
-export const UI_REFERENCE_WIDTH_PX = 1470;
-export const UI_REFERENCE_HEIGHT_PX = 830;
+export const UI_REFERENCE_WIDTH_PX = 1630;
+export const UI_REFERENCE_HEIGHT_PX = 940;
 export const SMALL_SCREEN_WIDTH_PX = 900;
 export const TOAST_DURATION_MS = 5000;
 export const MARQUEE_SPEED_PX_S = 40;

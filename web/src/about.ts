@@ -1,6 +1,7 @@
 import codebookFigure from "./about/codebook.svg?raw";
+import functionsFigure from "./about/functions.svg?raw";
 import searchFigure from "./about/search.svg?raw";
-import systemFigure from "./about/system.svg?raw";
+import servingFigure from "./about/serving.svg?raw";
 import {
   createElement,
   getElement,
@@ -26,7 +27,7 @@ export function initAbout(labelSets: LabelSet[]): void {
     buildSourcesPage(labelSets),
   ];
   getElement("about-pages").replaceChildren(...pages);
-  // The figures colour composed signatures like the map's first signature slots
+  // The figures colour signatures like the map's first signature slots
   CLASS_COLORS.slice(0, 3).forEach((color, slot) => {
     panel.style.setProperty(`--signature-${slot}`, toCssColor(color));
   });
@@ -76,7 +77,7 @@ export function initAbout(labelSets: LabelSet[]): void {
 
 // PAGES
 
-/** Build the page on what the atlas is, why it exists, how it works and its terms. */
+/** Build the page on what the atlas is, why it exists, its terms and how it is used. */
 function buildAtlasPage(): HTMLElement {
   const terms = ABOUT.terms
     .map(
@@ -84,76 +85,79 @@ function buildAtlasPage(): HTMLElement {
         `<div class="about-term"><dt>${name}</dt><dd>${text}</dd></div>`,
     )
     .join("");
-  // The words stand on the left, the illustration of its use fills the right
+  // The words stand on the left, the illustrations of its use fill the right
   const page = buildPage(
     "about-atlas",
     `
     <div class="about-column">
       <p class="about-description">${ABOUT.description}</p>
-      ${buildSection(ABOUT.whyHeading, buildTable(ABOUT.whyColumns, ABOUT.whyRows, "about-why"))}
+      ${buildTable(ABOUT.whyColumns, ABOUT.whyRows, "about-why")}
       ${buildSection(ABOUT.termsHeading, `<dl class="about-terms">${terms}</dl>`)}
     </div>
-    ${buildSection(ABOUT.howHeading, `<figure class="about-figure">${searchFigure}</figure>`, "about-how")}`,
+    <div class="about-column">
+      ${buildSection(ABOUT.searchHeading, `<figure class="about-figure">${searchFigure}</figure>`)}
+      ${buildSection(ABOUT.functionsHeading, `<figure class="about-figure">${functionsFigure}</figure>`, "about-functions")}
+    </div>`,
   );
   // An illustrative signature, a smooth wave over the 64 dimensions, in the app's own line
-  const signature = drawSignature(
-    Array.from(
-      { length: 64 },
-      (_, dimension) =>
-        Math.sin(dimension / 5) + 0.6 * Math.sin(dimension / 2.2 + 1),
-    ),
-    180,
-    96,
+  const values = Array.from(
+    { length: 64 },
+    (_, dimension) =>
+      Math.sin(dimension / 5) + 0.6 * Math.sin(dimension / 2.2 + 1),
   );
-  // Place the line inside the figure's signature step
-  signature.setAttribute("x", "10");
-  signature.setAttribute("y", "30");
-  signature.setAttribute("width", "180");
-  signature.setAttribute("height", "96");
-  page.querySelector("#about-signature")?.append(signature);
+  // Each figure slot for a signature gives its place and size as x y width height
+  for (const slot of page.querySelectorAll<SVGGElement>("[data-signature]")) {
+    const [x, y, width, height] = (slot.dataset.signature ?? "")
+      .split(" ")
+      .map(Number);
+    const signature = drawSignature(values, width, height);
+    signature.setAttribute("x", String(x));
+    signature.setAttribute("y", String(y));
+    signature.setAttribute("width", String(width));
+    signature.setAttribute("height", String(height));
+    slot.append(signature);
+  }
   return page;
 }
 
-/** Build the page on the system, its pipeline, and the codebook and evaluation it makes. */
+/** Build the page on the offline pipeline, what it produces and how it is served. */
 function buildDesignPage(): HTMLElement {
+  const stages = ABOUT.pipelineStages
+    .map(
+      ([name, text, group], index) =>
+        `<li class="about-stage ${group ? `group-${group}` : ""}"><span class="about-stage-number mono">${index}</span><div><b class="about-stage-name">${name}</b><span class="about-stage-text">${text}</span></div></li>`,
+    )
+    .join("");
   const compressionFacts = ABOUT.compressionStats
     .map(([value, label]) => buildFact(value, label))
     .join("");
   const evaluationFacts = ABOUT.evaluationStats
     .map(([value, label]) => buildFact(value, label))
     .join("");
-  const stages = ABOUT.pipelineStages
-    .map(
-      ([name, text], index) =>
-        `<li class="about-stage"><b><span class="mono">${index}</span> ${name}</b>${text}</li>`,
-    )
-    .join("");
+  // Three columns read left to right, from the pipeline to its results to the browser
   return buildPage(
     "about-design",
     `
     <p class="about-headline">${ABOUT.designLead}</p>
-    ${buildSection(ABOUT.systemHeading, `<figure class="about-figure">${systemFigure}</figure>`, "about-system")}
     ${buildSection(
       ABOUT.pipelineHeading,
-      `<ol class="about-pipeline">${stages}</ol>
+      `<ol class="about-stages">${stages}</ol>
       <p class="about-note">${ABOUT.pipelineNote}</p>`,
     )}
     ${buildSection(
-      ABOUT.compressionHeading,
-      `<div class="about-pair">
-        <figure class="about-figure about-codebook">${codebookFigure}</figure>
+      ABOUT.resultsHeading,
+      `<div class="about-result group-codebook">
+        <h4>${ABOUT.compressionHeading}</h4>
+        <figure class="about-figure">${codebookFigure}</figure>
         <ul class="about-facts">${compressionFacts}</ul>
-      </div>`,
-      "about-half",
-    )}
-    ${buildSection(
-      ABOUT.evaluationHeading,
-      `<div class="about-pair">
+      </div>
+      <div class="about-result group-evaluation">
+        <h4>${ABOUT.evaluationHeading}</h4>
         <ul class="about-facts">${evaluationFacts}</ul>
         ${buildF1Chart()}
       </div>`,
-      "about-half",
-    )}`,
+    )}
+    ${buildSection(ABOUT.servingHeading, `<figure class="about-figure">${servingFigure}</figure>`, "group-release")}`,
   );
 }
 
@@ -225,7 +229,7 @@ function buildTable(
 
 /** Show a number in front of what it counts. */
 function buildFact(value: string, label: string): string {
-  return `<li><b class="about-fact-value">${value}</b>${label}</li>`;
+  return `<li class="about-fact"><b class="about-fact-value">${value}</b>${label}</li>`;
 }
 
 /** Draw the median best F1 of each source dataset as grouped bars, one per kind of selection. */

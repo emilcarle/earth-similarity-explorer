@@ -18,7 +18,7 @@
   --edge: 24px;
   --gap: 12px;
   --bar-height: 82px;
-  --panel-height: var(--bar-height);
+  --panel-height: calc(var(--icon-size) + 10px);
   --dock-height: var(--bar-height);
   --dock-bottom: var(--edge);
   --dock-width: calc(100% - 2 * var(--edge));
@@ -1466,6 +1466,11 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
   display: none;
 }
 
+/* The map behind About stays sharp */
+#about.panel {
+  backdrop-filter: none;
+}
+
 /* The bar holds the links, the page's name between its arrows, and the close button */
 #about-bar {
   flex: none;
@@ -1478,7 +1483,14 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
 
 #about-links {
   display: flex;
+  align-items: center;
   gap: 20px;
+}
+
+#about-author {
+  font-family: var(--font-title);
+  font-size: 14px;
+  font-weight: 600;
 }
 
 .about-link {
@@ -1547,11 +1559,11 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
 .about-page {
   box-sizing: border-box;
   min-height: 100%;
-  padding: 14px 26px;
+  padding: 16px 28px;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   align-content: center;
-  gap: 14px 40px;
+  gap: 16px 44px;
   animation: fade-in var(--medium) var(--ease-out) both;
 }
 
@@ -1560,36 +1572,48 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
 }
 
 .about-page > * {
-  grid-column: 1 / -1;
   min-width: 0;
 }
 
-.about-page > .about-half {
-  grid-column: auto;
-}
-
-/* The first page puts its words on the left and the illustration on the right */
+/* The first page puts its words on the left and the illustrations on the right */
 #about-atlas {
-  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
   align-items: center;
-}
-
-#about-atlas > * {
-  grid-column: auto;
 }
 
 .about-column {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 20px;
 }
 
 .about-description {
   margin: 0;
   font-family: var(--font-title);
-  font-size: 16px;
+  font-size: 17px;
   font-weight: 500;
   line-height: 1.4;
+}
+
+/* The functions beyond a search sit in their own tinted box */
+.about-functions {
+  padding: 14px 16px 12px;
+  border: 1px solid var(--panel-line);
+  border-radius: var(--radius);
+  background: rgb(255 255 255 / 3%);
+}
+
+/* The second page reads left to right, from the pipeline to its results to the browser */
+#about-design {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+}
+
+/* The sources table keeps a readable width */
+#about-sources > * {
+  justify-self: center;
+  width: 100%;
+  max-width: 1200px;
 }
 
 .about-headline {
@@ -1598,6 +1622,10 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
   font-size: 20px;
   font-weight: 600;
   line-height: 1.3;
+}
+
+#about-design > .about-headline {
+  grid-column: 1 / -1;
 }
 
 .about-section h3,
@@ -1618,15 +1646,6 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
   overflow: visible;
 }
 
-/* Page 2's figures keep their height on wide screens, so everything fits below them */
-#about-design .about-system .about-svg {
-  max-height: 150px;
-}
-
-#about-design .about-half .about-svg {
-  max-height: 104px;
-}
-
 .about-page table {
   width: 100%;
   border-collapse: collapse;
@@ -1642,31 +1661,35 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
   vertical-align: top;
 }
 
-/* The comparison opens the first page in large type */
+/* The comparison leads with the atlas in large type and the accent colour */
 .about-why th {
   font-family: var(--font-title);
   font-size: 15px;
   font-weight: 600;
-  color: var(--text-muted);
+  color: var(--accent);
 }
 
 .about-why th:last-child {
-  color: var(--accent);
+  color: var(--text-muted);
 }
 
 .about-why td {
   width: 50%;
-  padding: 5px 16px 5px 0;
+  padding: 6px 16px 6px 0;
   font-size: 14px;
 }
 
-.about-why td:first-child {
+.about-why td:last-child {
   color: var(--text-muted);
 }
 
 .about-why b {
   color: var(--accent);
   font-weight: 600;
+}
+
+.about-why td:last-child b {
+  color: var(--text);
 }
 
 .about-sources-table th {
@@ -1697,17 +1720,16 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
   color: var(--text-muted);
 }
 
-/* Terms stand side by side, the last one with its sketch */
+/* Terms stand one below the other, each name running into its definition */
 .about-terms {
   margin: 0;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
-/* A term's name runs into its definition */
 .about-term {
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .about-term dt {
@@ -1722,81 +1744,110 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
   color: var(--text-muted);
 }
 
-/* The pipeline's stages run left to right, each with what it does */
-.about-pipeline {
+/* Each part of the build has a colour, shared by its stages and its results */
+.group-codebook {
+  --accent: var(--signature-2);
+}
+
+.group-labels {
+  --accent: var(--signature-1);
+}
+
+.group-evaluation {
+  --accent: var(--signature-0);
+}
+
+/* The pipeline's stages run top to bottom, coloured by what they make */
+.about-stages {
   display: flex;
-  gap: 18px;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .about-stage {
-  position: relative;
-  flex: 1;
-  padding: 8px 10px;
-  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  padding: 6px 10px;
   border-radius: 4px;
-  background: color-mix(in srgb, var(--accent) 7%, transparent);
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  color: var(--text-muted);
-  font-size: 12px;
+  align-items: center;
+  gap: 12px;
+  background: rgb(255 255 255 / 3%);
+  font-size: 12.5px;
   line-height: 1.35;
 }
 
-.about-stage + .about-stage::before {
-  content: "→";
-  position: absolute;
-  top: 50%;
-  left: -15px;
-  transform: translateY(-50%);
-  color: var(--text-faint);
+.about-stage[class*="group-"] {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
 }
 
-#about-design .about-stage .mono {
+.about-stage-number {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border: 1.5px solid var(--panel-line);
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-faint);
+  letter-spacing: 0;
+}
+
+.about-stage[class*="group-"] .about-stage-number {
+  border-color: var(--accent);
   color: var(--accent);
 }
 
-.about-stage b {
-  color: var(--text);
-  font-size: 13px;
+.about-stage-name {
+  margin-right: 8px;
   font-weight: 600;
 }
 
+.about-stage-text {
+  color: var(--text-muted);
+}
+
 .about-note {
-  margin: 6px 0 0;
+  margin: 10px 0 0;
   color: var(--text-muted);
   font-size: 12.5px;
 }
 
-/* A sketch and its facts sit side by side */
-.about-pair {
-  display: flex;
-  align-items: center;
-  gap: 32px;
+/* A result is a card in the colour of the stages that made it */
+.about-result {
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
 }
 
-.about-codebook {
-  flex: 1.3;
+.about-result + .about-result {
+  margin-top: 14px;
 }
 
-.about-pair .about-chart {
-  flex: 1.5;
+.about-result > h4 {
+  margin: 0 0 10px;
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 600;
 }
 
 .about-facts {
-  flex: 1;
+  margin: 10px 0;
   display: flex;
-  flex-direction: column;
-  gap: 14px;
+  gap: 24px;
   color: var(--text-muted);
-  font-size: 13px;
+  font-size: 12.5px;
+}
+
+.about-fact {
+  flex: 1;
 }
 
 .about-fact-value {
   display: block;
   color: var(--accent);
   font-family: var(--font-title);
-  font-size: 20px;
+  font-size: 19px;
   font-weight: 600;
   white-space: nowrap;
 }
@@ -1951,6 +2002,16 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
 .fig-box-accent {
   fill: color-mix(in srgb, var(--accent) 8%, transparent);
   stroke: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.fig-card {
+  fill: rgb(9 12 17 / 92%);
+  stroke: rgb(255 255 255 / 22%);
+}
+
+.about-figure .fig-tiny {
+  fill: var(--text);
+  font-size: 10px;
 }
 
 .fig-faded {
