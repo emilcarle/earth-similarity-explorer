@@ -116,7 +116,7 @@ A search ranks pixels by a **signature**, a direction in embedding space compute
 
 ```math
 w = \left(S + \alpha\,\tau\,I\right)^{-1}\left(\mu_{\text{sel}} - \mu_{\text{area}}\right),
-\qquad \tau = \frac{\operatorname{tr}(S)}{64},
+\qquad \tau = \frac{\mathrm{tr}(S)}{64},
 \qquad \text{score}(x) = \frac{w}{\lVert w \rVert} \cdot \hat{x}
 ```
 

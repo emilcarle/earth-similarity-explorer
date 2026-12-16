@@ -1434,7 +1434,7 @@ body[data-idle="true"]
   white-space: nowrap;
 }
 
-/* About dims the map behind it and fills the space between the pickers and the toolbar */
+/* About dims the map and the toolbar behind it, and a click on them closes About */
 #about-backdrop {
   position: absolute;
   inset: 0;
@@ -2076,11 +2076,6 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
 
 body[data-small-screen="true"] #dock {
   overflow-x: clip;
-}
-
-/* The toolbar stays above About's dimmed backdrop, so its button can close About */
-body:has(#about:not([hidden])) #dock {
-  z-index: 5;
 }
 
 :is(#small-screen, #unavailable)::backdrop {
