@@ -241,15 +241,16 @@ export const ABOUT_SIGNATURE_COLORS: Rgb[] = [
 ];
 export const ABOUT_ASSOCIATION_COLOR = OVERLAY_ACCENTS.association;
 export const ABOUT_BEST_F1_COLOR = OVERLAY_ACCENTS.association;
-// Each part of a pixel's two codes keeps one accent through the quantization figure
+// Each part of a pixel's codes keeps one accent through the quantization figure, and the
+// pixel itself stays grey
 export const ABOUT_QUANTIZATION_COLORS: Record<
-  "mean" | "offset" | "leftover" | "pixel",
+  "mean" | "offset" | "leftover" | "inverseLength",
   Rgb
 > = {
   mean: OVERLAY_ACCENTS.desaturated,
   offset: OVERLAY_ACCENTS.similarity,
   leftover: OVERLAY_ACCENTS.association,
-  pixel: OVERLAY_ACCENTS.classes,
+  inverseLength: OVERLAY_ACCENTS.classes,
 };
 export const ABOUT_CHART_MAX_F1 = 0.6;
 export const ABOUT_CHART_TICKS = [0, 0.2, 0.4, 0.6];

@@ -294,7 +294,7 @@ export const ABOUT = {
   quantizationSteps: [
     ["Find the nearest mean", "Stage 1 · K₁ = 65,535 means"],
     ["Match the leftover", "Stage 2 · K₂ = 256 offsets"],
-    ["Rebuild the pixel", "Mean + offset ≈ pixel"],
+    ["Rebuild the pixel", "Mean + offset, scaled to length 1"],
     ["Store two codes", "4 bytes instead of 64"],
   ],
   quantizationLabels: {
@@ -304,6 +304,10 @@ export const ABOUT = {
     offset: "offset #37",
     meanAlone: "mean",
     offsetAlone: "offset",
+    rescale: "× inverse length",
+    rebuilt: "≈ pixel",
+    unit: "length 1",
+    origin: "0",
   },
   quantizationBytes: ["mean #4,172", "offset #37", "inverse length"],
   quantizationStats: [

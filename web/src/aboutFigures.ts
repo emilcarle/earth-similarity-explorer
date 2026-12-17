@@ -102,6 +102,19 @@ function scatterPoints(
   });
 }
 
+/** Find the point at an angle (degrees, clockwise) and a distance from a centre. */
+function getPolarPoint(
+  [x, y]: number[],
+  angle: number,
+  length: number,
+): [number, number] {
+  const radians = (angle * Math.PI) / 180;
+  return [
+    Math.round((x + length * Math.cos(radians)) * 10) / 10,
+    Math.round((y + length * Math.sin(radians)) * 10) / 10,
+  ];
+}
+
 /** Draw points as small circles with the same attributes. */
 function drawPoints(
   points: [number, number][],
@@ -442,13 +455,14 @@ export function drawFeatures(): string {
 /** Follow one pixel through both codebooks, then rebuild it and store its two codes. */
 export function drawQuantization(): string {
   const labels = ABOUT.quantizationLabels;
-  const { mean, offset, leftover, pixel } = ABOUT_QUANTIZATION_COLORS;
-  const [meanColor, offsetColor, leftoverColor, pixelColor] = [
+  const { mean, offset, leftover, inverseLength } = ABOUT_QUANTIZATION_COLORS;
+  const [meanColor, offsetColor, leftoverColor, inverseLengthColor] = [
     mean,
     offset,
     leftover,
-    pixel,
+    inverseLength,
   ].map(toCssColor);
+  const pixelColor = "var(--text-muted)";
   // The four steps are equally wide, with a chevron in the gap after each
   const starts = [0, 186, 372, 558];
   // Step 1 finds the pixel's nearest mean among the stage-1 codebook's means
@@ -473,40 +487,48 @@ export function drawQuantization(): string {
   // Step 2 matches the leftover, pixel minus mean, to the nearest offset of the stage-2
   // codebook, which all means share
   const [originX, originY] = [starts[1] + 56, 72];
-  const toTip = (angle: number, length: number) => {
-    const radians = (angle * Math.PI) / 180;
-    return [
-      originX + length * Math.cos(radians),
-      originY + length * Math.sin(radians),
-    ].map((value) => Math.round(value * 10) / 10);
-  };
   const fan = [0, 45, 90, 135, 180, -135, -90]
     .map(
       (angle) =>
-        `<path class="fig-line" d="M${originX} ${originY}L${toTip(angle, 34).join(" ")}" marker-end="url(#quantization-arrow)"/>`,
+        `<path class="fig-line" d="M${originX} ${originY}L${getPolarPoint([originX, originY], angle, 34).join(" ")}" marker-end="url(#quantization-arrow)"/>`,
     )
     .join("");
-  const [offsetX, offsetY] = toTip(-50, 42);
-  const [leftoverX, leftoverY] = toTip(-18, 46);
+  const [offsetX, offsetY] = getPolarPoint([originX, originY], -50, 42);
+  const [leftoverX, leftoverY] = getPolarPoint([originX, originY], -18, 46);
   const stage2 = `${fan}
     <path class="fig-line" style="stroke: ${offsetColor}; stroke-width: 1.7" d="M${originX} ${originY}L${offsetX} ${offsetY}" marker-end="url(#quantization-offset)"/>
     <path class="fig-line fig-dashed" style="stroke: ${leftoverColor}; stroke-width: 1.7" d="M${originX} ${originY}L${leftoverX} ${leftoverY}"/>
     <circle cx="${leftoverX}" cy="${leftoverY}" r="3" fill="${leftoverColor}"/>
     <text class="fig-small" style="fill: ${offsetColor}" x="${offsetX}" y="${offsetY - 8}" text-anchor="middle">${labels.offset}</text>
     <text class="fig-small" style="fill: ${leftoverColor}" x="${leftoverX + 7}" y="${leftoverY + 4}">${labels.leftover}</text>`;
-  // Step 3 adds the offset to the mean, which lands close to the pixel
-  const [x, y] = [starts[2] + 44, 98];
-  const rebuild = `<circle cx="${x}" cy="${y}" r="4" fill="${meanColor}"/>
-    <path class="fig-line" style="stroke: ${offsetColor}; stroke-width: 1.7" d="M${x} ${y}L${x + 42} ${y - 42}" marker-end="url(#quantization-offset)"/>
-    <circle cx="${x + 52}" cy="${y - 48}" r="4" fill="${pixelColor}"/>
-    <text class="fig-small" style="fill: ${meanColor}" x="${x + 10}" y="${y + 4}">${labels.meanAlone}</text>
-    <text class="fig-small" style="fill: ${offsetColor}" x="${x + 14}" y="${y - 26}" text-anchor="end">${labels.offsetAlone}</text>
-    <text class="fig-small" style="fill: ${pixelColor}" x="${x + 60}" y="${y - 44}">${labels.pixel}</text>`;
+  // Step 3 adds the offset to the mean's vector. The sum misses length 1, so the inverse
+  // length scales it back onto the arc of length 1, close to the pixel.
+  const [zeroX, zeroY, unit] = [starts[2] + 14, 112, 70];
+  const [meanEndX, meanEndY] = getPolarPoint([zeroX, zeroY], -6, 62);
+  const [sumX, sumY] = getPolarPoint([zeroX, zeroY], -50, 104);
+  const [offsetEndX, offsetEndY] = getPolarPoint([zeroX, zeroY], -49.4, 99);
+  const [scaledX, scaledY] = getPolarPoint([zeroX, zeroY], -50, unit);
+  const [arcStartX, arcStartY] = getPolarPoint([zeroX, zeroY], -20, unit);
+  const [arcEndX, arcEndY] = getPolarPoint([zeroX, zeroY], -85, unit);
+  const rebuild = `<path class="fig-line fig-dashed" d="M${arcStartX} ${arcStartY}A${unit} ${unit} 0 0 0 ${arcEndX} ${arcEndY}"/>
+    <text class="fig-small" x="${arcEndX + 4}" y="${arcEndY - 6}">${labels.unit}</text>
+    <circle class="fig-point-strong" cx="${zeroX}" cy="${zeroY}" r="2.5"/>
+    <text class="fig-small" x="${zeroX - 6}" y="${zeroY + 4}" text-anchor="end">${labels.origin}</text>
+    <path class="fig-line" style="stroke: ${meanColor}; stroke-width: 1.7" d="M${zeroX} ${zeroY}L${meanEndX} ${meanEndY}"/>
+    <circle cx="${meanEndX}" cy="${meanEndY}" r="4" fill="${meanColor}"/>
+    <path class="fig-line" style="stroke: ${offsetColor}; stroke-width: 1.7" d="M${meanEndX} ${meanEndY}L${offsetEndX} ${offsetEndY}" marker-end="url(#quantization-offset)"/>
+    <circle cx="${sumX}" cy="${sumY}" r="3" fill="none" stroke="var(--text)"/>
+    <path class="fig-line" style="stroke: ${inverseLengthColor}; stroke-width: 1.7" d="M${sumX} ${sumY}L${scaledX} ${scaledY}" marker-end="url(#quantization-inverse)"/>
+    <circle cx="${scaledX}" cy="${scaledY}" r="4" fill="${pixelColor}"/>
+    <text class="fig-small" style="fill: ${meanColor}" x="${meanEndX + 8}" y="${meanEndY + 4}">${labels.meanAlone}</text>
+    <text class="fig-small" style="fill: ${offsetColor}" x="${meanEndX + 6}" y="${meanEndY - 30}">${labels.offsetAlone}</text>
+    <text class="fig-small" style="fill: ${inverseLengthColor}" x="${sumX + 8}" y="${sumY + 4}">${labels.rescale}</text>
+    <text class="fig-small" style="fill: ${pixelColor}" x="${scaledX - 8}" y="${scaledY + 12}" text-anchor="end">${labels.rebuilt}</text>`;
   // Step 4 stores the two codes and the inverse length in the four bytes of a PNG pixel
   const bytes = [
     [["R", "G"], meanColor],
     [["B"], offsetColor],
-    [["A"], pixelColor],
+    [["A"], inverseLengthColor],
   ] as const;
   const storage = bytes
     .map(
@@ -529,7 +551,7 @@ export function drawQuantization(): string {
     720,
     132,
     ABOUT.quantizationHeading,
-    `<defs>${drawArrowhead("quantization-arrow")}${drawArrowhead("quantization-offset", `fill="${offsetColor}"`)}</defs>
+    `<defs>${drawArrowhead("quantization-arrow")}${drawArrowhead("quantization-offset", `fill="${offsetColor}"`)}${drawArrowhead("quantization-inverse", `fill="${inverseLengthColor}"`)}</defs>
     ${steps}${stage1}${stage2}${rebuild}${storage}${chevrons}`,
   );
 }
