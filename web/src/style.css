@@ -28,6 +28,8 @@
   --font-title: "Space Grotesk", system-ui, sans-serif;
   --font-text: "Inter Tight", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  /* Running text in panels, notes and About shares one size */
+  --body-size: 13px;
   --fast: 0.15s;
   --medium: 0.4s;
   --slow: 0.8s;
@@ -174,7 +176,7 @@ body[data-view="cloud"] #map-edge {
 .empty {
   margin: 4px 4px 8px;
   color: var(--text-muted);
-  font-size: 13px;
+  font-size: var(--body-size);
   line-height: 1.5;
 }
 
@@ -1050,7 +1052,7 @@ body[data-view="cloud"] #map-edge {
   flex: none;
   margin: 0 10px 10px;
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: var(--body-size);
   line-height: 1.45;
 }
 
@@ -1431,6 +1433,7 @@ body[data-idle="true"]
   gap: 12px;
   transform: translateX(-50%);
   border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  font-size: var(--body-size);
   white-space: nowrap;
 }
 
@@ -1687,7 +1690,7 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
 .about-column-head p {
   margin: 0;
   color: var(--text-muted);
-  font-size: 12.5px;
+  font-size: var(--body-size);
 }
 
 .about-pipeline-head {
@@ -1728,7 +1731,7 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
 .about-why td {
   width: 50%;
   padding: 5px 16px 5px 0;
-  font-size: 14px;
+  font-size: var(--body-size);
 }
 
 .about-why td:last-child {
@@ -1760,7 +1763,7 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
 
 .about-sources-table td {
   padding: 10px 24px 10px 0;
-  font-size: 13.5px;
+  font-size: var(--body-size);
   vertical-align: middle;
   overflow-wrap: anywhere;
 }
@@ -1787,7 +1790,7 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
 }
 
 .about-term {
-  font-size: 13px;
+  font-size: var(--body-size);
 }
 
 .about-term dt {
@@ -1879,7 +1882,7 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
 .about-result > p {
   margin: 0;
   color: var(--text-muted);
-  font-size: 12.5px;
+  font-size: var(--body-size);
 }
 
 .about-quantization .about-svg {
@@ -1941,7 +1944,7 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
 .about-step p {
   margin: 0;
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: var(--body-size);
   line-height: 1.35;
 }
 
@@ -2229,6 +2232,7 @@ body[data-small-screen="true"] #dock {
 :is(#small-screen, #unavailable) p {
   margin: 0 0 16px;
   color: rgb(233 237 240 / 88%);
+  font-size: var(--body-size);
 }
 
 #small-screen button {

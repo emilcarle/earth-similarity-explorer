@@ -271,7 +271,7 @@ export const ABOUT = {
     ],
     [
       "Codebook accuracy",
-      "The codebook keeps 96–98 % of the raw F1 and explains 93.6 % of the variance.",
+      "96–98 % of the raw F1 kept, 93.6 % of the variance explained.",
     ],
   ],
   chartSeries: ["Raw search", "Codebook"],
