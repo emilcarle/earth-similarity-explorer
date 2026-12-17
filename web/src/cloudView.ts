@@ -66,26 +66,25 @@ import {
   MAX_SHOWN_CLASSES,
   NO_CLASS,
   type Rgb,
-  TRANSITION_BURST_PX,
+  TRANSITION_FLIGHT_S,
   TRANSITION_MIN_FLOAT_S,
-  TRANSITION_RETURN_S,
   TRANSITION_REVEAL_FROM,
-  TRANSITION_SETTLE_S,
-  TRANSITION_SWIRL_PX,
 } from "./settings";
 import { getRamp, getThreshold } from "./slider";
 import { formatPercent, TEXT } from "./text";
 
 export type TransitionState = {
-  settle: number;
-  burst: number;
-  swirl: number;
+  // Seconds since the points began to lift off the map, and since they began to fly
+  liftTime: number;
+  flightTime: number;
+  // 1 if the points lift off the map while they wait, and if they fly on arcs
+  lift: number;
+  arc: number;
   mapOpacity: number;
   // Opacity of the background over the map beyond the cloud's view
   coverOpacity: number;
   pointOpacity: number;
   axesOpacity: number;
-  colorMix: number;
 };
 
 function getCloudView(app: App): { ring: Ring; key: string } | null {
@@ -181,18 +180,6 @@ export function updateCloudMarks(app: App): void {
   animate(app);
 }
 
-function drawTransitionRandoms(): Pick<Transition, "seed" | "swipe"> {
-  const angle = Math.random() * 2 * Math.PI;
-  return {
-    seed: [Math.random(), Math.random(), Math.random(), Math.random()],
-    swipe: [
-      Math.cos(angle) * 0.7,
-      Math.sin(angle) * 0.7,
-      0.4 + Math.random() * 0.5,
-    ],
-  };
-}
-
 function getQuery(app: App): number[] | null {
   return app.search?.query ?? null;
 }
@@ -234,19 +221,17 @@ function showCloud(app: App): void {
     kind: "toCloud",
     start: now,
     cameraStart: Number.POSITIVE_INFINITY,
-    cameraDuration: TRANSITION_SETTLE_S,
+    cameraDuration: TRANSITION_FLIGHT_S,
     fromCamera: app.mapCamera,
     toCamera: areaViewState(app.rasterBounds, CLOUD_ROTATION_X),
-    burstStart: null,
-    settleStart: null,
-    settleDuration: TRANSITION_SETTLE_S,
+    liftStart: null,
+    flightStart: null,
     startCloud: false,
     endCloud: true,
     startTexture: null,
     endTexture: null,
     startCentre: [0, 0, 0],
     endCentre: [0, 0, 0],
-    ...drawTransitionRandoms(),
   };
   app.transition = started;
   app.hoveredPoint = -1;
@@ -270,11 +255,11 @@ function showCloud(app: App): void {
     cloud.positionTexture = texture;
     started.endTexture = texture;
     started.endCentre = positions.centre;
-    started.settleStart = Math.max(
+    started.flightStart = Math.max(
       clock(),
-      (started.burstStart ?? clock()) + TRANSITION_MIN_FLOAT_S,
+      (started.liftStart ?? clock()) + TRANSITION_MIN_FLOAT_S,
     );
-    started.cameraStart = started.settleStart;
+    started.cameraStart = started.flightStart;
     app.loading = null;
     refreshClasses(app);
     app.onChange();
@@ -306,7 +291,7 @@ function showCloud(app: App): void {
         shownClasses: [],
         classPlaces: null,
       };
-      started.burstStart = clock();
+      started.liftStart = clock();
       refreshClasses(app);
       settleWhenReady();
       app.onChange();
@@ -349,13 +334,13 @@ function reverseToMap(app: App): void {
   transition.kind = "reverse";
   transition.endCloud = false;
   transition.endTexture = null;
-  transition.settleStart =
-    transition.burstStart === null
+  transition.flightStart =
+    transition.liftStart === null
       ? now
-      : Math.max(now, transition.burstStart + TRANSITION_MIN_FLOAT_S);
+      : Math.max(now, transition.liftStart + TRANSITION_MIN_FLOAT_S);
   transition.fromCamera = app.scene.getCamera();
   transition.toCamera = mapCamera;
-  transition.cameraStart = transition.settleStart;
+  transition.cameraStart = transition.flightStart;
   leaveCloud(app);
 }
 
@@ -379,19 +364,17 @@ function showMap(app: App): void {
     kind: "return",
     start: now,
     cameraStart: now,
-    cameraDuration: TRANSITION_RETURN_S,
+    cameraDuration: TRANSITION_FLIGHT_S,
     fromCamera: app.scene.getCamera(),
     toCamera: mapCamera,
-    burstStart: now,
-    settleStart: now,
-    settleDuration: TRANSITION_RETURN_S,
+    liftStart: null,
+    flightStart: now,
     startCloud: true,
     endCloud: false,
     startTexture: cloud.positionTexture,
     endTexture: null,
     startCentre: cloud.positions?.centre ?? [0, 0, 0],
     endCentre: [0, 0, 0],
-    ...drawTransitionRandoms(),
   };
   app.hoveredPoint = -1;
   app.hoveredClass = null;
@@ -440,7 +423,7 @@ export function pickView(app: App, view: ViewMode): void {
   if (transition) {
     if (
       transition.kind === "toCloud" &&
-      transition.settleStart === null &&
+      transition.flightStart === null &&
       view === "map"
     ) {
       reverseToMap(app);
@@ -480,19 +463,17 @@ export function refreshCloud(app: App): void {
           kind: "replace",
           start: now,
           cameraStart: now,
-          cameraDuration: TRANSITION_SETTLE_S,
+          cameraDuration: TRANSITION_FLIGHT_S,
           fromCamera: camera,
           toCamera: camera,
-          burstStart: null,
-          settleStart: now,
-          settleDuration: TRANSITION_SETTLE_S,
+          liftStart: null,
+          flightStart: now,
           startCloud: true,
           endCloud: true,
           startTexture: cloud.positionTexture,
           endTexture: texture,
           startCentre: cloud.positions?.centre ?? result.centre,
           endCentre: result.centre,
-          ...drawTransitionRandoms(),
         };
         cloud.positionTexture = texture;
         cloud.query = query;
@@ -513,78 +494,71 @@ export function refreshCloud(app: App): void {
     });
 }
 
+/**
+ * Describe what the transition shows at a moment: how long the points have lifted and
+ * flown, and the opacities of the map, the cloud's cover, the points and the axes.
+ *
+ * Each point flies on its own schedule in the shader. The opacities follow the share of
+ * TRANSITION_FLIGHT_S that has passed since the flights began.
+ */
 export function describeTransition(app: App, now: number): TransitionState {
   const transition = app.transition;
   if (!transition) {
     return {
-      settle: 1,
-      burst: 0,
-      swirl: 0,
+      liftTime: 0,
+      flightTime: TRANSITION_FLIGHT_S,
+      lift: 0,
+      arc: 0,
       mapOpacity: app.cloud ? 0 : 1,
       coverOpacity: 0,
       pointOpacity: 1,
       axesOpacity: 1,
-      colorMix: 1,
     };
   }
-  const settle =
-    transition.settleStart === null
+  const flightTime =
+    transition.flightStart === null
       ? 0
-      : easeInOut(
-          clamp01((now - transition.settleStart) / transition.settleDuration),
-        );
+      : Math.max(now - transition.flightStart, 0);
+  const flown = clamp01(flightTime / TRANSITION_FLIGHT_S);
+  const moving = {
+    liftTime: transition.liftStart === null ? 0 : now - transition.liftStart,
+    flightTime,
+    // Only points leaving the map lift, and points sinking back to it fly straight
+    lift: Number(!transition.startCloud),
+    arc: Number(transition.kind !== "reverse"),
+  };
   if (transition.kind === "replace") {
     return {
-      settle,
-      burst: 0,
-      swirl: 0,
+      ...moving,
       mapOpacity: 0,
       coverOpacity: 0,
       pointOpacity: 1,
       axesOpacity: 1,
-      colorMix: 1,
     };
   }
   if (transition.kind === "return") {
-    const t = clamp01((now - transition.start) / transition.settleDuration);
-    const landing = easeInOut(clamp01(t / 0.8));
-    const arc = Math.sin(Math.PI * landing);
     return {
-      settle: landing,
-      burst: 0.45 * arc,
-      swirl: 0.6 * arc,
-      mapOpacity: smoothstep(0.3, 0.75, t),
+      ...moving,
+      mapOpacity: smoothstep(0.35, 0.8, flown),
       // The map beyond the cloud's view appears once the camera sees only the view
-      coverOpacity: 1 - smoothstep(TRANSITION_REVEAL_FROM, 1, t),
-      pointOpacity: 1 - smoothstep(0.7, 0.95, t),
-      axesOpacity: 1 - smoothstep(0, 0.25, t),
-      colorMix: 1 - landing,
+      coverOpacity: 1 - smoothstep(TRANSITION_REVEAL_FROM, 1, flown),
+      pointOpacity: 1 - smoothstep(0.85, 1, flown),
+      axesOpacity: 1 - smoothstep(0, 0.25, flown),
     };
   }
-  const age =
-    transition.burstStart === null
-      ? 0
-      : Math.max(now - transition.burstStart, 0);
-  const burst =
-    (1 - Math.exp(-age / 0.09)) *
-    (1 - 0.45 * clamp01((age - 0.25) / 0.9)) *
-    (1 - settle);
-  const swirl = (1 - Math.exp(-age / 0.5)) * (1 - settle);
+  // The map fades out as the points lift, and back in if they return to it
   const fadingOut =
-    transition.burstStart === null ? 1 : 1 - clamp01(age / MAP_FADE_S);
+    transition.liftStart === null
+      ? 1
+      : 1 - clamp01((now - transition.liftStart) / MAP_FADE_S);
   const fadingIn =
-    transition.kind === "toCloud" ? 0 : smoothstep(0.45, 0.9, settle);
+    transition.kind === "toCloud" ? 0 : smoothstep(0.45, 0.9, flown);
   return {
-    settle,
-    burst,
-    swirl,
+    ...moving,
     mapOpacity: Math.max(fadingOut, fadingIn),
     coverOpacity: 0,
-    pointOpacity: transition.endCloud ? 1 : 1 - smoothstep(0.82, 1, settle),
-    axesOpacity: transition.endCloud ? settle : 1 - settle,
-    colorMix:
-      Number(transition.startCloud) +
-      (Number(transition.endCloud) - Number(transition.startCloud)) * settle,
+    pointOpacity: transition.endCloud ? 1 : 1 - smoothstep(0.82, 1, flown),
+    axesOpacity: transition.endCloud ? easeInOut(flown) : 1 - easeInOut(flown),
   };
 }
 
@@ -746,8 +720,8 @@ export function cloudSceneLayers(
   if (
     !cloud ||
     (transition &&
-      transition.burstStart === null &&
-      transition.kind !== "replace")
+      transition.liftStart === null &&
+      transition.flightStart === null)
   ) {
     return cover;
   }
@@ -766,14 +740,12 @@ export function cloudSceneLayers(
         endCentre: transition?.endCentre ?? centre,
         startCloud: transition ? transition.startCloud : true,
         endCloud: transition ? transition.endCloud : true,
-        settle: state.settle,
-        burst: TRANSITION_BURST_PX * state.burst,
-        swirl: TRANSITION_SWIRL_PX * state.swirl,
-        scatterSize: 2 ** -(camera.zoom as number),
+        liftTime: state.liftTime,
+        flightTime: state.flightTime,
+        lift: state.lift,
+        arc: state.arc,
+        screenPixelLength: 2 ** -(camera.zoom as number),
         time: transition ? now - transition.start : 0,
-        seed: transition?.seed ?? [0, 0, 0, 0],
-        swipe: transition?.swipe ?? [0, 0, 1],
-        colorMix: state.colorMix,
         halfWidth: app.cloudHalfWidth,
         pixelSize: cloud.pixelSize,
         halo: false,

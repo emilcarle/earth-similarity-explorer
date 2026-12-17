@@ -10,6 +10,7 @@ import {
   searchDefaults,
   sharedGlsl,
   toGlslColor,
+  toGlslFloat,
   toVec4,
 } from "./codes";
 import type { CloudPoints } from "./points";
@@ -23,6 +24,14 @@ import {
   CODE_TEXTURE_WIDTH,
   OVERLAYS,
   SELECTION_COLOR,
+  TRANSITION_ARC_PX,
+  TRANSITION_BREATHING_PX,
+  TRANSITION_DELAYS_S,
+  TRANSITION_DURATIONS_S,
+  TRANSITION_FLIGHT_S,
+  TRANSITION_LIFT_PX,
+  TRANSITION_LIFT_S,
+  TRANSITION_LIFT_SPREAD_S,
 } from "./settings";
 
 export type CloudExtensionProps = SearchProps & {
@@ -32,14 +41,14 @@ export type CloudExtensionProps = SearchProps & {
   endCentre: [number, number, number];
   startCloud: boolean;
   endCloud: boolean;
-  settle: number;
-  burst: number;
-  swirl: number;
-  scatterSize: number;
+  // Seconds since the points began to lift off the map, and since they began to fly
+  liftTime: number;
+  flightTime: number;
+  // 1 if the points lift off the map while they wait, and if they fly on arcs
+  lift: number;
+  arc: number;
+  screenPixelLength: number;
   time: number;
-  seed: [number, number, number, number];
-  swipe: [number, number, number];
-  colorMix: number;
   halfWidth: number;
   pixelSize: number;
   halo: boolean;
@@ -50,19 +59,17 @@ type CloudUniforms = {
   accentColor: Vec4;
   startCentre: Vec4;
   endCentre: Vec4;
-  seed: Vec4;
-  swipe: Vec4;
   threshold: number;
   previousThreshold: number;
   rampBottom: number;
   rampTop: number;
   fade: number;
-  settle: number;
-  burst: number;
-  swirl: number;
-  scatterSize: number;
+  liftTime: number;
+  flightTime: number;
+  lift: number;
+  arc: number;
+  screenPixelLength: number;
   time: number;
-  colorMix: number;
   halfWidth: number;
   pixelSize: number;
   stage1ScoreBound: number;
@@ -89,19 +96,17 @@ layout(std140) uniform cloudUniforms {
   vec4 accentColor;
   vec4 startCentre;
   vec4 endCentre;
-  vec4 seed;
-  vec4 swipe;
   float threshold;
   float previousThreshold;
   float rampBottom;
   float rampTop;
   float fade;
-  float settle;
-  float burst;
-  float swirl;
-  float scatterSize;
+  float liftTime;
+  float flightTime;
+  float lift;
+  float arc;
+  float screenPixelLength;
   float time;
-  float colorMix;
   float halfWidth;
   float pixelSize;
   float stage1ScoreBound;
@@ -159,6 +164,36 @@ float cloud_similarity(highp usampler2D stage1Scores, highp usampler2D stage2Sco
     + scoreAt(stage2Scores, int(instanceCodes.y), cloud.stage2ScoreBound)
   ) * instanceInverseLengths;
 }
+
+float cloud_easeInOut(float t) {
+  return t < 0.5 ? 4.0 * t * t * t : 1.0 - pow(2.0 - 2.0 * t, 3.0) / 2.0;
+}
+
+// How far the point has flown from its start to its end, set by the position for the colour
+float cloud_flown;
+
+vec3 cloud_fly(vec3 startPlace, vec3 endPlace) {
+  vec4 random = vec4(cloud_random(0u), cloud_random(1u), cloud_random(2u), cloud_random(3u));
+  // Highlighted points leave first and the rest follow, each on its own schedule
+  bool leads = cloud.searched == 1
+    && cloud_similarity(cloud_stage1Scores, cloud_stage2Scores) >= cloud.threshold;
+  float delay = random.x * (leads ? ${toGlslFloat(TRANSITION_DELAYS_S[0])} : ${toGlslFloat(TRANSITION_DELAYS_S[1])});
+  float duration = mix(${toGlslFloat(TRANSITION_DURATIONS_S[0])}, ${toGlslFloat(TRANSITION_DURATIONS_S[1])}, random.y);
+  cloud_flown = cloud_easeInOut(clamp((cloud.flightTime - delay) / duration, 0.0, 1.0));
+  // Lift off the map in a wave while the cloud loads, breathing gently
+  float lifted = 1.0 - pow(1.0 - clamp(
+    (cloud.liftTime - random.x * ${toGlslFloat(TRANSITION_LIFT_SPREAD_S)}) / ${toGlslFloat(TRANSITION_LIFT_S)}, 0.0, 1.0
+  ), 3.0);
+  float rise = cloud.lift * lifted * (
+    ${toGlslFloat(TRANSITION_LIFT_PX)} + ${toGlslFloat(TRANSITION_BREATHING_PX)} * sin(cloud.time * 1.3 + random.z * 6.2832)
+  );
+  vec3 placed = mix(startPlace + vec3(0.0, 0.0, rise * cloud.screenPixelLength), endPlace, cloud_flown);
+  // Bulge outward from the scene's centre on the way, each point by its own amount
+  vec3 outward = length(placed) > 0.0 ? normalize(placed) : vec3(0.0);
+  float arc = cloud.arc * sin(3.1416 * cloud_flown)
+    * mix(${toGlslFloat(TRANSITION_ARC_PX[0])}, ${toGlslFloat(TRANSITION_ARC_PX[1])}, random.w);
+  return placed + outward * arc * cloud.screenPixelLength;
+}
 `;
 
 const fs = `\
@@ -176,19 +211,7 @@ const cloudModule = {
     "vs:DECKGL_FILTER_GL_POSITION": `
       vec3 startPlace = cloud.startCloud == 1 ? cloud_place(cloud_startPositions, cloud.startCentre.xyz) : geometry.worldPosition;
       vec3 endPlace = cloud.endCloud == 1 ? cloud_place(cloud_endPositions, cloud.endCentre.xyz) : geometry.worldPosition;
-      vec3 placed = mix(startPlace, endPlace, cloud.settle);
-      vec3 random = vec3(cloud_random(0u), cloud_random(1u), cloud_random(2u)) * 2.0 - 1.0;
-      vec3 burstDirection = normalize(random + cloud.swipe.xyz);
-      vec3 flow = placed / cloud.scatterSize * 0.4;
-      vec3 swirlDirection = vec3(
-        sin(flow.y * 1.3 + flow.z * 0.4 + cloud.time * 1.1 + cloud.seed.x * 6.2832 + random.x),
-        sin(flow.z * 1.7 + flow.x * 0.6 + cloud.time * 0.9 + cloud.seed.y * 6.2832 + random.y),
-        sin(flow.x * 1.1 + flow.y * 0.5 + cloud.time * 1.3 + cloud.seed.z * 6.2832 + random.z)
-      );
-      placed += (
-        burstDirection * cloud.burst * (0.35 + 0.65 * cloud_random(3u))
-        + swirlDirection * cloud.swirl
-      ) * cloud.scatterSize;
+      vec3 placed = cloud_fly(startPlace, endPlace);
       vec4 centre = project_position_to_clipspace(placed, vec3(0.0), vec3(0.0));
       float sidePixels = max(
         project_size_to_pixel(cloud.pixelSize) * project.focalDistance / centre.w,
@@ -218,7 +241,8 @@ const cloudModule = {
         : vec3(minBrightness);
       float luminance = dot(cloudColor, vec3(0.2126, 0.7152, 0.0722));
       cloudColor = clamp(mix(vec3(luminance), cloudColor, ${CLOUD_SATURATION.toFixed(3)}), 0.0, 1.0);
-      vec3 base = mix(color.rgb, cloudColor, cloud.colorMix);
+      // Each point takes on the cloud's colours, or the map's, along its own flight
+      vec3 base = mix(color.rgb, cloudColor, mix(float(cloud.startCloud), float(cloud.endCloud), cloud_flown));
       vec3 grey = vec3(dot(base, vec3(0.2126, 0.7152, 0.0722)));
       float similarity = cloud.searched == 1 ? cloud_similarity(cloud_stage1Scores, cloud_stage2Scores) : 0.0;
       int pointSlot = int(round(instanceClasses.x * 255.0));
@@ -259,19 +283,17 @@ const cloudModule = {
     accentColor: "vec4<f32>",
     startCentre: "vec4<f32>",
     endCentre: "vec4<f32>",
-    seed: "vec4<f32>",
-    swipe: "vec4<f32>",
     threshold: "f32",
     previousThreshold: "f32",
     rampBottom: "f32",
     rampTop: "f32",
     fade: "f32",
-    settle: "f32",
-    burst: "f32",
-    swirl: "f32",
-    scatterSize: "f32",
+    liftTime: "f32",
+    flightTime: "f32",
+    lift: "f32",
+    arc: "f32",
+    screenPixelLength: "f32",
     time: "f32",
-    colorMix: "f32",
     halfWidth: "f32",
     pixelSize: "f32",
     stage1ScoreBound: "f32",
@@ -301,14 +323,12 @@ export class CloudExtension extends LayerExtension {
     endCentre: [0, 0, 0],
     startCloud: false,
     endCloud: true,
-    settle: 1,
-    burst: 0,
-    swirl: 0,
-    scatterSize: 1,
+    liftTime: 0,
+    flightTime: TRANSITION_FLIGHT_S,
+    lift: 0,
+    arc: 0,
+    screenPixelLength: 1,
     time: 0,
-    seed: [0, 0, 0, 0],
-    swipe: [0, 0, 1],
-    colorMix: 1,
     halfWidth: 1,
     pixelSize: 1,
     halo: false,
@@ -360,14 +380,12 @@ export class CloudExtension extends LayerExtension {
         rampBottom: props.ramp[0],
         rampTop: props.ramp[1],
         fade: props.fade,
-        settle: props.settle,
-        burst: props.burst,
-        swirl: props.swirl,
-        scatterSize: props.scatterSize,
+        liftTime: props.liftTime,
+        flightTime: props.flightTime,
+        lift: props.lift,
+        arc: props.arc,
+        screenPixelLength: props.screenPixelLength,
         time: props.time,
-        seed: props.seed,
-        swipe: [...props.swipe, 0],
-        colorMix: props.colorMix,
         halfWidth: props.halfWidth,
         pixelSize: props.pixelSize,
         stage1ScoreBound: release.stage1_score_bound,

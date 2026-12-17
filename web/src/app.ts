@@ -95,17 +95,15 @@ export type Transition = {
   cameraDuration: number;
   fromCamera: OrbitViewState;
   toCamera: OrbitViewState;
-  burstStart: number | null;
-  settleStart: number | null;
-  settleDuration: number;
+  // When the points began to lift off the map, and when they began to fly
+  liftStart: number | null;
+  flightStart: number | null;
   startCloud: boolean;
   endCloud: boolean;
   startTexture: Texture | null;
   endTexture: Texture | null;
   startCentre: Place;
   endCentre: Place;
-  seed: [number, number, number, number];
-  swipe: [number, number, number];
 };
 
 export type Flight = {

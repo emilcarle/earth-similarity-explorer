@@ -34,8 +34,9 @@ export function toUiPixels(screenPixels: number): number {
   return screenPixels / uiScale;
 }
 
-export function getElement<T extends HTMLElement>(id: string): T {
-  const element = document.getElementById(id);
+export function getElement<T extends Element = HTMLElement>(id: string): T {
+  // The page's SVG elements have ids too, so the element is any element
+  const element: Element | null = document.getElementById(id);
   if (!element) {
     throw new Error(id);
   }

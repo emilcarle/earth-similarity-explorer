@@ -4,6 +4,7 @@ import "@fontsource/inter-tight/600.css";
 import "@fontsource/jetbrains-mono/400.css";
 import "@fontsource/jetbrains-mono/500.css";
 import "@fontsource/jetbrains-mono/600.css";
+import "@fontsource/space-grotesk/500.css";
 import "@fontsource/space-grotesk/600.css";
 import "./style.css";
 import { initAbout } from "./about";
@@ -46,6 +47,7 @@ import {
   type ImageryTile,
 } from "./imagery";
 import { inspectPart } from "./inspect";
+import { initIntro, startIntro } from "./intro";
 import { showTile, showViewport } from "./map";
 import { initPanels, showPanels } from "./panels";
 import {
@@ -274,13 +276,13 @@ async function main(): Promise<void> {
   initUiScale();
   fillText();
   wakeApi();
-  if (
-    window.matchMedia(
-      `(width < ${SMALL_SCREEN_WIDTH_PX}px), not (any-pointer: fine)`,
-    ).matches
-  ) {
+  const isSmallScreen = window.matchMedia(
+    `(width < ${SMALL_SCREEN_WIDTH_PX}px), not (any-pointer: fine)`,
+  ).matches;
+  if (isSmallScreen) {
     showSmallScreenNote();
   }
+  initIntro(isSmallScreen);
   await document.fonts.load(`${CLOUD_AXIS_LABEL_SIZE_PX}px ${CLOUD_AXIS_FONT}`);
   let metadata: ReleaseMetadata;
   let labels: ReleaseLabels;
@@ -348,6 +350,7 @@ async function main(): Promise<void> {
   }
   getElement("clear").addEventListener("click", () => clearSelection(app));
   app.onChange();
+  startIntro(app);
 }
 
 main().catch((error: unknown) => showToast(`${TEXT.loadFailed} ${error}`));

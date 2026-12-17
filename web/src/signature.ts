@@ -6,7 +6,7 @@ const SVG_NS = "http://www.w3.org/2000/svg";
  * Each stretch between two points is a cubic Bézier curve whose handles follow the
  * direction from the point before to the point after, so the line has no corners.
  */
-function writeSmoothPath(points: [number, number][]): string {
+export function writeSmoothPath(points: [number, number][]): string {
   const at = (i: number) => points[Math.min(Math.max(i, 0), points.length - 1)];
   const format = ([x, y]: [number, number]) =>
     `${x.toFixed(1)} ${y.toFixed(1)}`;

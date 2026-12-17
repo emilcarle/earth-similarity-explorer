@@ -10,7 +10,7 @@ import {
 import { showCloudLabels, showMapLabels } from "./feedback";
 import { listPolygonLabels, mapLayers } from "./map";
 import { interpolateCamera } from "./scene";
-import { HIGHLIGHT_FADE_S } from "./settings";
+import { HIGHLIGHT_FADE_S, TRANSITION_FLIGHT_S } from "./settings";
 import { placeTooltip } from "./tooltip";
 
 export function draw(app: App): void {
@@ -52,8 +52,8 @@ export function tick(app: App): void {
       );
     }
     if (
-      transition.settleStart !== null &&
-      now - transition.settleStart >= transition.settleDuration &&
+      transition.flightStart !== null &&
+      now - transition.flightStart >= TRANSITION_FLIGHT_S &&
       cameraT >= 1
     ) {
       finishTransition(app);
