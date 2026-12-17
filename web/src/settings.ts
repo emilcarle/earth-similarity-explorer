@@ -240,6 +240,7 @@ export const ABOUT_SIGNATURE_COLORS: Rgb[] = [
   OVERLAY_ACCENTS.classes,
 ];
 export const ABOUT_ASSOCIATION_COLOR = OVERLAY_ACCENTS.association;
+export const ABOUT_BEST_F1_COLOR = OVERLAY_ACCENTS.association;
 // Each part of a pixel's two codes keeps one accent through the quantization figure
 export const ABOUT_QUANTIZATION_COLORS: Record<
   "mean" | "offset" | "leftover" | "pixel",

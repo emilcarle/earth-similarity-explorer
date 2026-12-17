@@ -323,7 +323,7 @@ export const ABOUT = {
     ],
     [
       "Codebook fidelity",
-      "93.6 % of the variance explained. The codebook search reaches 96–98 % of the raw search's F1.",
+      "The codebook search reaches 96–98&nbsp;% of the raw search's F1.",
     ],
   ],
   signatureLabels: {

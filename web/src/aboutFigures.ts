@@ -1,6 +1,7 @@
 import { toCssColor } from "./feedback";
 import {
   ABOUT_ASSOCIATION_COLOR,
+  ABOUT_BEST_F1_COLOR,
   ABOUT_QUANTIZATION_COLORS,
   ABOUT_SIGNATURE_COLORS,
   type Rgb,
@@ -563,6 +564,7 @@ export function drawClassSignature(): string {
 
 /** Draw how many pixels of the class and of the rest reach each similarity, and the F1 at each threshold. */
 export function drawBestF1(): string {
+  // The figure draws the class, the threshold and the best F1 in its own accent
   // Pixels of the class and of the rest of the area, from most to least similar
   const inClass = [2, 5, 9, 12, 10, 7, 4, 2, 1, 0, 0, 0, 0, 0];
   const others = [0, 0, 1, 2, 4, 7, 11, 16, 22, 26, 24, 18, 10, 4];
@@ -578,7 +580,7 @@ export function drawBestF1(): string {
   const bars = inClass
     .map(
       (count, i) =>
-        `<rect class="fig-point" x="${left + i * width}" y="${base - others[i] * 2.2}" width="${width - 2}" height="${others[i] * 2.2}" rx="1"/><rect x="${left + i * width + 3}" y="${base - count * 2.2}" width="${width - 8}" height="${count * 2.2}" rx="1" ${paint(0)}/>`,
+        `<rect class="fig-point" x="${left + i * width}" y="${base - others[i] * 2.2}" width="${width - 2}" height="${others[i] * 2.2}" rx="1"/><rect x="${left + i * width + 3}" y="${base - count * 2.2}" width="${width - 8}" height="${count * 2.2}" rx="1" class="fig-accent"/>`,
     )
     .join("");
   const toY = (f1: number) => 130 - f1 * 46;
@@ -593,7 +595,7 @@ export function drawBestF1(): string {
     220,
     150,
     ABOUT.evaluationSteps[1][0],
-    `<rect class="fig-retrieved" x="${left}" y="4" width="${threshold - left}" height="${base - 4}"/>
+    `<g style="--accent: ${toCssColor(ABOUT_BEST_F1_COLOR)}"><rect class="fig-retrieved" x="${left}" y="4" width="${threshold - left}" height="${base - 4}"/>
     <text class="fig-small fig-accent-text" x="${left + 2}" y="14">${ABOUT.f1Labels.retrieved}</text>
     ${bars}
     <path class="fig-line" d="M${left} ${base}H208"/>
@@ -604,7 +606,7 @@ export function drawBestF1(): string {
     <text class="fig-small" x="0" y="${toY(0.5) + 4}">F1</text>
     <text class="fig-small" x="${left}" y="147">100 %</text>
     <text class="fig-small" x="110" y="147" text-anchor="middle">${ABOUT.f1Labels.legend}</text>
-    <text class="fig-small" x="208" y="147" text-anchor="end">0 %</text>`,
+    <text class="fig-small" x="208" y="147" text-anchor="end">0 %</text></g>`,
   );
 }
 
