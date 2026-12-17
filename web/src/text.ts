@@ -292,10 +292,10 @@ export const ABOUT = {
   quantizationLead:
     "The raw embeddings are too large to be hostable and instantly queryable at scale, especially within free-tier limits. Each pixel's 64 bytes (int8) become 4: two codes and an inverse length.",
   quantizationSteps: [
-    ["1 · Find the nearest mean", "Stage 1 · K₁ = 65,535 means"],
-    ["2 · Match the leftover", "Stage 2 · K₂ = 256 offsets"],
-    ["3 · Rebuild the pixel", "Mean + offset ≈ pixel"],
-    ["4 · Store two codes", "4 bytes instead of 64"],
+    ["Find the nearest mean", "Stage 1 · K₁ = 65,535 means"],
+    ["Match the leftover", "Stage 2 · K₂ = 256 offsets"],
+    ["Rebuild the pixel", "Mean + offset ≈ pixel"],
+    ["Store two codes", "4 bytes instead of 64"],
   ],
   quantizationLabels: {
     pixel: "pixel",
@@ -307,9 +307,9 @@ export const ABOUT = {
   },
   quantizationBytes: ["mean #4,172", "offset #37", "inverse length"],
   quantizationStats: [
-    ["175 M → 65,791", "vectors scored per search"],
-    ["11.2 GB → 66 MB", "in memory, −99.4 %"],
-    ["6.23 GB → 692 MB", "in storage, −88.9 %"],
+    ["65,791", "vectors approximate 175 M pixels"],
+    ["−99.4 %", "in memory, 11.2 GB → 66 MB"],
+    ["−88.9 %", "in storage, 6.23 GB → 692 MB"],
   ],
   evaluationHeading: "Signatures and evaluation",
   evaluationSteps: [

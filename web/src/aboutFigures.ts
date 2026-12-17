@@ -1,6 +1,7 @@
 import { toCssColor } from "./feedback";
 import {
   ABOUT_ASSOCIATION_COLOR,
+  ABOUT_QUANTIZATION_COLORS,
   ABOUT_SIGNATURE_COLORS,
   type Rgb,
 } from "./settings";
@@ -440,90 +441,92 @@ export function drawFeatures(): string {
 /** Follow one pixel through both codebooks, then rebuild it and store its two codes. */
 export function drawQuantization(): string {
   const labels = ABOUT.quantizationLabels;
-  // The stage-1 means and the stage-2 offsets each have a colour, kept in every step
-  const [meanColor, offsetColor] = [getColor(0), getColor(1)];
+  const { mean, offset, leftover, pixel } = ABOUT_QUANTIZATION_COLORS;
+  const [meanColor, offsetColor, leftoverColor, pixelColor] = [
+    mean,
+    offset,
+    leftover,
+    pixel,
+  ].map(toCssColor);
   // The four steps are equally wide, with a chevron in the gap after each
   const starts = [0, 186, 372, 558];
   // Step 1 finds the pixel's nearest mean among the stage-1 codebook's means
-  const means = scatterPoints([78, 62], [70, 34], 14);
-  const nearest = means.reduce((best, mean) =>
-    Math.hypot(mean[0] - 100, mean[1] - 54) <
-    Math.hypot(best[0] - 100, best[1] - 54)
-      ? mean
-      : best,
-  );
-  const [meanX, meanY] = nearest;
-  const [pixelX, pixelY] = [meanX + 15, meanY - 11];
-  const stage1 = `${drawPoints(means, `class="fig-point"`, 3)}
+  const means = [
+    [14, 34],
+    [52, 28],
+    [100, 24],
+    [144, 34],
+    [18, 70],
+    [130, 62],
+    [150, 98],
+    [110, 100],
+  ];
+  const [meanX, meanY] = [50, 84];
+  const [pixelX, pixelY] = [80, 62];
+  const stage1 = `${drawPoints(means as [number, number][], `class="fig-point"`, 3)}
+    <path class="fig-line fig-dashed" style="stroke: ${leftoverColor}" d="M${meanX} ${meanY}L${pixelX} ${pixelY}"/>
     <circle cx="${meanX}" cy="${meanY}" r="4" fill="${meanColor}"/>
-    <path class="fig-strong-line fig-dashed" d="M${meanX} ${meanY}L${pixelX} ${pixelY}"/>
-    <circle class="fig-point-strong" cx="${pixelX}" cy="${pixelY}" r="3.5"/>
-    <text class="fig-small" x="${pixelX + 7}" y="${pixelY - 4}">${labels.pixel}</text>
-    <text class="fig-small" style="fill: ${meanColor}" x="${meanX}" y="${meanY + 16}" text-anchor="middle">${labels.mean}</text>`;
+    <circle cx="${pixelX}" cy="${pixelY}" r="4" fill="${pixelColor}"/>
+    <text class="fig-small" style="fill: ${pixelColor}" x="${pixelX + 8}" y="${pixelY - 4}">${labels.pixel}</text>
+    <text class="fig-small" style="fill: ${meanColor}" x="${meanX}" y="${meanY + 18}" text-anchor="middle">${labels.mean}</text>`;
   // Step 2 matches the leftover, pixel minus mean, to the nearest offset of the stage-2
   // codebook, which all means share
-  const origin = [starts[1] + 60, 66];
-  const offsets = [
-    [0, 36],
-    [-45, 36],
-    [-90, 28],
-    [-135, 34],
-    [180, 26],
-    [135, 30],
-    [90, 22],
-    [45, 34],
-  ];
-  const fan = offsets
-    .map(([angle, length]) => {
-      const radians = (angle * Math.PI) / 180;
-      const tip = [
-        origin[0] + length * Math.cos(radians),
-        origin[1] + length * Math.sin(radians),
-      ];
-      const chosen = angle === -45;
-      return `<path class="fig-line" ${chosen ? `style="stroke: ${offsetColor}; stroke-width: 1.7"` : ""} d="M${origin[0]} ${origin[1]}L${tip[0].toFixed(1)} ${tip[1].toFixed(1)}" marker-end="url(#${chosen ? "quantization-offset" : "quantization-arrow"})"/>`;
-    })
+  const [originX, originY] = [starts[1] + 56, 72];
+  const toTip = (angle: number, length: number) => {
+    const radians = (angle * Math.PI) / 180;
+    return [
+      originX + length * Math.cos(radians),
+      originY + length * Math.sin(radians),
+    ].map((value) => Math.round(value * 10) / 10);
+  };
+  const fan = [0, 45, 90, 135, 180, -135, -90]
+    .map(
+      (angle) =>
+        `<path class="fig-line" d="M${originX} ${originY}L${toTip(angle, 34).join(" ")}" marker-end="url(#quantization-arrow)"/>`,
+    )
     .join("");
-  const leftover = [origin[0] + 36, origin[1] - 27];
+  const [offsetX, offsetY] = toTip(-50, 42);
+  const [leftoverX, leftoverY] = toTip(-18, 46);
   const stage2 = `${fan}
-    <path class="fig-strong-line fig-dashed" d="M${origin[0]} ${origin[1]}L${leftover[0]} ${leftover[1]}"/>
-    <circle class="fig-point-strong" cx="${leftover[0]}" cy="${leftover[1]}" r="2.5"/>
-    <text class="fig-small" x="${leftover[0] + 6}" y="${leftover[1] + 2}">${labels.leftover}</text>
-    <text class="fig-small" style="fill: ${offsetColor}" x="${origin[0] + 10}" y="${origin[1] - 38}">${labels.offset}</text>`;
+    <path class="fig-line" style="stroke: ${offsetColor}; stroke-width: 1.7" d="M${originX} ${originY}L${offsetX} ${offsetY}" marker-end="url(#quantization-offset)"/>
+    <path class="fig-line fig-dashed" style="stroke: ${leftoverColor}; stroke-width: 1.7" d="M${originX} ${originY}L${leftoverX} ${leftoverY}"/>
+    <circle cx="${leftoverX}" cy="${leftoverY}" r="3" fill="${leftoverColor}"/>
+    <text class="fig-small" style="fill: ${offsetColor}" x="${offsetX}" y="${offsetY - 8}" text-anchor="middle">${labels.offset}</text>
+    <text class="fig-small" style="fill: ${leftoverColor}" x="${leftoverX + 7}" y="${leftoverY + 4}">${labels.leftover}</text>`;
   // Step 3 adds the offset to the mean, which lands close to the pixel
-  const [x, y] = [starts[2] + 52, 80];
-  const rebuild = `<path class="fig-strong-line fig-dashed" d="M${x} ${y}L${x + 32} ${y - 24}"/>
-    <circle cx="${x}" cy="${y}" r="4" fill="${meanColor}"/>
-    <path class="fig-line" style="stroke: ${offsetColor}; stroke-width: 1.7" d="M${x} ${y}L${x + 27} ${y - 27}" marker-end="url(#quantization-offset)"/>
-    <circle class="fig-point-strong" cx="${x + 32}" cy="${y - 24}" r="3.5"/>
-    <text class="fig-small" x="${x + 38}" y="${y - 28}">${labels.pixel}</text>
-    <text class="fig-small" style="fill: ${meanColor}" x="${x}" y="${y + 16}" text-anchor="middle">${labels.meanAlone}</text>
-    <text class="fig-small" style="fill: ${offsetColor}" x="${x + 20}" y="${y - 4}">${labels.offsetAlone}</text>`;
+  const [x, y] = [starts[2] + 44, 98];
+  const rebuild = `<circle cx="${x}" cy="${y}" r="4" fill="${meanColor}"/>
+    <path class="fig-line" style="stroke: ${offsetColor}; stroke-width: 1.7" d="M${x} ${y}L${x + 42} ${y - 42}" marker-end="url(#quantization-offset)"/>
+    <circle cx="${x + 52}" cy="${y - 48}" r="4" fill="${pixelColor}"/>
+    <text class="fig-small" style="fill: ${meanColor}" x="${x + 10}" y="${y + 4}">${labels.meanAlone}</text>
+    <text class="fig-small" style="fill: ${offsetColor}" x="${x + 14}" y="${y - 26}" text-anchor="end">${labels.offsetAlone}</text>
+    <text class="fig-small" style="fill: ${pixelColor}" x="${x + 60}" y="${y - 44}">${labels.pixel}</text>`;
   // Step 4 stores the two codes and the inverse length in the four bytes of a PNG pixel
   const bytes = [
-    [["R", "G"], `style="stroke: ${meanColor}"`],
-    [["B"], `style="stroke: ${offsetColor}"`],
-    [["A"], ""],
+    [["R", "G"], meanColor],
+    [["B"], offsetColor],
+    [["A"], pixelColor],
   ] as const;
   const storage = bytes
     .map(
-      ([names, box], row) =>
-        `${names.map((name, i) => `<rect class="fig-box" ${box} x="${starts[3] + i * 18}" y="${26 + row * 24}" width="16" height="16" rx="2"/><text class="fig-byte" x="${starts[3] + 8 + i * 18}" y="${37 + row * 24}" text-anchor="middle">${name}</text>`).join("")}<text class="fig-small" x="${starts[3] + 40}" y="${38 + row * 24}">${ABOUT.quantizationBytes[row]}</text>`,
+      ([names, color], row) =>
+        `${names.map((name, i) => `<rect class="fig-box" style="stroke: ${color}" x="${starts[3] + i * 18}" y="${30 + row * 26}" width="16" height="16" rx="2"/><text class="fig-byte" x="${starts[3] + 8 + i * 18}" y="${41 + row * 26}" text-anchor="middle">${name}</text>`).join("")}<text class="fig-small" style="fill: ${color}" x="${starts[3] + 40}" y="${42 + row * 26}">${ABOUT.quantizationBytes[row]}</text>`,
     )
     .join("");
+  // Each step is numbered like the steps of a search
   const steps = ABOUT.quantizationSteps
     .map(
       ([title, caption], i) =>
-        `<text class="fig-step" x="${starts[i]}" y="9">${title}</text><text class="fig-small" x="${starts[i]}" y="114">${caption}</text>`,
+        `<text class="fig-step" x="${starts[i]}" y="10"><tspan class="fig-step-number">${String(i + 1).padStart(2, "0")}</tspan><tspan dx="7">${title}</tspan></text><text class="fig-small" x="${starts[i]}" y="128">${caption}</text>`,
     )
     .join("");
   const chevrons = starts
     .slice(1)
-    .map((start) => `<path class="fig-line" d="M${start - 14} 54l6 6-6 6"/>`)
+    .map((start) => `<path class="fig-line" d="M${start - 14} 62l6 6-6 6"/>`)
     .join("");
   return wrapFigure(
     720,
-    118,
+    132,
     ABOUT.quantizationHeading,
     `<defs>${drawArrowhead("quantization-arrow")}${drawArrowhead("quantization-offset", `fill="${offsetColor}"`)}</defs>
     ${steps}${stage1}${stage2}${rebuild}${storage}${chevrons}`,

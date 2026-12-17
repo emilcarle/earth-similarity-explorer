@@ -1886,7 +1886,6 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
 
 .about-stage-name {
   margin-right: 8px;
-  color: var(--accent);
   font-weight: 600;
 }
 
@@ -1918,7 +1917,6 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
 
 .about-result > h4 {
   margin: 0;
-  color: var(--accent);
   font-family: var(--font-title);
   font-size: 15px;
   font-weight: 600;
@@ -1931,7 +1929,7 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
 }
 
 .about-quantization .about-svg {
-  max-height: 128px;
+  max-height: 140px;
 }
 
 .about-facts {
@@ -2196,6 +2194,12 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
   fill: var(--text);
   font-size: 11px;
   font-weight: 600;
+}
+
+.about-figure .fig-step-number {
+  fill: var(--accent);
+  font-family: var(--font-mono);
+  font-weight: 500;
 }
 
 .about-figure .fig-byte {
