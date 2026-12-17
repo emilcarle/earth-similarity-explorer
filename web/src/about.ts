@@ -8,9 +8,19 @@ import {
   drawWhatCharacterizesIt,
   drawWhereItIs,
 } from "./aboutFigures";
-import { createElement, getElement, initPanelButton } from "./feedback";
+import {
+  createElement,
+  getElement,
+  initPanelButton,
+  toCssColor,
+} from "./feedback";
 import type { LabelSet } from "./release";
-import { ABOUT_CHART_MAX_F1, ABOUT_CHART_TICKS } from "./settings";
+import {
+  ABOUT_CHART_MAX_F1,
+  ABOUT_CHART_TICKS,
+  ABOUT_EVALUATION_COLOR,
+  ABOUT_QUANTIZATION_COLOR,
+} from "./settings";
 import { drawSignature } from "./signature";
 import { ABOUT, labelSetNames } from "./text";
 
@@ -215,6 +225,15 @@ function buildDesignPage(): HTMLElement {
     <p class="about-column-head about-serving-head"><b>${ABOUT.online[0]}</b> ${ABOUT.online[1]}</p>
     <div class="about-serving">${servingNodes}</div>`,
   );
+  // The two results carry their own colours, which their stages and lines take on
+  page.style.setProperty(
+    "--quantization-color",
+    toCssColor(ABOUT_QUANTIZATION_COLOR),
+  );
+  page.style.setProperty(
+    "--evaluation-color",
+    toCssColor(ABOUT_EVALUATION_COLOR),
+  );
   fillSignatures(page);
   return page;
 }
@@ -326,11 +345,14 @@ function linkParts(page: HTMLElement, links: Link[]): void {
   svg.classList.add("about-links");
   svg.setAttribute("aria-hidden", "true");
   page.append(svg);
-  // An arrowhead for each kind of line, in its colour
-  const markers = ["flow", "detail", "serving", "deploy"]
+  // A line that leads to a result takes the result's colour, others their kind's
+  const getStyle = (link: Link) =>
+    link.kind === "detail" ? `to-${link.to}` : link.kind;
+  // An arrowhead for each colour of line
+  const markers = [...new Set(links.map(getStyle))]
     .map(
-      (kind) =>
-        `<marker id="link-${kind}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path class="link-head-${kind}" d="M0 0L10 5L0 10z"/></marker>`,
+      (style) =>
+        `<marker id="link-${style}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path class="link-head-${style}" d="M0 0L10 5L0 10z"/></marker>`,
     )
     .join("");
   const draw = () => {
@@ -364,7 +386,7 @@ function linkParts(page: HTMLElement, links: Link[]): void {
     const lines = links.map((link) => {
       const [from, to] = [find(link.from), find(link.to)];
       const [points, labelAt] = getLinkPoints(from, to, link);
-      const path = `<path class="link link-${link.kind}" d="M${points.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join("L")}" marker-end="url(#link-${link.kind})"/>`;
+      const path = `<path class="link link-${link.kind} link-${getStyle(link)}" d="M${points.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join("L")}" marker-end="url(#link-${getStyle(link)})"/>`;
       const label = link.label
         ? `<text class="link-label link-label-${labelAt[2]}" x="${labelAt[0].toFixed(1)}" y="${labelAt[1].toFixed(1)}">${link.label}</text>`
         : "";
@@ -379,9 +401,11 @@ function linkParts(page: HTMLElement, links: Link[]): void {
   for (const node of page.querySelectorAll("[data-node]")) {
     observer.observe(node);
   }
-  // The parts that lead to another part stand out like the lines
+  // The parts that lead to a result stand out in the result's colour
   for (const link of links.filter((link) => link.kind === "detail")) {
-    page.querySelector(`[data-node="${link.from}"]`)?.classList.add("linked");
+    page
+      .querySelector(`[data-node="${link.from}"]`)
+      ?.classList.add("linked", `linked-to-${link.to}`);
   }
 }
 

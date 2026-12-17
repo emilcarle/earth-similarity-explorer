@@ -437,11 +437,13 @@ export function drawFeatures(): string {
 /** Follow one pixel through both codebooks, then rebuild it and store its two codes. */
 export function drawQuantization(): string {
   const labels = ABOUT.quantizationLabels;
+  // The four steps are equally wide, with a chevron in the gap after each
+  const starts = [0, 186, 372, 558];
   // Step 1 finds the pixel's nearest mean among the stage-1 codebook's means
-  const means = scatterPoints([116, 60], [104, 38], 18);
+  const means = scatterPoints([78, 62], [70, 34], 14);
   const nearest = means.reduce((best, mean) =>
-    Math.hypot(mean[0] - 150, mean[1] - 52) <
-    Math.hypot(best[0] - 150, best[1] - 52)
+    Math.hypot(mean[0] - 100, mean[1] - 54) <
+    Math.hypot(best[0] - 100, best[1] - 54)
       ? mean
       : best,
   );
@@ -455,7 +457,7 @@ export function drawQuantization(): string {
     <text class="fig-small fig-accent-text" x="${meanX}" y="${meanY + 16}" text-anchor="middle">${labels.mean}</text>`;
   // Step 2 matches the leftover, pixel minus mean, to the nearest offset of the stage-2
   // codebook, which all means share
-  const origin = [326, 66];
+  const origin = [starts[1] + 60, 66];
   const offsets = [
     [0, 36],
     [-45, 36],
@@ -484,13 +486,14 @@ export function drawQuantization(): string {
     <text class="fig-small" x="${leftover[0] + 6}" y="${leftover[1] + 2}">${labels.leftover}</text>
     <text class="fig-small fig-accent-text" x="${origin[0] + 10}" y="${origin[1] - 38}">${labels.offset}</text>`;
   // Step 3 adds the offset to the mean, which lands close to the pixel
-  const rebuild = `<path class="fig-strong-line fig-dashed" d="M462 80L494 56"/>
-    <circle class="fig-accent" cx="462" cy="80" r="4"/>
-    <path class="fig-accent-line" d="M462 80L489 53" marker-end="url(#quantization-accent)"/>
-    <circle class="fig-point-strong" cx="494" cy="56" r="3.5"/>
-    <text class="fig-small" x="500" y="52">${labels.pixel}</text>
-    <text class="fig-small fig-accent-text" x="462" y="96" text-anchor="middle">${labels.meanAlone}</text>
-    <text class="fig-small fig-accent-text" x="482" y="76">${labels.offsetAlone}</text>`;
+  const [x, y] = [starts[2] + 52, 80];
+  const rebuild = `<path class="fig-strong-line fig-dashed" d="M${x} ${y}L${x + 32} ${y - 24}"/>
+    <circle class="fig-accent" cx="${x}" cy="${y}" r="4"/>
+    <path class="fig-accent-line" d="M${x} ${y}L${x + 27} ${y - 27}" marker-end="url(#quantization-accent)"/>
+    <circle class="fig-point-strong" cx="${x + 32}" cy="${y - 24}" r="3.5"/>
+    <text class="fig-small" x="${x + 38}" y="${y - 28}">${labels.pixel}</text>
+    <text class="fig-small fig-accent-text" x="${x}" y="${y + 16}" text-anchor="middle">${labels.meanAlone}</text>
+    <text class="fig-small fig-accent-text" x="${x + 20}" y="${y - 4}">${labels.offsetAlone}</text>`;
   // Step 4 stores the two codes and the inverse length in the four bytes of a PNG pixel
   const bytes = [
     [["R", "G"], "fig-box-strong"],
@@ -500,17 +503,18 @@ export function drawQuantization(): string {
   const storage = bytes
     .map(
       ([names, box], row) =>
-        `${names.map((name, i) => `<rect class="fig-box ${box}" x="${586 + i * 18}" y="${26 + row * 24}" width="16" height="16" rx="2"/><text class="fig-byte" x="${594 + i * 18}" y="${37 + row * 24}" text-anchor="middle">${name}</text>`).join("")}<text class="fig-small" x="626" y="${38 + row * 24}">${ABOUT.quantizationBytes[row]}</text>`,
+        `${names.map((name, i) => `<rect class="fig-box ${box}" x="${starts[3] + i * 18}" y="${26 + row * 24}" width="16" height="16" rx="2"/><text class="fig-byte" x="${starts[3] + 8 + i * 18}" y="${37 + row * 24}" text-anchor="middle">${name}</text>`).join("")}<text class="fig-small" x="${starts[3] + 40}" y="${38 + row * 24}">${ABOUT.quantizationBytes[row]}</text>`,
     )
     .join("");
   const steps = ABOUT.quantizationSteps
     .map(
       ([title, caption], i) =>
-        `<text class="fig-step" x="${[0, 270, 430, 586][i]}" y="9">${title}</text><text class="fig-small" x="${[0, 270, 430, 586][i]}" y="114">${caption}</text>`,
+        `<text class="fig-step" x="${starts[i]}" y="9">${title}</text><text class="fig-small" x="${starts[i]}" y="114">${caption}</text>`,
     )
     .join("");
-  const chevrons = [248, 412, 568]
-    .map((x) => `<path class="fig-line" d="M${x} 54l6 6-6 6"/>`)
+  const chevrons = starts
+    .slice(1)
+    .map((start) => `<path class="fig-line" d="M${start - 14} 54l6 6-6 6"/>`)
     .join("");
   return wrapFigure(
     720,
@@ -535,11 +539,11 @@ export function drawClassSignature(): string {
     150,
     ABOUT.evaluationSteps[0][0],
     `<defs>${drawArrowhead("signature-arrow")}${drawArrowhead("signature-accent", "fig-accent")}</defs>
-    ${drawPixels(map, (letter) => (letter === "0" ? paint(0) : paintLand(letter, true)), [0, 60, 14, 2])}
+    ${drawPixels(map, (letter) => (letter === "0" ? `class="fig-accent"` : paintLand(letter, true)), [0, 60, 14, 2])}
     <text class="fig-small" x="39" y="146" text-anchor="middle">${ABOUT.signatureLabels.map}</text>
     <path class="fig-line" d="M84 91H102" marker-end="url(#signature-arrow)"/>
     ${drawPoints(area, `class="fig-point"`, 2.4)}
-    ${drawPoints(members, paint(0), 2.4)}
+    ${drawPoints(members, `class="fig-accent"`, 2.4)}
     <path class="fig-line fig-dashed" d="M160 94L200 40"/>
     <circle class="fig-mean" cx="160" cy="94" r="4"/>
     <circle class="fig-mean" cx="200" cy="40" r="4"/>
@@ -566,7 +570,7 @@ export function drawBestF1(): string {
   const bars = inClass
     .map(
       (count, i) =>
-        `<rect class="fig-point" x="${left + i * width}" y="${base - others[i] * 2.2}" width="${width - 2}" height="${others[i] * 2.2}" rx="1"/><rect x="${left + i * width + 3}" y="${base - count * 2.2}" width="${width - 8}" height="${count * 2.2}" rx="1" ${paint(0)}/>`,
+        `<rect class="fig-point" x="${left + i * width}" y="${base - others[i] * 2.2}" width="${width - 2}" height="${others[i] * 2.2}" rx="1"/><rect x="${left + i * width + 3}" y="${base - count * 2.2}" width="${width - 8}" height="${count * 2.2}" rx="1" class="fig-accent"/>`,
     )
     .join("");
   const toY = (f1: number) => 130 - f1 * 46;

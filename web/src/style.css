@@ -1676,8 +1676,16 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
   transform: translate(0, -50%) rotate(45deg);
 }
 
-/* The second page has a row per pipeline stage that the results and the serving share */
+/* The name of the atlas stands out in the accent */
+.about-name {
+  color: var(--accent);
+}
+
+/* The second page has a row per pipeline stage that the results and the serving share.
+   Its frame stays neutral, and the two results and the stages that lead to them carry
+   the colour. */
 #about-design {
+  --accent: rgb(233 237 240 / 75%);
   position: relative;
   grid-template-columns: minmax(0, 3fr) minmax(0, 6fr) minmax(0, 3fr);
   grid-template-rows: auto repeat(8, minmax(min-content, 1fr));
@@ -1707,7 +1715,7 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
 }
 
 .about-column-head b {
-  color: var(--accent);
+  color: var(--text-faint);
 }
 
 .about-pipeline-head {
@@ -1735,6 +1743,7 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
 
 /* The comparison leads with the atlas in the accent colour, each column under its figure */
 .about-why th {
+  text-align: center;
   font-family: var(--font-title);
   font-size: 15px;
   font-weight: 600;
@@ -1747,7 +1756,8 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
 
 .about-why td {
   width: 50%;
-  padding: 5px 16px 5px 0;
+  padding: 5px 8px;
+  text-align: center;
   color: var(--text-muted);
   font-size: var(--body-size);
 }
@@ -1857,7 +1867,16 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
 }
 
 .about-stage.linked {
+  border-color: color-mix(in srgb, var(--accent) 50%, transparent);
   background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+:is(.about-quantization, .linked-to-quantization) {
+  --accent: var(--quantization-color);
+}
+
+:is(.about-evaluation, .linked-to-evaluation) {
+  --accent: var(--evaluation-color);
 }
 
 .about-stage-number {
@@ -1926,6 +1945,7 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
 .about-facts {
   margin: 0;
   display: flex;
+  text-align: center;
   gap: 24px;
   color: var(--text-muted);
   font-size: 12.5px;
@@ -2048,8 +2068,15 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
 }
 
 .link-detail {
-  stroke: color-mix(in srgb, var(--accent) 70%, transparent);
   stroke-dasharray: 2 3;
+}
+
+.link-to-quantization {
+  stroke: var(--quantization-color);
+}
+
+.link-to-evaluation {
+  stroke: var(--evaluation-color);
 }
 
 .link-serving {
@@ -2065,8 +2092,12 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
   fill: var(--accent);
 }
 
-.link-head-detail {
-  fill: color-mix(in srgb, var(--accent) 70%, transparent);
+.link-head-to-quantization {
+  fill: var(--quantization-color);
+}
+
+.link-head-to-evaluation {
+  fill: var(--evaluation-color);
 }
 
 .link-head-serving,

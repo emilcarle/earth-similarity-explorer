@@ -183,7 +183,7 @@ export const ABOUT = {
     "Attribution",
   ],
   description:
-    "The Signature Atlas turns land-cover classes into signatures in an embedding space instead of areas on a map. Query them for similar pixels, combine them into new land-cover maps, or search for land cover no existing signature captures.",
+    '<span class="about-name">The Signature Atlas</span> turns land-cover classes into signatures in an embedding space instead of areas on a map. Query them for similar pixels, combine them into new land-cover maps, or search for land cover no existing signature captures.',
   whyColumns: ["Land-cover products", "The Signature Atlas"],
   whyCaptions: [
     "One fixed class per pixel, where it was mapped",
