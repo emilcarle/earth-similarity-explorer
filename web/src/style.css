@@ -715,12 +715,6 @@ body[data-view="cloud"] #map-edge {
   transform: translate(var(--tip-shift), 0);
 }
 
-#overlays .tip {
-  --tip-shift: 0;
-  left: auto;
-  right: 0;
-}
-
 #map-overlay {
   position: absolute;
   inset: 0;

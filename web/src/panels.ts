@@ -12,19 +12,12 @@ import {
   CLASS_COLORS,
   CLASS_OVERLAYS,
   HEATMAP_RAMP,
-  MAX_SHOWN_CLASSES,
   OVERLAY_ACCENTS,
   type Overlay,
   type Rgb,
   SELECTION_COLOR,
 } from "./settings";
-import {
-  formatPercent,
-  OVERLAY_NAMES,
-  OVERLAY_TIPS,
-  signatureOverlayLimit,
-  TEXT,
-} from "./text";
+import { formatPercent, OVERLAY_NAMES, TEXT } from "./text";
 
 type LegendRow =
   | { kind: "scale"; title: string; ramp: Rgb[] }
@@ -43,10 +36,6 @@ export function initPanels(
   )) {
     const overlay = button.dataset.overlay as Overlay;
     button.setAttribute("aria-label", OVERLAY_NAMES[overlay]);
-    const tip = button.querySelector(".tip");
-    if (tip) {
-      tip.textContent = OVERLAY_TIPS[overlay];
-    }
     button.addEventListener("click", () => onOverlay(overlay));
   }
   for (const button of document.querySelectorAll<HTMLButtonElement>(
@@ -180,14 +169,7 @@ export function showPanels(app: App): void {
     const overlay = button.dataset.overlay as Overlay;
     button.setAttribute("aria-pressed", String(overlay === app.overlay));
     // A class overlay needs between one and MAX_SHOWN_CLASSES active classes
-    const unavailable = CLASS_OVERLAYS.includes(overlay) && !classesAvailable;
-    button.disabled = unavailable;
-    const tip = button.querySelector(".tip");
-    if (tip) {
-      tip.textContent = unavailable
-        ? signatureOverlayLimit(MAX_SHOWN_CLASSES)
-        : OVERLAY_TIPS[overlay];
-    }
+    button.disabled = CLASS_OVERLAYS.includes(overlay) && !classesAvailable;
   }
   for (const button of document.querySelectorAll<HTMLButtonElement>(
     "#view-toggle button",

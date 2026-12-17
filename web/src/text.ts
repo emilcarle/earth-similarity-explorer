@@ -85,14 +85,6 @@ export const OVERLAY_NAMES: Record<Overlay, string> = {
   association: "Association",
 };
 
-export const OVERLAY_TIPS: Record<Overlay, string> = {
-  trueColour: "True colour imagery",
-  desaturated: "Desaturated imagery",
-  similarity: "Similarity heatmap",
-  classes: "Most probable active signature",
-  association: "Probability of the most probable active signature",
-};
-
 export function formatPercent(value: number, digits = 1): string {
   return `${value.toFixed(digits)} %`;
 }
@@ -120,10 +112,6 @@ export function polygonLimit(max: number): string {
 
 export function vertexLimit(max: number): string {
   return `At most ${max} vertices. Remove a polygon or draw a simpler one`;
-}
-
-export function signatureOverlayLimit(max: number): string {
-  return `Activate between 1 and ${max} signatures`;
 }
 
 export function cellLimit(max: number): string {
