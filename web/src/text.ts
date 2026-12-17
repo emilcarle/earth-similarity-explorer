@@ -72,6 +72,9 @@ export const TEXT = {
   emptyView: "The view is empty",
   noCanvas: "The browser has no 2D canvas",
   similarityAxis: "Similarity",
+  introSubtitle:
+    "Defining land cover as signatures in an embedding space instead of coverage on a map",
+  introEnter: "Enter the atlas with this signature",
 } as const;
 
 export const OVERLAY_NAMES: Record<Overlay, string> = {
@@ -92,6 +95,11 @@ export const OVERLAY_TIPS: Record<Overlay, string> = {
 
 export function formatPercent(value: number, digits = 1): string {
   return `${value.toFixed(digits)} %`;
+}
+
+/** Write the share of the intro's pixels that a signature lights. */
+export function introShare(share: number): string {
+  return `${formatPercent(100 * share)} of the pixels`;
 }
 
 export function polygonName(index: number): string {
@@ -186,8 +194,8 @@ export const ABOUT = {
     '<span class="about-name">The Signature Atlas</span> turns land-cover classes into signatures in an embedding space instead of areas on a map. Query them for similar pixels, combine them into new land-cover maps, or search for land cover no existing signature captures.',
   whyColumns: ["Land-cover products", "The Signature Atlas"],
   whyCaptions: [
-    "One fixed class per pixel, where it was mapped",
-    "Arable land's signature finds it anywhere",
+    "Arable land class assigned per pixel",
+    "Arable land signature associated with every pixel on a scale",
   ],
   productClasses: ["Arable land", "Grassland", "Forest"],
   whyRows: [
@@ -200,14 +208,14 @@ export const ABOUT = {
       "All signatures unified, combined freely",
     ],
     ["One class per pixel", "A probability for every signature"],
-    ["Fixed boundaries", "Boundaries set by you"],
-    ["Distribution only", "Distribution and relationships"],
+    ["Fixed boundaries", "Boundaries set on-the-fly"],
+    ["Spatial distribution only", "Spatial distribution and relationships"],
   ],
   // The example signatures of the figures, in the order of their colour slots
   exampleSignatures: ["Arable land", "Maize", "Grassland"],
   searchHeading: "How a search works",
   searchSteps: [
-    "Select examples",
+    "Make a selection",
     "Derive signature",
     "Score pixels",
     "Highlight matches",
@@ -218,10 +226,10 @@ export const ABOUT = {
     "Compose maps",
     "Understand association",
     "Inspect pixels",
-    "Understand quality",
+    "Assess quality",
     "Delimit classes",
-    "Follow pixels",
-    "See relationships",
+    "Explore similarity",
+    "View relationships",
   ],
   associationCard: ["low", "high"],
   termsHeading: "Terms",
@@ -232,70 +240,61 @@ export const ABOUT = {
     ],
     [
       "Signature",
-      "A direction in embedding space. It points to what sets the selection apart from the area.",
+      "A direction in embedding space that points to what sets the selection apart from the area.",
     ],
     [
       "Similarity score",
-      "A pixel's position along the signature, from 100 % (most similar) to 0 % (least similar).",
+      "A pixel's position along the signature from 100 % (most similar) to 0 % (least similar).",
     ],
     [
-      "Threshold",
-      "The slider's similarity score. Every pixel above it lights up. A marker above the slider shows the threshold where the highlight best matches an active signature, with the F1 it reaches there.",
+      "Similarity threshold",
+      "Cut-off for similarity scores with markers above the slider identifying thresholds where the highlight best matches an active signature.",
     ],
     [
       "Association",
-      "A pixel's probability for its most probable active signature.",
+      "A pixel's probability for its most probable signature among the active signatures.",
     ],
     [
       "F1",
-      "Always the best F1. It is the harmonic mean of precision and recall against the signature's class in the source dataset, at the threshold where the signature performs best. 0–1, higher is better.",
+      "The best harmonic mean under a precision-recall curve against the signature's class in the source dataset from 0 (weak) to 1 (strong).",
     ],
   ],
-  offline: ["Offline:", "A DVC pipeline prepares files for release."],
+  offline: ["Offline", "a DVC pipeline prepares files for release."],
   online: [
-    "Online:",
-    "The app is served via an API on AWS Lambda and deck.gl in the browser.",
+    "Online",
+    "the app is served via an API on AWS Lambda and deck.gl in the browser.",
   ],
   pipelineStages: [
-    [
-      "Inputs",
-      "A config file, a boundary (GeoJSON) and source datasets (a map plus a YAML file with source, license, attribution and classes).",
-    ],
-    [
-      "Export",
-      "Download embeddings from Google Earth Engine as int8 GeoTIFFs in 20 km tiles.",
-    ],
-    [
-      "Sampling",
-      "Random pixels held out for evaluation. Training samples are drawn with weight based on rarity.",
-    ],
+    ["Inputs", "A config file, a boundary (GeoJSON) and source datasets."],
+    ["Export", "Download embeddings as int8 GeoTIFFs in 20 km tiles."],
+    ["Sampling", "Sets of training samples drawn by weight based on rarity."],
     [
       "Training",
-      "A sweep trains 15 two-stage k-means codebooks (5 bit splits × 3 sample weightings) in parallel.",
+      "Train 15 two-stage k-means codebooks with 5 bit splits and 3 sample weightings.",
     ],
     [
       "Assignment",
-      "Each pixel is assigned two codes based on the winning codebook.",
+      "Assign each pixel two codes based on the winning codebook.",
     ],
     [
       "Labels",
-      "Each class gets a signature (from its mean), its quality (best F1) and a probability curve.",
+      "Derive signatures from source datasets and assess their quality.",
     ],
     [
       "Evaluation",
-      "Creates evaluation metrics for the best codebook based on the held-out pixels.",
+      "Calculate evaluation metrics for the best codebook based on an evaluation sample.",
     ],
     ["Release", "Writes the files the API and page serve."],
   ],
-  publish: "publish.sh",
+  publish: "publish",
   quantizationHeading: "Residual vector quantization",
   quantizationLead:
-    "The raw embeddings are too large to be hostable and instantly queryable at scale, especially within free-tier limits. Each pixel's 64 bytes (int8) become 4: two codes and an inverse length.",
+    "The raw embeddings are too large to be hostable and instantly queryable at scale. Each pixel's 64 bytes (int8) become 4: two codes and an inverse length.",
   quantizationSteps: [
-    ["Find the nearest mean", "Stage 1 · K₁ = 65,535 means"],
-    ["Match the leftover", "Stage 2 · K₂ = 256 offsets"],
-    ["Rebuild the pixel", "Mean + offset, scaled to length 1"],
-    ["Store two codes", "4 bytes instead of 64"],
+    ["Calculate the means", "Stage 1 K₁ = 65,535 means"],
+    ["Calculate the offsets", "Stage 2 K₂ = 256 offsets"],
+    ["Approximate the pixel", "Mean + offset, scaled to length 1"],
+    ["Store the approximation", "4 bytes instead of 64"],
   ],
   quantizationLabels: {
     pixel: "pixel",
@@ -318,12 +317,12 @@ export const ABOUT = {
   evaluationHeading: "Signatures and evaluation",
   evaluationSteps: [
     [
-      "From class to signature",
-      "Each signature is built from the mean of all of the class's pixels, calculated with Fisher's linear discriminant.",
+      "Create signatures",
+      "Each signature determines what sets it apart from the mean of all pixels.",
     ],
     [
-      "Best F1",
-      "The signature searches the held-out pixels, and a precision-recall curve identifies the best F1.",
+      "Calculate the best F1",
+      "A precision-recall curve identifies the best F1 for each signature.",
     ],
     [
       "Codebook fidelity",

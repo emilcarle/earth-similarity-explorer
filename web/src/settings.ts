@@ -66,12 +66,23 @@ export const TOOLTIP_CLASS_COUNT = 5;
 export const TOOLTIP_GROW_MS = 280;
 
 export const HIGHLIGHT_FADE_S = 0.45;
-export const TRANSITION_BURST_PX = 46;
-export const TRANSITION_SWIRL_PX = 34;
+// While the cloud loads, the points lift off the map toward the viewer in a wave and
+// breathe, for at least TRANSITION_MIN_FLOAT_S
+export const TRANSITION_LIFT_PX = 24;
+export const TRANSITION_LIFT_S = 0.5;
+export const TRANSITION_LIFT_SPREAD_S = 0.3;
+export const TRANSITION_BREATHING_PX = 3;
 export const TRANSITION_MIN_FLOAT_S = 0.35;
-export const TRANSITION_SETTLE_S = 1.2;
+// Each point flies after a delay of up to the first value (highlighted points) or the
+// second (the rest), for between the two durations, on an arc that bulges outward from the
+// scene's centre by between the two distances
+export const TRANSITION_DELAYS_S: [number, number] = [0.2, 0.5];
+export const TRANSITION_DURATIONS_S: [number, number] = [0.9, 1.2];
+export const TRANSITION_ARC_PX: [number, number] = [30, 90];
+// The last point lands after the longest delay and the longest flight
+export const TRANSITION_FLIGHT_S =
+  Math.max(...TRANSITION_DELAYS_S) + TRANSITION_DURATIONS_S[1];
 export const MAP_FADE_S = 0.45;
-export const TRANSITION_RETURN_S = 1.5;
 // Share of the way back to the map after which the map beyond the cloud's view fades in
 export const TRANSITION_REVEAL_FROM = 0.82;
 export const FLIGHT_S = 0.9;
@@ -231,6 +242,91 @@ export const SMALL_SCREEN_WIDTH_PX = 900;
 export const TOAST_DURATION_MS = 5000;
 export const MARQUEE_SPEED_PX_S = 40;
 export const MARQUEE_PAUSE_S = 1.2;
+
+// The intro cycles through large signatures with short names, each lighting at least 1 %
+// of the pixels, so every one draws a full line
+export const INTRO_SIGNATURES = [
+  "crop-types-2024:1300",
+  "lbm-de-2024-land-cover:B110",
+  "lbm-de-2024-land-cover:B312",
+  "lbm-de-2024-clc:231",
+  "crop-types-2024:1101",
+  "lbm-de-2024-land-cover:B512",
+  "crop-types-2024:1501",
+  "lbm-de-2024-clc:313",
+  "lbm-de-2024-land-cover:B311",
+  "crop-types-2024:1102",
+];
+export const INTRO_ACCENT: Rgb = OVERLAY_ACCENTS.trueColour;
+export const INTRO_CYCLE_S = 3;
+export const INTRO_MORPH_S = 1;
+// Each pixel eases onto the line or back into the ball at its own rate between these two
+export const INTRO_EASE_RATES: [number, number] = [1.4, 4];
+export const INTRO_TURNS_PER_S = 0.03;
+export const INTRO_TILT = 0.32;
+export const INTRO_PERSPECTIVE = 3.2;
+export const INTRO_BREATHING = 0.025;
+// The ball grows from this share of its size while its pixels fade in
+export const INTRO_GROW_FROM = 0.6;
+export const INTRO_GROW_S = 2.2;
+export const INTRO_FADE_IN_S = 0.8;
+export const INTRO_FADE_IN_SPREAD_S = 1.2;
+// The ball's centre sits at this share of the window's height. Its radius is the smaller of
+// the two shares of the window's width and height.
+export const INTRO_BALL_HEIGHT_SHARE = 0.4;
+export const INTRO_BALL_RADIUS_SHARES: [number, number] = [0.22, 0.3];
+// Pixels at the front of the ball are larger and brighter than those at the back. Their
+// sizes are for a ball of INTRO_REFERENCE_RADIUS_PX and grow with its radius.
+export const INTRO_REFERENCE_RADIUS_PX = 250;
+export const INTRO_BACK_SIZE_PX = 1.2;
+export const INTRO_FRONT_SIZE_PX = 2.6;
+export const INTRO_BACK_ALPHA = 0.32;
+export const INTRO_FRONT_ALPHA = 0.92;
+// EOX colours are lifted for the black page by a power and a gain
+export const INTRO_LIFT_POWER = 0.62;
+export const INTRO_LIFT_GAIN = 1.25;
+// The line's width and amplitude are shares of the ball's radius
+export const INTRO_LINE_WIDTH_SHARE = 2.5;
+export const INTRO_LINE_AMPLITUDE_SHARE = 0.42;
+export const INTRO_LINE_DELAY_S = 0.6;
+export const INTRO_LINE_FADE_IN_S = 1;
+export const INTRO_LINE_POINT_PX = 2.7;
+export const INTRO_LINE_GAIN = 1.25;
+export const INTRO_LINE_SPREAD_PX = 9;
+export const INTRO_HOVER_TINT = 0.7;
+export const INTRO_HOVER_EASE_RATE = 8;
+export const INTRO_HIT_MARGIN_PX = 18;
+export const INTRO_LABEL_GAP_PX = 36;
+export const INTRO_LABEL_RISE_PX = 52;
+export const INTRO_LABEL_MARGIN_PX = 24;
+export const INTRO_NAME_SIZES_PX: [number, number] = [28, 44];
+export const INTRO_TITLE_GAP_SHARE = 0.05;
+// Seconds after the click at which each part of the entry starts, and how long it takes
+export const INTRO_SPIN_STOP_S = 1.5;
+export const INTRO_TITLE_START_S = 0.25;
+export const INTRO_TITLE_S = 1.7;
+export const INTRO_TITLE_FADE_S = 0.25;
+export const INTRO_LINE_FADE_OUT_S = 0.4;
+export const INTRO_PANELS_START_S = 1.1;
+export const INTRO_LINE_DOCK_START_S = 1.9;
+export const INTRO_LINE_DOCK_S = 0.5;
+export const INTRO_MAP_START_S = 2.2;
+export const INTRO_UNLIT_FADE_START_S = 2.6;
+export const INTRO_UNLIT_FADE_S = 0.7;
+// The intro leaves once the app's own highlight has had time to fade in
+export const INTRO_LEAVE_START_S = 3.4;
+export const INTRO_LEAVE_S = 0.6;
+// Each pixel leaves for the map after a delay of up to the first value (pixels on the line)
+// or the second (pixels in the ball), and flies for between the two durations
+export const INTRO_FLIGHT_START_S = 0.2;
+export const INTRO_FLIGHT_DELAYS_S: [number, number] = [0.25, 0.95];
+export const INTRO_FLIGHT_DURATIONS_S: [number, number] = [1.3, 1.6];
+// The arc bulges outward from the ball's centre by between these two distances
+export const INTRO_ARC_PX: [number, number] = [40, 120];
+// Pixels land slightly larger than their ground size, so the map shows no gaps between them
+export const INTRO_LANDING_GROWTH = 1.08;
+// The lit pixels stay on the map as a highlight, stronger than the app's own
+export const INTRO_LIT_OPACITY = 0.75;
 
 // The About figures draw only with the overlays' accents and the colours of the land.
 // Three accents colour the example signatures, the Association accent its probability.

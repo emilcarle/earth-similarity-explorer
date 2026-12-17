@@ -79,6 +79,11 @@ type CodeBindings = {
   codes_previousStage2Scores: Texture;
 };
 
+/** Write a number as a GLSL float. */
+export function toGlslFloat(value: number): string {
+  return value.toFixed(4);
+}
+
 export function toGlslColor(rgb: Rgb): string {
   return `vec3(${rgb.map((channel) => (channel / 255).toFixed(4)).join(", ")})`;
 }

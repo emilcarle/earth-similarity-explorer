@@ -12,7 +12,7 @@ Live webpage: <https://emilcarle.github.io/signature-atlas/>
 [![CI](https://github.com/emilcarle/signature-atlas/actions/workflows/ci.yml/badge.svg)](https://github.com/emilcarle/signature-atlas/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-## Features
+## What it does
 
 - **Similarity search:** click pixels, draw polygons or select signatures to find similar pixels.
 - **Threshold slider:** finely control how strict "similar" is to delineate searches.
@@ -22,7 +22,7 @@ Live webpage: <https://emilcarle.github.io/signature-atlas/>
 - **Understand quality:** every signature shows its F1 score against its class in the source dataset.
 - **Explore relationships:** follow the pixels between map and 3D cloud view, visualizing the relationship between pixels, signatures and the similarity score.
 
-## Motivation
+## Why it exists
 
 Land-cover products answer the question "what is here?" in a pre-defined spatial, temporal, and taxonomical scope. They are, by definition, inflexible. Varying spatial and temporal scopes make it difficult to combine products, and fixed taxonomies gate new classes behind training data collection and model training. The Signature Atlas solves both of those issues by describing classes by **what characterizes them** instead of **where they are**. All source datasets are unified in a single 10 m grid, embedding space and annual release, eliminating mismatches between datasets. Flexibility is at the core of the Signature Atlas: land-cover maps can be generated from any set of signatures or custom pixels and polygons, using any similarity threshold.
 
@@ -36,7 +36,7 @@ The availability of global standardized embedding datasets challenges us to reim
 | Class boundaries are fixed | The user sets the boundary on-the-fly |
 | Shows the spatial distribution of classes | Shows both the spatial distribution and the relationships between signatures |
 
-## Systems design
+## How it works
 
 The repository consists of an offline pipeline and an online system that serves its output. Offline, a DVC pipeline runs locally and produces release files which publish.sh uploads to AWS S3. Online, GitHub Pages hosts the page, CloudFront delivers the release files, the API (FastAPI on AWS Lambda) calculates the scores, and the browser's GPU renders the visuals. GitHub Actions is responsible for testing, a fixture pipeline, and automated deployment.
 
@@ -117,7 +117,7 @@ A training sweep compares models with different K₁ and K₂ splits and trainin
 
 *E: Relative approximation error. 1 − cosine on held-out pixels divided by the scan codebook's error (lower is better). The winning codebook is highlighted in bold.*
 
-### Search: signatures
+### Signatures
 
 A search ranks pixels by the selection's **signature**, which is calculated with Fisher's linear discriminant:
 
@@ -152,7 +152,7 @@ Pixel-level signature probabilities, P(signature | score), are fitted by the pip
 | `GET /areas/{area}/classes/{key}` | A signature's own scores |
 | `GET /areas/{area}/pixel-info` | Each signature's probability for a pixel |
 
-### Operations and deployment
+### Operations
 
 The project has a fully integrated CI/CD pipeline run by GitHub Actions. CI runs on every pull request (squash merge required): the Python and TypeScript test suites (pytest, Vitest), ty, ruff and Biome, in addition to a full pipeline run on a small fixture area (the municipality of Schlehdorf, 25 km²) stored in the repository. pytest then checks the fixture's release against its export (approximation error, rank correlation of the search scores). After a merge into `main`, CD rebuilds and redeploys the API with AWS SAM and the GitHub Page if relevant files have changed.
 

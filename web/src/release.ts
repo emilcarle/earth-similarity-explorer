@@ -40,6 +40,7 @@ export type LabelClass = {
   name: string;
   pixels: number;
   best_f1: number;
+  threshold: number;
   curve_scores: number[];
   curve_probabilities: number[];
 };

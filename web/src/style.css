@@ -2465,6 +2465,233 @@ body[data-small-screen="true"] #dock {
   }
 }
 
+/* The intro's black page covers the map until the visitor enters, then fades to show it */
+#intro-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  background: #000;
+  transition: opacity var(--slow) ease;
+}
+
+#intro-backdrop.lifted {
+  opacity: 0;
+}
+
+/* The intro's pixels fly below the interface, and its words stay above it */
+#intro-pixels {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+#intro {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+#intro-title {
+  position: absolute;
+  top: 75%;
+  left: 50%;
+  transform: translateX(-50%);
+  text-align: center;
+  white-space: nowrap;
+}
+
+/* The heading is only as wide as its words, so its flight into the toolbar scales them */
+#intro-heading {
+  display: inline-block;
+  margin: 0;
+  font-family: var(--font-title);
+  font-size: clamp(34px, 4.4vw, 60px);
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  transform-origin: 0 0;
+}
+
+/* The subtitle stays on one line and shrinks with the window */
+#intro-title p {
+  margin: 0.9em 0 0;
+  color: var(--text-muted);
+  font-size: clamp(12px, 1.35vw, 19px);
+  line-height: 1.45;
+  transition: opacity var(--medium) ease;
+}
+
+#intro-line {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+#intro-path {
+  fill: none;
+  stroke: rgb(255 255 255 / 55%);
+  stroke-width: 1;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition:
+    stroke 0.25s ease,
+    stroke-width 0.25s ease,
+    filter 0.25s ease;
+}
+
+/* The line turns white in the accent's glow while the visitor hovers over it */
+#intro.hovering #intro-path {
+  stroke: #fff;
+  stroke-width: 2;
+  filter: drop-shadow(
+      0 0 6px color-mix(in srgb, var(--accent) 85%, transparent)
+    )
+    drop-shadow(0 0 18px color-mix(in srgb, var(--accent) 45%, transparent));
+}
+
+#intro-zero {
+  fill: none;
+  stroke: rgb(255 255 255 / 22%);
+  stroke-width: 1;
+  stroke-dasharray: 3 4;
+}
+
+#intro-line.docked #intro-path {
+  stroke: #fff;
+  stroke-width: 1.3;
+  filter: drop-shadow(
+    0 0 3px color-mix(in srgb, var(--accent) 80%, transparent)
+  );
+}
+
+#intro-line.docked #intro-zero {
+  visibility: hidden;
+}
+
+/* The line's clickable box, with no look of its own beyond the cursor */
+#intro-hit {
+  position: absolute;
+  border-radius: 12px;
+  pointer-events: auto;
+}
+
+#intro-hit:focus-visible {
+  outline: 1px solid rgb(255 255 255 / 40%);
+}
+
+#intro.entering #intro-hit {
+  pointer-events: none;
+}
+
+#intro-label {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  white-space: nowrap;
+  transition: opacity var(--medium) ease;
+}
+
+#intro-source {
+  color: var(--accent);
+  font-size: 13px;
+  letter-spacing: 0.14em;
+}
+
+#intro-name {
+  font-family: var(--font-title);
+  font-weight: 500;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+}
+
+#intro-share {
+  color: var(--text-faint);
+  font-size: 12.5px;
+  letter-spacing: 0.14em;
+}
+
+/* A new signature's label comes in from a slight blur */
+#intro-label .swap {
+  animation: intro-swap 0.6s var(--ease-out);
+}
+
+@keyframes intro-swap {
+  from {
+    opacity: 0;
+    translate: 0 6px;
+    filter: blur(4px);
+  }
+}
+
+#intro.entering :is(#intro-label, #intro-title p) {
+  opacity: 0;
+}
+
+/* The interface waits off screen during the intro and comes in when the visitor enters */
+body[data-intro] :is(#view-toggle, #overlay-column, #dock) {
+  transition:
+    translate 0.9s var(--ease-out),
+    opacity 0.6s ease;
+}
+
+body[data-intro="playing"] #view-toggle {
+  translate: calc(-100% - 40px) 0;
+  opacity: 0;
+}
+
+body[data-intro="playing"] #overlay-column {
+  translate: calc(100% + 40px) 0;
+  opacity: 0;
+}
+
+body[data-intro="playing"] #dock {
+  translate: 0 140%;
+  opacity: 0;
+}
+
+body[data-intro="playing"] :is(#ui .panel, #map-edge) {
+  pointer-events: none;
+}
+
+body[data-intro="playing"] #map-edge {
+  opacity: 0;
+}
+
+body[data-intro="entering"] #overlay-column {
+  transition-delay: 0.12s;
+}
+
+body[data-intro="entering"] #dock {
+  transition-delay: 0.05s;
+}
+
+/* The intro's line stands in for the search's own line until the intro leaves */
+#signature-preview {
+  transition: opacity var(--medium) ease;
+}
+
+body[data-intro] #signature-preview {
+  opacity: 0;
+}
+
+/* The toolbar's title waits while the intro's title flies into its place */
+#atlas-title.pending {
+  visibility: hidden;
+}
+
+/* Measuring where the interface lands moves it there without its transitions */
+body.intro-measuring[data-intro] :is(#view-toggle, #overlay-column, #dock) {
+  transition: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   :root,
   .icon,

@@ -21,6 +21,7 @@ function buildClass(
     name: "Class",
     pixels,
     best_f1: 0.5,
+    threshold: 0,
     curve_scores: scores,
     curve_probabilities: probabilities,
   };
