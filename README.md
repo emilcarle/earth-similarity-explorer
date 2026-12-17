@@ -2,6 +2,11 @@
 
 The Signature Atlas turns land-cover classes into signatures in an embedding space instead of areas on a map. Query them for similar pixels, combine them into new land-cover maps, or search for land cover no existing signature captures.
 
+| Term | Definition |
+| --- | --- |
+| **Embedding space** | Google's AlphaEarth embeddings contain 64-dimensional vectors in a 10 m spatial resolution learned from a year of satellite observations. Pixels with similar land cover have similar vectors. |
+| **Signature** | The vector that best separates a pixel or a group of pixels from the rest of the area. A pixel's similarity is its projection onto the signature. |
+
 Live webpage: <https://emilcarle.github.io/signature-atlas/>
 
 [![CI](https://github.com/emilcarle/signature-atlas/actions/workflows/ci.yml/badge.svg)](https://github.com/emilcarle/signature-atlas/actions/workflows/ci.yml)
@@ -11,17 +16,17 @@ Live webpage: <https://emilcarle.github.io/signature-atlas/>
 
 - **Similarity search:** click pixels, draw polygons or select signatures to find similar pixels.
 - **Threshold slider:** finely control how strict "similar" is to delineate searches.
-- **Blend signatures:** mix pixels, polygons and signatures to pinpoint a signature definition.
+- **Blend signatures:** mix pixels, polygons and signatures to pinpoint a search.
 - **Compose land-cover maps:** activate any set of signatures and assign every pixel its strongest signature.
 - **Inspect pixels:** see any pixel's own signature, its similarity score and the signatures it is most closely associated with.
-- **Assess quality:** every signature shows its F1 score against its class in the source dataset.
+- **Understand quality:** every signature shows its F1 score against its class in the source dataset.
 - **Explore relationships:** follow the pixels between map and 3D cloud view, visualizing the relationship between pixels, signatures and the similarity score.
 
 ## Motivation
 
-Land-cover products answer the question "what is here?" in a pre-defined spatial, temporal, and taxonomical scope. They are, by definition, inflexible. Varying spatial and temporal scopes makes it difficult to combine products and fixed taxonomies makes identifying new classes gated behind data collection and model training. The Signature Atlas solves both of those issues by describing classes by **what characterizes them** instead of **where they are**. All source datasets are unified in a single 10x10m grid, embedding space and annual release, elimating mismatches between datasets. Signatures from different source datasets can be combined freely and the user can create entirely new ones, removing restrictions related to fixed taxonomies.
+Land-cover products answer the question "what is here?" in a pre-defined spatial, temporal, and taxonomical scope. They are, by definition, inflexible. Varying spatial and temporal scopes make it difficult to combine products, and fixed taxonomies gate new classes behind training data collection and model training. The Signature Atlas solves both of those issues by describing classes by **what characterizes them** instead of **where they are**. All source datasets are unified in a single 10 m grid, embedding space and annual release, eliminating mismatches between datasets. Flexibility is at the core of the Signature Atlas: land-cover maps can be generated from any set of signatures or custom pixels and polygons, using any similarity threshold.
 
-The availability of global standardized embedding datasets challenges us to reimagine how land-cover classification can be stored, shared and communicated. The Signature Atlas brings the embedding space to the user in an easily queryable form, enabling non-technical persons to explore the similarity space that otherwise would only be accessible to remote-sensing specialists.
+The availability of global standardized embedding datasets challenges us to reimagine how land-cover classification can be stored, shared and communicated. The Signature Atlas brings the embedding space to the user in an easily queryable form, enabling non-technical users to explore the similarity space that otherwise would only be accessible to remote-sensing specialists.
 
 | Land-Cover Products | The Signature Atlas |
 | --- | --- |
@@ -33,7 +38,7 @@ The availability of global standardized embedding datasets challenges us to reim
 
 ## Systems design
 
-The system consists of an offline pipeline and an online system that serves its output. Offline, a DVC pipeline runs locally and produces release files, which publish.sh uploads to AWS S3. Online, GitHub Pages hosts the page, CloudFront delivers the release files, the API (FastAPI on AWS Lambda) calculates the scores, and the browser's GPU renders the visuals. GitHub Actions is responsible for testing, a fixture pipeline, and deployment.
+The repository consists of an offline pipeline and an online system that serves its output. Offline, a DVC pipeline runs locally and produces release files which publish.sh uploads to AWS S3. Online, GitHub Pages hosts the page, CloudFront delivers the release files, the API (FastAPI on AWS Lambda) calculates the scores, and the browser's GPU renders the visuals. GitHub Actions is responsible for testing, a fixture pipeline, and automated deployment.
 
 ```mermaid
 flowchart LR
@@ -83,16 +88,16 @@ The project runs as a staged DVC pipeline (`export → sampling → training →
 6. **Evaluation:** Creates evaluation metrics for the best codebook based on the held-out pixels.
 7. **Release:** Writes the files the API and page serve.
 
-### Compression: a two-stage codebook
+### Residual Vector Quantization
 
-The raw AlphaEarth embeddings are too large to be hostable and instantly queryable at scale, especially within free-tier limits. This project trains a k-means two-stage codebook to describe the embeddings with residual vector quantization. The codebook represents Upper Bavaria with 66 MB in memory and 422 MB in storage instead of 11.2 GB in memory and 6.23 GB in storage: a **compression of 99.42 % in memory and 93.23 % in storage**.
+The raw embeddings are too large to be hostable and instantly queryable at scale, especially within free-tier limits. This project trains a k-means two-stage codebook to describe the embeddings using residual vector quantization. Each pixel's 64 bytes (int8) become 4: two codes and an inverse length. For Upper Bavaria, the API answers a search from 66 MB in memory instead of 11.2 GB, and the whole release takes 692 MB of storage instead of 6.23 GB of GeoTIFFs: a compression of **99.4 %** in memory and **88.9 %** in storage.
 
 | Code | Description | Winning K |
 | --- | --- | --- |
 | **Stage 1** | spherical k-means groups the pixels into K₁ codes. | 65,535 |
 | **Stage 2** | k-means groups the residuals (pixel minus its stage-1 mean) into K₂ codes. | 256 |
 
-A training sweep compares models with different K₁ and K₂ splits and training sample compositions. K₁ and K₂ are described within max 24 RGB bits so that the output fits in a PNG tile (including inverse vector lengths). A stratified rarity-weighted sample created via an initial codebook scan adjusts the share of rare pixels in the training set.
+A training sweep compares models with different K₁ and K₂ splits and training sample compositions. K₁ and K₂ share the 24 RGB bits of a PNG tile with the inverse length in the alpha byte. A stratified rarity-weighted sample created via an initial codebook scan adjusts the share of rare pixels in the training set.
 
 <!-- markdownlint-disable MD033 -->
 <table>
@@ -102,7 +107,9 @@ A training sweep compares models with different K₁ and K₂ splits and trainin
   </thead>
   <tbody>
     <tr><td>12 + 12</td><td>8,191</td><td>0.625</td><td>0.603</td><td>0.587</td></tr>
+    <tr><td>13 + 11</td><td>10,239</td><td>0.599</td><td>0.576</td><td>0.557</td></tr>
     <tr><td>14 + 10</td><td>17,407</td><td>0.575</td><td>0.549</td><td>0.526</td></tr>
+    <tr><td>15 + 9</td><td>33,279</td><td>0.546</td><td>0.519</td><td>0.500</td></tr>
     <tr><td>16 + 8</td><td>65,791</td><td>0.515</td><td>0.488</td><td><b>0.469</b></td></tr>
   </tbody>
 </table>
@@ -112,11 +119,11 @@ A training sweep compares models with different K₁ and K₂ splits and trainin
 
 ### Search: signatures
 
-A search ranks pixels by a **signature**, a direction in embedding space computed from the selection and the area. A pixel is similar when it shares what sets the selection apart from the area as a whole. Calculated with Fisher's linear discriminant:
+A search ranks pixels by the selection's **signature**, which is calculated with Fisher's linear discriminant:
 
 ```math
 w = \left(S + \alpha\,\tau\,I\right)^{-1}\left(\mu_{\text{sel}} - \mu_{\text{area}}\right),
-\qquad \tau = \frac{\operatorname{tr}(S)}{64},
+\qquad \tau = \frac{\mathrm{tr}(S)}{64},
 \qquad \text{score}(x) = \frac{w}{\lVert w \rVert} \cdot \hat{x}
 ```
 
@@ -131,7 +138,7 @@ Fisher's linear discriminant performed better than cosine on 71 of 73 classes. �
 
 An API runs in a container (arm64, 2 GB) on AWS Lambda and serves the calculations to the browser responsible for rendering. Release files are stored and read from AWS S3. Each pixel's codes are stored in a PNG, with its two codes in the RGB bytes and its inverse length in the alpha byte.
 
-When performing a search, the API scores each of the K₁ + K₂ codes. The browser's GPU then turns these into scores for all 175 million pixels: a pixel's score is the sum of its two codes' scores times its inverse length. A search costs one response of about 140 KB. Moving the slider costs nothing.
+When performing a search, the API scores each of the K₁ + K₂ codes. The browser's GPU then turns these into scores for every pixel in view: a pixel's score is the sum of its two codes' scores times its inverse length. A search costs one response of about 140 KB. Moving the slider costs nothing.
 
 The API fits the axes to the pixels in view when requested for a point cloud and returns one 3D position per code. The vertex shader places each pixel from its two codes.
 
@@ -147,7 +154,7 @@ Pixel-level signature probabilities, P(signature | score), are fitted by the pip
 
 ### Operations and deployment
 
-The project has a fully integrated CI/CD pipeline run by GitHub Actions on merge into `main` (squash required). The CI pipeline runs the Python and TypeScript test suites (pytest, Vitest), ty, ruff and Biome in addition to a full pipeline run on a small fixture area (the municipality of Schlehdorf, 25 km²) stored in the repository. The fixture run is evaluated on its performance. The CD pipeline rebuilds and redeploys the API with AWS SAM if relevant files have changed.
+The project has a fully integrated CI/CD pipeline run by GitHub Actions. CI runs on every pull request (squash merge required): the Python and TypeScript test suites (pytest, Vitest), ty, ruff and Biome, in addition to a full pipeline run on a small fixture area (the municipality of Schlehdorf, 25 km²) stored in the repository. pytest then checks the fixture's release against its export (approximation error, rank correlation of the search scores). After a merge into `main`, CD rebuilds and redeploys the API with AWS SAM and the GitHub Page if relevant files have changed.
 
 `dvc.lock` records the code, parameters and outputs of every stage so that `dvc repro` only reruns what changed. Tuned variables are stored in `params.yaml`.
 
@@ -192,13 +199,13 @@ Each evaluation pixel's approximation is compared with its embedding by cosine s
 | --- | --- | --- | --- | --- | --- |
 | Mean cosine to the embedding | 0.989 | 0.980 | 0.970 | 0.960 | 0.953 |
 
-On average, an approximation has a cosine of **0.983** to its embedding, and the codebook explains **93.6 %** of the embeddings' variance. Precision falls with rarity, but even the rarest 0.1 % of pixels keep a cosine of 0.95.
+On average, an approximation has a cosine of **0.983** to its embedding, and the codebook explains **93.6 %** of the embeddings' variance. Mean cosine to the embedding falls with rarity, but even the rarest 0.1 % of pixels keep a cosine of 0.95.
 
 **2. Does the search find the same pixels?**
 
 Each class signature is used for two searches: one over the raw embeddings and one over the codebook. Both searches are scored by their best F1 against the source dataset. C shows how much of the raw search's F1 the codebook search keeps.
 
-| Source dataset | Best F1: raw / codebook | C [95 % CI] |
+| Source dataset | Median best F1: raw / codebook | C [95 % CI] |
 | --- | --- | --- |
 | LBM-DE 2024 land cover | 0.524 / 0.514 | 0.983 [0.967, 0.994] |
 | LBM-DE 2024 CORINE classes | 0.504 / 0.493 | 0.982 [0.975, 0.990] |
@@ -232,7 +239,7 @@ Signatures of classes that cover large areas and are physically distinct score h
 | LBM-DE 2024 CORINE classes | 0.320 | 0.275 |
 | Thünen crop types 2024 | 0.188 | 0.148 |
 
-The median F1 is **0.19–0.32** for a polygon and **0.15–0.28** for a single pixel, against 0.36–0.51 for a class signature. Polygons perform better than pixels because their custom signature carries less noise.
+The median F1 is **0.19–0.32** for a polygon and **0.15–0.28** for a single pixel, against 0.36–0.51 for a class signature. Polygons perform better than pixels because their custom signature carries less noise. The F1 values are expectedly low: single selections carry a lot of noise and information that is not captured by the class as a whole.
 
 ## Limitations
 
@@ -241,14 +248,15 @@ The median F1 is **0.19–0.32** for a polygon and **0.15–0.28** for a single 
 - **Signature F1 is defined by and measured against source datasets that have errors of their own:** for example, LBM-DE has a 1 ha minimum mapping unit and the Thünen crop map is itself a satellite classification with a reported precision of only 0.56 for lupin.
 - **Highlights are overstated when zoomed out:** a screen pixel lights up if any tile pixel under it is above a threshold making disproportionately high amounts of tiles light up when viewing coarser tile sets.
 - **Problematic quality assessment for new years:** signatures could be applied to later embedding years but measuring their quality would need new source datasets for that year.
-- **Scale requires exponentially more infrastructure:** a larger spatial extent scales linearly with area (size of tile sets) but exponentially with land cover complexity (more codes needed to capture variance, more bits required for storage). Training run CPU requirements scale exponentially with K.
+- **Scale requires exponentially more infrastructure:** Size requirements grow linearly with area (more tiles) but each extra bit of K₁ doubles code count and training time. Larger K would require more bits in storage which multiplies with the area to calculate storage.
+
 - **Weak signatures are superseded by stronger ones:** pixels are always assigned their strongest signature and when several signatures compete in the same space weaker signatures are rarely assigned. For example, crops under 0.1 % of the area (lupin, sunflower) compete with far more common crops that look alike (soy, potato, peas).
-- **Cold start:** after a dormant period a new instance must first load the release files (median 3.6 s, up to 7 s).
+- **Cold start:** after a dormant period a new instance must first import its libraries and load the release files before answering (median 3.6 s, up to 8.5 s). The first start after a deployment takes about 20 s.
 
 ## Future work
 
 - **Explore ways to improve the codebook:** A 17 + 7 bit split (requires more storage), k-means on whitened vectors.
-- **Expand the spatial scope:** Create the application for all of Germany (~120 GB of raw embeddings in int8).
+- **Expand the spatial scope:** Create the application for all of Germany (~3.6 billion pixels: ~230 GB of raw int8 embeddings in memory and ~130 GB of GeoTIFFs in storage).
 - **Expand the Signature Atlas:** Add signatures from more source datasets.
 - **Implement new functionality:** Explore differences in coverage between signatures, create and save custom signatures, and more.
 
@@ -264,7 +272,7 @@ The median F1 is **0.19–0.32** for a polygon and **0.15–0.28** for a single 
 | Cloud | AWS Lambda (container image, arm64, Lambda Web Adapter), S3, CloudFront, ECR, CloudWatch, SNS, AWS SAM; GitHub Pages |
 | Quality | uv, ruff, ty, pytest, pre-commit, Biome, Vitest (browser mode, Playwright), GitHub Actions |
 
-## Repository layout
+## Repository
 
 ```text
 src/earth_similarity_explorer/
@@ -281,7 +289,7 @@ dvc.yaml, params.yaml   pipeline definition and tuned parameters
 Dockerfile           the API's container image
 ```
 
-## Running it
+## How to run it
 
 Locally, anyone can run the checks, the tests and the whole pipeline on the small fixture area. The page itself needs a release of Upper Bavaria (or another region) which requires exporting via Google Earth Engine in addition to a set of source datasets.
 

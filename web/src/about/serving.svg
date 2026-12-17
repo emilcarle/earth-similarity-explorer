@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="about-svg" viewBox="0 0 420 372" role="img" aria-label="How the release reaches the browser">
+  <defs>
+    <marker id="serving-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="fig-text-fill" d="M0 0L10 5L0 10z"/></marker>
+  </defs>
+
+  <!-- The release arrives in S3, the API reads it there -->
+  <path class="fig-accent-line" d="M90 2V58" marker-end="url(#serving-arrow)"/>
+  <text class="fig-small fig-accent-text" x="100" y="28">publish.sh</text>
+  <rect class="fig-box fig-dashed" x="240" y="0" width="180" height="36" rx="4"/>
+  <text class="fig-title" x="252" y="16">Kill switch</text>
+  <text class="fig-small" x="252" y="30">stops the API on a surge</text>
+  <rect class="fig-box" x="0" y="60" width="180" height="40" rx="4"/>
+  <text class="fig-title" x="12" y="77">S3</text>
+  <text class="fig-small" x="12" y="92">release files</text>
+  <rect class="fig-box fig-box-accent" x="240" y="60" width="180" height="40" rx="4"/>
+  <text class="fig-title" x="252" y="77">Lambda · FastAPI</text>
+  <text class="fig-small" x="252" y="92">scores the codes</text>
+  <path class="fig-line fig-dashed" d="M330 36V58" marker-end="url(#serving-arrow)"/>
+  <path class="fig-line" d="M180 80H238" marker-end="url(#serving-arrow)"/>
+
+  <!-- CloudFront hands tiles and scores to the browser -->
+  <rect class="fig-box" x="0" y="150" width="180" height="40" rx="4"/>
+  <text class="fig-title" x="12" y="167">CloudFront</text>
+  <text class="fig-small" x="12" y="182">HTTPS and cache</text>
+  <path class="fig-line" d="M90 100V148" marker-end="url(#serving-arrow)"/>
+  <text class="fig-small" x="98" y="128">code tiles</text>
+  <path class="fig-line" d="M300 100V170H182" marker-start="url(#serving-arrow)" marker-end="url(#serving-arrow)"/>
+  <rect class="fig-box fig-box-accent" x="0" y="240" width="180" height="40" rx="4"/>
+  <text class="fig-title" x="12" y="257">Browser · deck.gl</text>
+  <text class="fig-small" x="12" y="272">the GPU renders every pixel</text>
+  <path class="fig-line" d="M90 190V238" marker-end="url(#serving-arrow)"/>
+  <text class="fig-small" x="98" y="218">tiles and scores</text>
+  <rect class="fig-box" x="240" y="240" width="140" height="40" rx="4"/>
+  <text class="fig-title" x="252" y="257">EOX</text>
+  <text class="fig-small" x="252" y="272">Sentinel-2 imagery</text>
+  <path class="fig-line" d="M240 260H182" marker-end="url(#serving-arrow)"/>
+
+  <!-- GitHub serves the page and deploys both parts -->
+  <rect class="fig-box" x="0" y="330" width="180" height="40" rx="4"/>
+  <text class="fig-title" x="12" y="347">GitHub Pages</text>
+  <text class="fig-small" x="12" y="362">the page</text>
+  <path class="fig-line" d="M90 330V282" marker-end="url(#serving-arrow)"/>
+  <rect class="fig-box fig-dashed" x="240" y="330" width="180" height="40" rx="4"/>
+  <text class="fig-title" x="252" y="347">GitHub Actions</text>
+  <text class="fig-small" x="252" y="362">CI, deploy on merge</text>
+  <path class="fig-line fig-dashed" d="M240 350H182" marker-end="url(#serving-arrow)"/>
+  <path class="fig-line fig-dashed" d="M405 330V102" marker-end="url(#serving-arrow)"/>
+  <text class="fig-small" x="398" y="214" text-anchor="end">deploy</text>
+</svg>

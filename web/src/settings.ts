@@ -222,7 +222,35 @@ export const POLYGON_CURSOR = toCursor(
   "crosshair",
 );
 
+// The interface is laid out for a window of this size and scaled to fit any other
+export const UI_REFERENCE_WIDTH_PX = 1630;
+export const UI_REFERENCE_HEIGHT_PX = 940;
+// Below this scale the interface stops shrinking, so text stays readable on small screens
+export const UI_MIN_SCALE = 0.85;
 export const SMALL_SCREEN_WIDTH_PX = 900;
 export const TOAST_DURATION_MS = 5000;
 export const MARQUEE_SPEED_PX_S = 40;
 export const MARQUEE_PAUSE_S = 1.2;
+
+// The About figures draw only with the overlays' accents and the colours of the land.
+// Three accents colour the example signatures, the Association accent its probability.
+export const ABOUT_SIGNATURE_COLORS: Rgb[] = [
+  OVERLAY_ACCENTS.desaturated,
+  OVERLAY_ACCENTS.similarity,
+  OVERLAY_ACCENTS.classes,
+];
+export const ABOUT_ASSOCIATION_COLOR = OVERLAY_ACCENTS.association;
+export const ABOUT_BEST_F1_COLOR = OVERLAY_ACCENTS.association;
+// Each part of a pixel's codes keeps one accent through the quantization figure, and the
+// pixel itself stays grey
+export const ABOUT_QUANTIZATION_COLORS: Record<
+  "mean" | "offset" | "leftover" | "inverseLength",
+  Rgb
+> = {
+  mean: OVERLAY_ACCENTS.desaturated,
+  offset: OVERLAY_ACCENTS.similarity,
+  leftover: OVERLAY_ACCENTS.association,
+  inverseLength: OVERLAY_ACCENTS.classes,
+};
+export const ABOUT_CHART_MAX_F1 = 0.6;
+export const ABOUT_CHART_TICKS = [0, 0.2, 0.4, 0.6];

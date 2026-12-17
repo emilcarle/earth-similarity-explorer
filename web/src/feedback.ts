@@ -1,13 +1,38 @@
 import type { CloudLabel } from "./cloudView";
 import type { MapLabel } from "./map";
-import type { LabelSet } from "./release";
 import {
   MARQUEE_PAUSE_S,
   MARQUEE_SPEED_PX_S,
   type Rgb,
   TOAST_DURATION_MS,
+  UI_MIN_SCALE,
+  UI_REFERENCE_HEIGHT_PX,
+  UI_REFERENCE_WIDTH_PX,
 } from "./settings";
-import { labelSources, TEXT } from "./text";
+import { TEXT } from "./text";
+
+let uiScale = 1;
+
+/** Scale the interface with the window, so it covers the same share of any screen. */
+export function initUiScale(): void {
+  const apply = () => {
+    uiScale = Math.max(
+      UI_MIN_SCALE,
+      Math.min(
+        window.innerWidth / UI_REFERENCE_WIDTH_PX,
+        window.innerHeight / UI_REFERENCE_HEIGHT_PX,
+      ),
+    );
+    document.documentElement.style.setProperty("--ui-scale", String(uiScale));
+  };
+  apply();
+  window.addEventListener("resize", apply);
+}
+
+/** Convert a distance on the screen into the scaled interface's own pixels. */
+export function toUiPixels(screenPixels: number): number {
+  return screenPixels / uiScale;
+}
 
 export function getElement<T extends HTMLElement>(id: string): T {
   const element = document.getElementById(id);
@@ -104,8 +129,8 @@ export function spanPanel(
   left: number,
   right: number,
 ): void {
-  panel.style.left = `${left}px`;
-  panel.style.width = `${right - left}px`;
+  panel.style.left = `${toUiPixels(left)}px`;
+  panel.style.width = `${toUiPixels(right - left)}px`;
 }
 
 /** Build a small button that shows an icon and names its action in a tip. */
@@ -171,8 +196,8 @@ export function initPressFeedback(): void {
     }
     const bounds = button.getBoundingClientRect();
     const ring = createElement("span", "press");
-    ring.style.left = `${event.clientX - bounds.left}px`;
-    ring.style.top = `${event.clientY - bounds.top}px`;
+    ring.style.left = `${toUiPixels(event.clientX - bounds.left)}px`;
+    ring.style.top = `${toUiPixels(event.clientY - bounds.top)}px`;
     button.append(ring);
     ring.addEventListener("animationend", () => ring.remove());
     window.setTimeout(() => ring.remove(), 1000);
@@ -194,8 +219,8 @@ export function showToast(text: string): void {
 
 export function showRipple(x: number, y: number, small = false): void {
   const ripple = createElement("span", small ? "ripple small" : "ripple");
-  ripple.style.left = `${x}px`;
-  ripple.style.top = `${y}px`;
+  ripple.style.left = `${toUiPixels(x)}px`;
+  ripple.style.top = `${toUiPixels(y)}px`;
   getElement("map-overlay").append(ripple);
   ripple.addEventListener("animationend", () => ripple.remove());
   window.setTimeout(() => ripple.remove(), 1000);
@@ -222,8 +247,8 @@ export function showMapLabels(labels: MapLabel[]): void {
       element.append(createElement("span", "", label.text));
       overlay.append(element);
     }
-    element.style.left = `${label.x}px`;
-    element.style.top = `${label.y}px`;
+    element.style.left = `${toUiPixels(label.x)}px`;
+    element.style.top = `${toUiPixels(label.y)}px`;
   });
 }
 
@@ -259,8 +284,8 @@ export function showCloudLabels(
       });
       overlay.append(element);
     }
-    element.style.left = `${label.x}px`;
-    element.style.top = `${label.y}px`;
+    element.style.left = `${toUiPixels(label.x)}px`;
+    element.style.top = `${toUiPixels(label.y)}px`;
     element.style.setProperty("--color", toCssColor(label.color));
     element.style.fontSize = `${label.size}px`;
     element.style.zIndex = String(label.layer);
@@ -284,33 +309,4 @@ export function showSmallScreenNote(): void {
 
 export function showUnavailableNote(): void {
   getElement<HTMLDialogElement>("unavailable").showModal();
-}
-
-export function initAbout(labelSets: LabelSet[]): void {
-  getElement("about-body").replaceChildren(
-    ...TEXT.aboutBody.map((paragraph) => createElement("p", "", paragraph)),
-  );
-  const groups = new Map<string, LabelSet[]>();
-  for (const set of labelSets) {
-    const key = `${set.attribution} ${set.changes}`;
-    groups.set(key, [...(groups.get(key) ?? []), set]);
-  }
-  const panel = getElement("about");
-  panel.append(
-    ...[...groups.values()].map((sets) => {
-      const [first] = sets;
-      const [before, after] = labelSources(
-        sets.map((set) => set.name),
-        first.producer,
-        first.attribution,
-        first.changes,
-      );
-      const link = createElement("a", "", first.source);
-      link.href = first.url;
-      const entry = createElement("p", "sources");
-      entry.append(before, link, after);
-      return entry;
-    }),
-  );
-  initPanelButton(getElement<HTMLButtonElement>("about-button"), panel);
 }

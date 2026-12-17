@@ -67,10 +67,10 @@ function showPicker(picker: HTMLElement, name: string): void {
     return;
   }
   // Measure the name's width before and after the change
-  const oldWidth = label.getBoundingClientRect().width;
+  const oldWidth = label.offsetWidth;
   label.textContent = name;
   label.style.width = "auto";
-  const newWidth = label.getBoundingClientRect().width;
+  const newWidth = label.offsetWidth;
   // Start from the old width, so the transition runs to the new one
   if (oldWidth > 0) {
     label.style.width = `${oldWidth}px`;

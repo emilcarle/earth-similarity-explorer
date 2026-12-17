@@ -52,15 +52,9 @@ export const TEXT = {
   unavailableBody:
     "The atlas can't be reached. It may be paused after unusual traffic, so please try again later.",
   aboutHeading: "About the Signature Atlas",
-  aboutBody: [
-    "Every 10 m pixel of Upper Bavaria carries 64 numbers that describe its surface through the year, from Google's AlphaEarth satellite embeddings of 2024. Click pixels, draw polygons, or add signatures from the Signature Atlas, and the map highlights similar places.",
-    "A place is similar when it shares what sets your selection apart from Upper Bavaria as a whole. A difference counts more the less the area varies in it, so a trait that few places have weighs more than one that most places share. Pixels, polygons and signatures weigh the same in the search, and so does each part of a kind. The Search signature panel shows the search's signature, the direction in the 64 numbers that it ranks by, and the weight of each part.",
-    "The slider sets the similarity threshold on a linear scale from 100 % (the area's most similar pixel) to 0 % (its least similar). Marks above it point out where the highlight best matches an active signature, measured against the map it was derived from, with its F1 score there (1 for a perfect match). A signature in your search always has its mark, however poorly the highlight matches it.",
-    "The overlays colour the map and the cloud alike: true colour, desaturated imagery, a similarity heatmap, each pixel's most probable signature among the active signatures, and how probable that signature is (its association). Click the title to open the Signature Atlas, where every signature comes from a dataset and can be activated. Inspect a pixel to see the signatures it most likely belongs to.",
-    "The Cloud places the pixels in view in three dimensions. With a selection, the first axis is each pixel's similarity, from 100 % on the left to 0 % on the right like the slider, and a plane marks the slider's threshold. The other axes are the directions in which the pixels differ most apart from their similarity (a principal component analysis), and without a selection all three are. Points close together in the cloud are often similar, but not always, since three directions keep only part of the 64 numbers.",
-  ],
-  aboutSources:
-    'Imagery <a href="https://cloudless.eox.at">EOxCloudless</a> by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2024). Embeddings from the AlphaEarth Foundations Satellite Embedding dataset, produced by Google and Google DeepMind, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, compressed into a codebook. Boundary © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors.',
+  aboutClose: "Close",
+  aboutPrevious: "Previous page",
+  aboutNext: "Next page",
   tooltipNothingSelected: "Similarity: nothing selected",
   tooltipCells: "Clicked pixels",
   tooltipNoSignatures: "No active signature",
@@ -177,14 +171,224 @@ export function answered(what: string, status: number): string {
   return `${what} answered ${status}`;
 }
 
-export function labelSources(
-  names: string[],
-  producer: string,
-  attribution: string,
-  changes: string,
-): [string, string] {
-  return [
-    `${names.join(" and ")} signatures derived from `,
-    ` by ${producer}. ${attribution.replace(/\.$/, "")}. Changes: ${changes}.`,
-  ];
+/** Join the names of label sets that share a source into one data cell's prefix. */
+export function labelSetNames(names: string[]): string {
+  return `${names.join(" and ")} signatures, from `;
 }
+
+export const ABOUT = {
+  pages: [
+    "What is the Signature Atlas?",
+    "How is the Signature Atlas built?",
+    "Attribution",
+  ],
+  description:
+    '<span class="about-name">The Signature Atlas</span> turns land-cover classes into signatures in an embedding space instead of areas on a map. Query them for similar pixels, combine them into new land-cover maps, or search for land cover no existing signature captures.',
+  whyColumns: ["Land-cover products", "The Signature Atlas"],
+  whyCaptions: [
+    "One fixed class per pixel, where it was mapped",
+    "Arable land's signature finds it anywhere",
+  ],
+  productClasses: ["Arable land", "Grassland", "Forest"],
+  whyRows: [
+    [
+      "A class is <b>where it is</b>",
+      "A signature is <b>what characterizes it</b>",
+    ],
+    [
+      "One fixed set of classes each",
+      "All signatures unified, combined freely",
+    ],
+    ["One class per pixel", "A probability for every signature"],
+    ["Fixed boundaries", "Boundaries set by you"],
+    ["Distribution only", "Distribution and relationships"],
+  ],
+  // The example signatures of the figures, in the order of their colour slots
+  exampleSignatures: ["Arable land", "Maize", "Grassland"],
+  searchHeading: "How a search works",
+  searchSteps: [
+    "Select examples",
+    "Derive signature",
+    "Score pixels",
+    "Highlight matches",
+  ],
+  featuresHeading: "Features",
+  features: [
+    "Blend signatures",
+    "Compose maps",
+    "Understand association",
+    "Inspect pixels",
+    "Understand quality",
+    "Delimit classes",
+    "Follow pixels",
+    "See relationships",
+  ],
+  associationCard: ["low", "high"],
+  termsHeading: "Terms",
+  terms: [
+    [
+      "Embedding space",
+      "Google's AlphaEarth embeddings contain 64-dimensional vectors in a 10 m spatial resolution learned from a year of satellite observations. Pixels with similar land cover have similar vectors.",
+    ],
+    [
+      "Signature",
+      "A direction in embedding space. It points to what sets the selection apart from the area.",
+    ],
+    [
+      "Similarity score",
+      "A pixel's position along the signature, from 100 % (most similar) to 0 % (least similar).",
+    ],
+    [
+      "Threshold",
+      "The slider's similarity score. Every pixel above it lights up. A marker above the slider shows the threshold where the highlight best matches an active signature, with the F1 it reaches there.",
+    ],
+    [
+      "Association",
+      "A pixel's probability for its most probable active signature.",
+    ],
+    [
+      "F1",
+      "Always the best F1. It is the harmonic mean of precision and recall against the signature's class in the source dataset, at the threshold where the signature performs best. 0–1, higher is better.",
+    ],
+  ],
+  offline: ["Offline:", "A DVC pipeline prepares files for release."],
+  online: [
+    "Online:",
+    "The app is served via an API on AWS Lambda and deck.gl in the browser.",
+  ],
+  pipelineStages: [
+    [
+      "Inputs",
+      "A config file, a boundary (GeoJSON) and source datasets (a map plus a YAML file with source, license, attribution and classes).",
+    ],
+    [
+      "Export",
+      "Download embeddings from Google Earth Engine as int8 GeoTIFFs in 20 km tiles.",
+    ],
+    [
+      "Sampling",
+      "Random pixels held out for evaluation. Training samples are drawn with weight based on rarity.",
+    ],
+    [
+      "Training",
+      "A sweep trains 15 two-stage k-means codebooks (5 bit splits × 3 sample weightings) in parallel.",
+    ],
+    [
+      "Assignment",
+      "Each pixel is assigned two codes based on the winning codebook.",
+    ],
+    [
+      "Labels",
+      "Each class gets a signature (from its mean), its quality (best F1) and a probability curve.",
+    ],
+    [
+      "Evaluation",
+      "Creates evaluation metrics for the best codebook based on the held-out pixels.",
+    ],
+    ["Release", "Writes the files the API and page serve."],
+  ],
+  publish: "publish.sh",
+  quantizationHeading: "Residual vector quantization",
+  quantizationLead:
+    "The raw embeddings are too large to be hostable and instantly queryable at scale, especially within free-tier limits. Each pixel's 64 bytes (int8) become 4: two codes and an inverse length.",
+  quantizationSteps: [
+    ["Find the nearest mean", "Stage 1 · K₁ = 65,535 means"],
+    ["Match the leftover", "Stage 2 · K₂ = 256 offsets"],
+    ["Rebuild the pixel", "Mean + offset, scaled to length 1"],
+    ["Store two codes", "4 bytes instead of 64"],
+  ],
+  quantizationLabels: {
+    pixel: "pixel",
+    mean: "mean #4,172",
+    leftover: "leftover",
+    offset: "offset #37",
+    meanAlone: "mean",
+    offsetAlone: "offset",
+    rescale: "× inverse length",
+    rebuilt: "≈ pixel",
+    unit: "length 1",
+    origin: "0",
+  },
+  quantizationBytes: ["mean #4,172", "offset #37", "inverse length"],
+  quantizationStats: [
+    ["65,791", "vectors approximate 175 M pixels"],
+    ["−99.4 %", "in memory, 11.2 GB → 66 MB"],
+    ["−88.9 %", "in storage, 6.23 GB → 692 MB"],
+  ],
+  evaluationHeading: "Signatures and evaluation",
+  evaluationSteps: [
+    [
+      "From class to signature",
+      "Each signature is built from the mean of all of the class's pixels, calculated with Fisher's linear discriminant.",
+    ],
+    [
+      "Best F1",
+      "The signature searches the held-out pixels, and a precision-recall curve identifies the best F1.",
+    ],
+    [
+      "Codebook fidelity",
+      "The codebook search reaches 96–98&nbsp;% of the raw search's F1.",
+    ],
+  ],
+  signatureLabels: {
+    map: "source map",
+    space: "class vs area",
+    signature: "signature",
+  },
+  f1Labels: { retrieved: "retrieved", best: "best F1", legend: "similarity" },
+  chartSeries: ["Raw search", "Codebook"],
+  chartRows: [
+    ["LBM-DE", [0.524, 0.514]],
+    ["CORINE", [0.504, 0.493]],
+    ["Crop types", [0.351, 0.355]],
+  ] as [string, number[]][],
+  servingNodes: [
+    ["pages", "GitHub Pages", "hosts the page", 1, 1, ""],
+    ["actions", "GitHub Actions", "tests and deploys", 1, 2, "dashed"],
+    [
+      "browser",
+      "Browser · deck.gl",
+      "the GPU renders the visuals",
+      3,
+      1,
+      "accent",
+    ],
+    ["eox", "EOX", "Sentinel-2 imagery", 3, 2, "narrow"],
+    ["killswitch", "Kill switch", "stops a usage spike", 4, 2, "dashed narrow"],
+    ["cloudfront", "CloudFront", "delivers the release files", 5, 1, ""],
+    ["lambda", "Lambda · FastAPI", "calculates the scores", 5, 2, "accent"],
+    ["s3", "S3", "release files", 8, 1, ""],
+  ] as [string, string, string, number, number, string][],
+  servingLabels: {
+    codeTiles: "code tiles",
+    tilesAndScores: "tiles and scores",
+    page: "the page",
+  },
+  sourcesColumns: ["Data", "License", "Attribution", "Changes"],
+  sources: [
+    [
+      'The Signature Atlas, <a href="https://github.com/emilcarle/signature-atlas">its code</a>',
+      '<a href="https://github.com/emilcarle/signature-atlas/blob/main/LICENSE">MIT License</a>',
+      "Copyright (c) 2026 Emil Dietrich",
+      "None",
+    ],
+    [
+      "AlphaEarth Foundations Satellite Embedding, 2024, read through Earth Engine",
+      '<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>',
+      "The AlphaEarth Foundations Satellite Embedding dataset is produced by Google and Google DeepMind.",
+      "Compressed into a codebook",
+    ],
+    [
+      '<a href="https://cloudless.eox.at">EOxCloudless</a> Sentinel-2 cloudless 2024, EOX\'s tile service',
+      '<a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>, <a href="https://cloudless.eox.at/license-non-commercial">noncommercial use</a>',
+      'EOxCloudless <a href="https://cloudless.eox.at">https://cloudless.eox.at</a> by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2024)',
+      "None",
+    ],
+    [
+      "OpenStreetMap administrative boundaries",
+      '<a href="https://opendatacommons.org/licenses/odbl/1-0/">ODbL 1.0</a>',
+      '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+      "None",
+    ],
+  ],
+} as const;
