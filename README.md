@@ -88,7 +88,7 @@ The project runs as a staged DVC pipeline (`export → sampling → training →
 6. **Evaluation:** Creates evaluation metrics for the best codebook based on the held-out pixels.
 7. **Release:** Writes the files the API and page serve.
 
-### Compression: a two-stage codebook
+### Residual Vector Quantization
 
 The raw embeddings are too large to be hostable and instantly queryable at scale, especially within free-tier limits. This project trains a k-means two-stage codebook to describe the embeddings using residual vector quantization. Each pixel's 64 bytes (int8) become 4: two codes and an inverse length. For Upper Bavaria, the API answers a search from 66 MB in memory instead of 11.2 GB, and the whole release takes 692 MB of storage instead of 6.23 GB of GeoTIFFs: a compression of **99.4 %** in memory and **88.9 %** in storage.
 
@@ -97,7 +97,7 @@ The raw embeddings are too large to be hostable and instantly queryable at scale
 | **Stage 1** | spherical k-means groups the pixels into K₁ codes. | 65,535 |
 | **Stage 2** | k-means groups the residuals (pixel minus its stage-1 mean) into K₂ codes. | 256 |
 
-A training sweep compares models with different K₁ and K₂ splits and training sample compositions. K₁ and K₂ share the 24 RGB bits of a PNG tile, with the inverse length in the alpha byte. A stratified rarity-weighted sample created via an initial codebook scan adjusts the share of rare pixels in the training set.
+A training sweep compares models with different K₁ and K₂ splits and training sample compositions. K₁ and K₂ share the 24 RGB bits of a PNG tile with the inverse length in the alpha byte. A stratified rarity-weighted sample created via an initial codebook scan adjusts the share of rare pixels in the training set.
 
 <!-- markdownlint-disable MD033 -->
 <table>
@@ -251,12 +251,12 @@ The median F1 is **0.19–0.32** for a polygon and **0.15–0.28** for a single 
 - **Scale requires exponentially more infrastructure:** Size requirements grow linearly with area (more tiles) but each extra bit of K₁ doubles code count and training time. Larger K would require more bits in storage which multiplies with the area to calculate storage.
 
 - **Weak signatures are superseded by stronger ones:** pixels are always assigned their strongest signature and when several signatures compete in the same space weaker signatures are rarely assigned. For example, crops under 0.1 % of the area (lupin, sunflower) compete with far more common crops that look alike (soy, potato, peas).
-- **Cold start:** after a dormant period a new instance must first load the release files (median 3.6 s, up to 7 s).
+- **Cold start:** after a dormant period a new instance must first import its libraries and load the release files before answering (median 3.6 s, up to 8.5 s). The first start after a deployment takes about 20 s.
 
 ## Future work
 
 - **Explore ways to improve the codebook:** A 17 + 7 bit split (requires more storage), k-means on whitened vectors.
-- **Expand the spatial scope:** Create the application for all of Germany (~3.6 billion pixels: ~230 GB of int8 embeddings in memory and ~130 GB of GeoTIFFs in storage).
+- **Expand the spatial scope:** Create the application for all of Germany (~3.6 billion pixels: ~230 GB of raw int8 embeddings in memory and ~130 GB of GeoTIFFs in storage).
 - **Expand the Signature Atlas:** Add signatures from more source datasets.
 - **Implement new functionality:** Explore differences in coverage between signatures, create and save custom signatures, and more.
 

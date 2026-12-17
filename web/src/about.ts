@@ -1,21 +1,68 @@
-import codebookFigure from "./about/codebook.svg?raw";
-import functionsFigure from "./about/functions.svg?raw";
-import searchFigure from "./about/search.svg?raw";
-import servingFigure from "./about/serving.svg?raw";
 import {
-  createElement,
-  getElement,
-  initPanelButton,
-  toCssColor,
-} from "./feedback";
+  drawBestF1,
+  drawClassSignature,
+  drawCodebookF1,
+  drawComparison,
+  drawFeatures,
+  drawQuantization,
+} from "./aboutFigures";
+import { createElement, getElement, initPanelButton } from "./feedback";
 import type { LabelSet } from "./release";
-import {
-  ABOUT_CHART_MAX_F1,
-  ABOUT_CHART_TICKS,
-  CLASS_COLORS,
-} from "./settings";
+import { ABOUT_CHART_MAX_F1, ABOUT_CHART_TICKS } from "./settings";
 import { drawSignature } from "./signature";
 import { ABOUT, labelSetNames } from "./text";
+
+/** A line between two parts of a page, drawn over the page once it is laid out. */
+type Link = {
+  from: string;
+  to: string;
+  kind: "flow" | "detail" | "serving" | "deploy";
+  label?: string;
+  // Where a vertical line runs across the parts' shared width, from 0 (left) to 1 (right)
+  at?: number;
+  // A corner line leaves the first part sideways and enters the second from below or above
+  corner?: boolean;
+};
+
+// The pipeline's stages run into each other, three stages lead to their results and the
+// release leads into the serving
+const DESIGN_LINKS: Link[] = [
+  ...ABOUT.pipelineStages.slice(1).map(
+    (_, i): Link => ({
+      from: `number-${i}`,
+      to: `number-${i + 1}`,
+      kind: "flow",
+    }),
+  ),
+  { from: "stage-3", to: "quantization", kind: "detail" },
+  { from: "stage-5", to: "evaluation", kind: "detail" },
+  { from: "stage-6", to: "evaluation", kind: "detail" },
+  { from: "stage-7", to: "s3", kind: "flow", label: ABOUT.publish },
+  {
+    from: "s3",
+    to: "cloudfront",
+    kind: "serving",
+    label: ABOUT.servingLabels.codeTiles,
+  },
+  { from: "s3", to: "lambda", kind: "serving", corner: true },
+  { from: "lambda", to: "cloudfront", kind: "serving" },
+  {
+    from: "cloudfront",
+    to: "browser",
+    kind: "serving",
+    label: ABOUT.servingLabels.tilesAndScores,
+  },
+  { from: "eox", to: "browser", kind: "serving" },
+  {
+    from: "pages",
+    to: "browser",
+    kind: "serving",
+    label: ABOUT.servingLabels.page,
+  },
+  { from: "actions", to: "pages", kind: "deploy" },
+  { from: "actions", to: "lambda", kind: "deploy", at: 0.93 },
+  { from: "killswitch", to: "lambda", kind: "deploy" },
+];
 
 /** Build the About panel's pages and let the arrows, buttons and keys turn them. */
 export function initAbout(labelSets: LabelSet[]): void {
@@ -24,13 +71,10 @@ export function initAbout(labelSets: LabelSet[]): void {
   const pages = [
     buildAtlasPage(),
     buildDesignPage(),
-    buildSourcesPage(labelSets),
+    buildAttributionPage(labelSets),
   ];
   getElement("about-pages").replaceChildren(...pages);
-  // The figures colour signatures like the map's first signature slots
-  CLASS_COLORS.slice(0, 3).forEach((color, slot) => {
-    panel.style.setProperty(`--signature-${slot}`, toCssColor(color));
-  });
+  linkParts(pages[1], DESIGN_LINKS);
   let currentPage = 0;
   const showPage = (index: number) => {
     currentPage = Math.min(Math.max(index, 0), pages.length - 1);
@@ -77,7 +121,7 @@ export function initAbout(labelSets: LabelSet[]): void {
 
 // PAGES
 
-/** Build the page on what the atlas is, why it exists, its terms and how it is used. */
+/** Build the page on what the atlas is, how it differs and what it does. */
 function buildAtlasPage(): HTMLElement {
   const terms = ABOUT.terms
     .map(
@@ -85,89 +129,90 @@ function buildAtlasPage(): HTMLElement {
         `<div class="about-term"><dt>${name}</dt><dd>${text}</dd></div>`,
     )
     .join("");
-  // The words stand on the left, the illustrations of its use fill the right
+  // The words stand on the left, the twelve features fill the right
   const page = buildPage(
     "about-atlas",
     `
     <div class="about-column">
       <p class="about-description">${ABOUT.description}</p>
+      <figure class="about-figure about-comparison">${drawComparison()}</figure>
       ${buildTable(ABOUT.whyColumns, ABOUT.whyRows, "about-why")}
       ${buildSection(ABOUT.termsHeading, `<dl class="about-terms">${terms}</dl>`)}
     </div>
-    <div class="about-column">
-      ${buildSection(ABOUT.searchHeading, `<figure class="about-figure">${searchFigure}</figure>`)}
-      ${buildSection(ABOUT.functionsHeading, `<figure class="about-figure">${functionsFigure}</figure>`, "about-functions")}
-    </div>`,
+    <div class="about-features">${drawFeatures(ABOUT.features)}</div>`,
   );
-  // An illustrative signature, a smooth wave over the 64 dimensions, in the app's own line
-  const values = Array.from(
-    { length: 64 },
-    (_, dimension) =>
-      Math.sin(dimension / 5) + 0.6 * Math.sin(dimension / 2.2 + 1),
-  );
-  // Each figure slot for a signature gives its place and size as x y width height
-  for (const slot of page.querySelectorAll<SVGGElement>("[data-signature]")) {
-    const [x, y, width, height] = (slot.dataset.signature ?? "")
-      .split(" ")
-      .map(Number);
-    const signature = drawSignature(values, width, height);
-    signature.setAttribute("x", String(x));
-    signature.setAttribute("y", String(y));
-    signature.setAttribute("width", String(width));
-    signature.setAttribute("height", String(height));
-    slot.append(signature);
-  }
+  fillSignatures(page);
   return page;
 }
 
 /** Build the page on the offline pipeline, what it produces and how it is served. */
 function buildDesignPage(): HTMLElement {
+  // Each stage takes one row of the page, numbered from zero
   const stages = ABOUT.pipelineStages
     .map(
-      ([name, text, group], index) =>
-        `<li class="about-stage ${group ? `group-${group}` : ""}"><span class="about-stage-number mono">${index}</span><div><b class="about-stage-name">${name}</b><span class="about-stage-text">${text}</span></div></li>`,
+      ([name, text], index) =>
+        `<li class="about-stage" data-node="stage-${index}" style="grid-row: ${index + 3}"><span class="about-stage-number mono" data-node="number-${index}">${index}</span><div><b class="about-stage-name">${name}</b><span class="about-stage-text">${text}</span></div></li>`,
     )
     .join("");
-  const compressionFacts = ABOUT.compressionStats
+  const quantizationFacts = ABOUT.quantizationStats
     .map(([value, label]) => buildFact(value, label))
     .join("");
-  const evaluationFacts = ABOUT.evaluationStats
-    .map(([value, label]) => buildFact(value, label))
+  const evaluationFigures = [
+    drawClassSignature(),
+    drawBestF1(),
+    drawCodebookF1(
+      ABOUT.chartRows,
+      ABOUT.chartSeries,
+      ABOUT_CHART_MAX_F1,
+      ABOUT_CHART_TICKS,
+    ),
+  ];
+  const evaluationSteps = ABOUT.evaluationSteps
+    .map(
+      ([heading, text], i) =>
+        `<div class="about-step"><h5 class="mono">${heading}</h5><figure class="about-figure">${evaluationFigures[i]}</figure><p>${text}</p></div>`,
+    )
+    .join("");
+  // Serving's parts sit in the stages' rows, in two columns
+  const servingNodes = ABOUT.servingNodes
+    .map(
+      ([node, name, text, row, column, style]) =>
+        `<div class="about-node ${style}" data-node="${node}" style="grid-area: ${row} / ${column}"><b class="about-node-name">${name}</b><span class="about-node-text">${text}</span></div>`,
+    )
     .join("");
   // Three columns read left to right, from the pipeline to its results to the browser
-  return buildPage(
+  const page = buildPage(
     "about-design",
     `
     <p class="about-headline">${ABOUT.designLead}</p>
-    ${buildSection(
-      ABOUT.pipelineHeading,
-      `<ol class="about-stages">${stages}</ol>
-      <p class="about-note">${ABOUT.pipelineNote}</p>`,
-    )}
-    ${buildSection(
-      ABOUT.resultsHeading,
-      `<div class="about-result group-codebook">
-        <h4>${ABOUT.compressionHeading}</h4>
-        <figure class="about-figure">${codebookFigure}</figure>
-        <ul class="about-facts">${compressionFacts}</ul>
-      </div>
-      <div class="about-result group-evaluation">
-        <h4>${ABOUT.evaluationHeading}</h4>
-        <ul class="about-facts">${evaluationFacts}</ul>
-        ${buildF1Chart()}
-      </div>`,
-    )}
-    ${buildSection(ABOUT.servingHeading, `<figure class="about-figure">${servingFigure}</figure>`, "group-release")}`,
+    <header class="about-column-head about-pipeline-head">
+      <h3 class="mono">${ABOUT.pipelineHeading}</h3><p>${ABOUT.pipelineNote}</p>
+    </header>
+    <ol class="about-stages">${stages}</ol>
+    <section class="about-result about-quantization" data-node="quantization">
+      <h4>${ABOUT.quantizationHeading}</h4>
+      <p>${ABOUT.quantizationLead}</p>
+      <figure class="about-figure">${drawQuantization()}</figure>
+      <ul class="about-facts">${quantizationFacts}</ul>
+    </section>
+    <section class="about-result about-evaluation" data-node="evaluation">
+      <h4>${ABOUT.evaluationHeading}</h4>
+      <div class="about-steps">${evaluationSteps}</div>
+    </section>
+    <header class="about-column-head about-serving-head">
+      <h3 class="mono">${ABOUT.servingHeading}</h3><p>${ABOUT.servingNote}</p>
+    </header>
+    <div class="about-serving">${servingNodes}</div>`,
   );
+  fillSignatures(page);
+  return page;
 }
 
-/** Build the page that lists every data source with its license and attribution. */
-function buildSourcesPage(labelSets: LabelSet[]): HTMLElement {
+/** Build the page that lists the code and every data source with license and attribution. */
+function buildAttributionPage(labelSets: LabelSet[]): HTMLElement {
   const page = buildPage(
-    "about-sources",
-    `
-    <p class="about-headline">${ABOUT.sourcesLead}</p>
-    ${buildTable(ABOUT.sourcesColumns, ABOUT.sources, "about-sources-table")}`,
+    "about-attribution",
+    buildTable(ABOUT.sourcesColumns, ABOUT.sources, "about-sources-table"),
   );
   // Label sets that share a source, attribution and changes share one row
   const groups = new Map<string, LabelSet[]>();
@@ -232,46 +277,164 @@ function buildFact(value: string, label: string): string {
   return `<li class="about-fact"><b class="about-fact-value">${value}</b>${label}</li>`;
 }
 
-/** Draw the median best F1 of each source dataset as grouped bars, one per kind of selection. */
-function buildF1Chart(): string {
-  // Plot area in the chart's own units
-  const [left, right, top, base] = [28, 380, 14, 86];
-  const toY = (f1: number) => base - (f1 / ABOUT_CHART_MAX_F1) * (base - top);
-  const groupWidth = (right - left) / ABOUT.chartRows.length;
-  const [barWidth, barGap] = [26, 2];
-  // Recessive grid lines with their F1 on the left
-  const grid = ABOUT_CHART_TICKS.map(
-    (f1) =>
-      `<path class="chart-grid" d="M${left} ${toY(f1)}H${right}"/><text class="chart-axis" x="${left - 6}" y="${toY(f1) + 3}" text-anchor="end">${f1.toFixed(1)}</text>`,
-  ).join("");
-  // One group of bars per source dataset, centred in its share of the width
-  const groups = ABOUT.chartRows
-    .map(([dataset, medians], groupIndex) => {
-      const groupLeft =
-        left +
-        groupIndex * groupWidth +
-        (groupWidth - medians.length * (barWidth + barGap) + barGap) / 2;
-      const bars = medians
-        .map((f1, seriesIndex) => {
-          const x = groupLeft + seriesIndex * (barWidth + barGap);
-          const y = toY(f1);
-          // A bar rounds its top corners and stands square on the baseline
-          return `<g><title>${dataset}, ${ABOUT.chartSeries[seriesIndex]}: ${f1.toFixed(2)}</title><path class="chart-bar series-${seriesIndex}" d="M${x} ${base}V${y + 3}Q${x} ${y} ${x + 3} ${y}H${x + barWidth - 3}Q${x + barWidth} ${y} ${x + barWidth} ${y + 3}V${base}Z"/><text class="chart-value" x="${x + barWidth / 2}" y="${y - 4}" text-anchor="middle">${f1.toFixed(2)}</text></g>`;
-        })
-        .join("");
-      return `${bars}<text class="chart-label" x="${left + (groupIndex + 0.5) * groupWidth}" y="${base + 16}" text-anchor="middle">${dataset}</text>`;
-    })
-    .join("");
-  const legend = ABOUT.chartSeries
+/**
+ * Draw an illustrative signature into each figure slot for one.
+ *
+ * A slot gives its place and size as x y width height, then the phase of its wave, and
+ * may give the line's colour.
+ */
+function fillSignatures(page: HTMLElement): void {
+  for (const slot of page.querySelectorAll<SVGGElement>("[data-signature]")) {
+    const [x, y, width, height, phase] = (slot.dataset.signature ?? "")
+      .split(" ")
+      .map(Number);
+    // A smooth wave over the 64 dimensions, shifted by the phase
+    const values = Array.from(
+      { length: 64 },
+      (_, dimension) =>
+        Math.sin(dimension / 5 + phase) +
+        0.6 * Math.sin(dimension / 2.2 + 1 + 2 * phase),
+    );
+    const signature = drawSignature(values, width, height);
+    signature.setAttribute("x", String(x));
+    signature.setAttribute("y", String(y));
+    signature.setAttribute("width", String(width));
+    signature.setAttribute("height", String(height));
+    if (slot.dataset.color) {
+      signature.style.setProperty("--accent", slot.dataset.color);
+    }
+    slot.append(signature);
+  }
+}
+
+// LINES BETWEEN PARTS
+
+/** Draw the lines between a page's parts, and redraw them whenever the parts move. */
+function linkParts(page: HTMLElement, links: Link[]): void {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.classList.add("about-links");
+  svg.setAttribute("aria-hidden", "true");
+  page.append(svg);
+  // An arrowhead for each kind of line, in its colour
+  const markers = ["flow", "detail", "serving", "deploy"]
     .map(
-      (series, seriesIndex) =>
-        `<li class="chart-key"><i class="chart-swatch series-${seriesIndex}"></i>${series}</li>`,
+      (kind) =>
+        `<marker id="link-${kind}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path class="link-head-${kind}" d="M0 0L10 5L0 10z"/></marker>`,
     )
     .join("");
-  return `<div class="about-chart">
-    <div class="chart-head"><h4 class="mono">${ABOUT.chartHeading}</h4><ul class="chart-legend">${legend}</ul></div>
-    <svg class="about-svg" viewBox="0 0 380 104" role="img" aria-label="${ABOUT.chartHeading}">${grid}<path class="chart-baseline" d="M${left} ${base}H${right}"/>${groups}</svg>
-  </div>`;
+  const draw = () => {
+    // The page is scaled with the interface, and the lines are drawn in its own pixels
+    const pageBox = page.getBoundingClientRect();
+    const scale = pageBox.width / page.offsetWidth;
+    if (!scale) {
+      return;
+    }
+    const find = (node: string) => {
+      const box = page
+        .querySelector(`[data-node="${node}"]`)
+        ?.getBoundingClientRect();
+      if (!box) {
+        throw new Error(node);
+      }
+      const [left, top] = [
+        (box.left - pageBox.left) / scale,
+        (box.top - pageBox.top) / scale,
+      ];
+      const [width, height] = [box.width / scale, box.height / scale];
+      return {
+        left,
+        top,
+        right: left + width,
+        bottom: top + height,
+        x: left + width / 2,
+        y: top + height / 2,
+      };
+    };
+    const lines = links.map((link) => {
+      const [from, to] = [find(link.from), find(link.to)];
+      const [points, labelAt] = getLinkPoints(from, to, link);
+      const path = `<path class="link link-${link.kind}" d="M${points.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join("L")}" marker-end="url(#link-${link.kind})"/>`;
+      const label = link.label
+        ? `<text class="link-label link-label-${labelAt[2]}" x="${labelAt[0].toFixed(1)}" y="${labelAt[1].toFixed(1)}">${link.label}</text>`
+        : "";
+      return path + label;
+    });
+    svg.setAttribute("viewBox", `0 0 ${page.offsetWidth} ${page.offsetHeight}`);
+    svg.innerHTML = `<defs>${markers}</defs>${lines.join("")}`;
+  };
+  // The parts move when the page is shown, the window is resized or the fonts arrive
+  const observer = new ResizeObserver(draw);
+  observer.observe(page);
+  for (const node of page.querySelectorAll("[data-node]")) {
+    observer.observe(node);
+  }
+  // The parts that lead to another part stand out like the lines
+  for (const link of links.filter((link) => link.kind === "detail")) {
+    page.querySelector(`[data-node="${link.from}"]`)?.classList.add("linked");
+  }
+}
+
+/** The edges and centre of a part, in the page's own pixels. */
+type Box = Record<"left" | "top" | "right" | "bottom" | "x" | "y", number>;
+
+/**
+ * Find the corners of a line from one part to another and where its label goes.
+ *
+ * Parts side by side are joined across, parts above each other up or down, and a corner
+ * line goes across first, then up or down.
+ *
+ * Returns:
+ *   points: The line's corners, from the first part to the second (x and y in pixels).
+ *   labelAt: The label's place and whether it sits above a line across or beside one up or down.
+ */
+function getLinkPoints(
+  from: Box,
+  to: Box,
+  link: Link,
+): [[number, number][], [number, number, "across" | "beside"]] {
+  // Arrowheads stop just short of the part they point to
+  const gap = 3;
+  const verticalEnd = (x: number) =>
+    to.top > from.y ? [x, to.top - gap] : [x, to.bottom + gap];
+  if (link.corner) {
+    const start: [number, number] = [
+      to.x > from.x ? from.right : from.left,
+      from.y,
+    ];
+    const end = verticalEnd(to.x) as [number, number];
+    return [
+      [start, [to.x, from.y], end],
+      [(start[0] + to.x) / 2, from.y - 6, "across"],
+    ];
+  }
+  // Parts that share some height are joined across, at the first part's centre if it can
+  const sideBySide = from.bottom > to.top && from.top < to.bottom;
+  if (sideBySide) {
+    const y = Math.min(Math.max(from.y, to.top + 8), to.bottom - 8);
+    const [startX, endX] =
+      to.left >= from.right
+        ? [from.right, to.left - gap]
+        : [from.left, to.right + gap];
+    return [
+      [
+        [startX, y],
+        [endX, y],
+      ],
+      [(startX + endX) / 2, y - 6, "across"],
+    ];
+  }
+  // Parts above each other are joined at a place in their shared width
+  const [left, right] = [
+    Math.max(from.left, to.left),
+    Math.min(from.right, to.right),
+  ];
+  const x = left + (right - left) * (link.at ?? 0.5);
+  const start = to.top > from.y ? from.bottom : from.top;
+  const end = verticalEnd(x);
+  return [
+    [[x, start], end as [number, number]],
+    [x + 6, (start + end[1]) / 2, "beside"],
+  ];
 }
 
 /** Run an action when an element is clicked. */

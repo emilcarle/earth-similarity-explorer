@@ -1531,8 +1531,9 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
   cursor: default;
 }
 
+/* The name keeps one width on every page, so the arrows stay in place */
 #about-name {
-  min-width: 170px;
+  width: 290px;
   font-family: var(--font-title);
   font-size: 15px;
   font-weight: 600;
@@ -1555,14 +1556,14 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
   scrollbar-color: rgb(255 255 255 / 20%) transparent;
 }
 
-/* A page stacks its parts with room between them, centred in the panel's height */
+/* A page fills the panel inside the same margins, its parts laid out on a grid */
 .about-page {
   box-sizing: border-box;
-  min-height: 100%;
-  padding: 16px 28px;
+  height: 100%;
+  min-height: min-content;
+  padding: 20px 28px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  align-content: center;
   gap: 16px 44px;
   animation: fade-in var(--medium) var(--ease-out) both;
 }
@@ -1575,16 +1576,16 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
   min-width: 0;
 }
 
-/* The first page puts its words on the left and the illustrations on the right */
+/* The first page puts its words on the left and the twelve features on the right */
 #about-atlas {
   grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
-  align-items: center;
 }
 
 .about-column {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  justify-content: space-between;
+  gap: 16px;
 }
 
 .about-description {
@@ -1595,25 +1596,64 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
   line-height: 1.4;
 }
 
-/* The functions beyond a search sit in their own tinted box */
-.about-functions {
-  padding: 14px 16px 12px;
+.about-figure {
+  margin: 0;
+}
+
+.about-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.about-comparison .about-svg {
+  max-height: 150px;
+}
+
+/* Features stand in a grid of four columns and three rows, each a figure over its name */
+.about-features {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-rows: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.about-feature {
+  margin: 0;
+  padding: 14px 14px 10px;
   border: 1px solid var(--panel-line);
   border-radius: var(--radius);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
   background: rgb(255 255 255 / 3%);
 }
 
-/* The second page reads left to right, from the pipeline to its results to the browser */
-#about-design {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  align-items: start;
+.about-feature .about-svg {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
 }
 
-/* The sources table keeps a readable width */
-#about-sources > * {
-  justify-self: center;
-  width: 100%;
-  max-width: 1200px;
+.about-feature figcaption {
+  font-family: var(--font-title);
+  font-size: 14px;
+  font-weight: 600;
+  text-align: center;
+}
+
+/* The second page has a row per pipeline stage that the results and the serving share */
+#about-design {
+  position: relative;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 6fr) minmax(0, 3fr);
+  grid-template-rows: auto auto repeat(8, minmax(min-content, 1fr));
+  gap: 8px 44px;
+}
+
+/* The attribution table fills the page */
+#about-attribution {
+  grid-template-rows: minmax(0, 1fr);
 }
 
 .about-headline {
@@ -1629,21 +1669,33 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
 }
 
 .about-section h3,
-.about-chart h4 {
+.about-column-head h3 {
   margin: 0 0 10px;
   color: var(--text-faint);
   font-weight: 500;
 }
 
-.about-figure {
-  margin: 0;
+.about-column-head {
+  grid-row: 2;
+  padding-bottom: 4px;
 }
 
-.about-svg {
-  display: block;
-  width: 100%;
-  height: auto;
-  overflow: visible;
+.about-column-head h3 {
+  margin-bottom: 4px;
+}
+
+.about-column-head p {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
+.about-pipeline-head {
+  grid-column: 1;
+}
+
+.about-serving-head {
+  grid-column: 3;
 }
 
 .about-page table {
@@ -1675,7 +1727,7 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
 
 .about-why td {
   width: 50%;
-  padding: 6px 16px 6px 0;
+  padding: 5px 16px 5px 0;
   font-size: 14px;
 }
 
@@ -1692,7 +1744,12 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
   color: var(--text);
 }
 
+.about-sources-table {
+  height: 100%;
+}
+
 .about-sources-table th {
+  height: 1px;
   color: var(--text-faint);
   font-family: var(--font-mono);
   font-size: 10px;
@@ -1702,13 +1759,14 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
 }
 
 .about-sources-table td {
-  padding: 10px 16px 10px 0;
-  font-size: 13px;
+  padding: 10px 24px 10px 0;
+  font-size: 13.5px;
+  vertical-align: middle;
   overflow-wrap: anywhere;
 }
 
 .about-sources-table td:first-child {
-  width: 24%;
+  width: 26%;
 }
 
 .about-sources-table td:nth-child(2) {
@@ -1725,7 +1783,7 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
   margin: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
 .about-term {
@@ -1744,27 +1802,13 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
   color: var(--text-muted);
 }
 
-/* Each part of the build has a colour, shared by its stages and its results */
-.group-codebook {
-  --accent: var(--signature-2);
-}
-
-.group-labels {
-  --accent: var(--signature-1);
-}
-
-.group-evaluation {
-  --accent: var(--signature-0);
-}
-
-/* The pipeline's stages run top to bottom, coloured by what they make */
+/* Each stage takes a row of the page, and a line runs through their numbers */
 .about-stages {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  display: contents;
 }
 
 .about-stage {
+  grid-column: 1;
   padding: 6px 10px;
   border-radius: 4px;
   display: flex;
@@ -1775,26 +1819,22 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
   line-height: 1.35;
 }
 
-.about-stage[class*="group-"] {
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
+.about-stage.linked {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
 }
 
 .about-stage-number {
   flex: none;
   width: 22px;
   height: 22px;
-  border: 1.5px solid var(--panel-line);
+  box-sizing: border-box;
+  border: 1.5px solid var(--accent);
   border-radius: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--text-faint);
-  letter-spacing: 0;
-}
-
-.about-stage[class*="group-"] .about-stage-number {
-  border-color: var(--accent);
   color: var(--accent);
+  letter-spacing: 0;
 }
 
 .about-stage-name {
@@ -1806,42 +1846,48 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
   color: var(--text-muted);
 }
 
-.about-note {
-  margin: 10px 0 0;
+/* The results stand in the middle column, beside the stages that make them */
+.about-result {
+  grid-column: 2;
+  min-height: 0;
+  padding: 12px 16px;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  border-radius: var(--radius);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+
+.about-quantization {
+  grid-row: 2 / 7;
+}
+
+.about-evaluation {
+  grid-row: 7 / 10;
+}
+
+.about-result > h4 {
+  margin: 0;
+  color: var(--accent);
+  font-family: var(--font-title);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.about-result > p {
+  margin: 0;
   color: var(--text-muted);
   font-size: 12.5px;
 }
 
-/* A result is a card in the colour of the stages that made it */
-.about-result {
-  padding: 12px 14px;
-  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
-  border-radius: var(--radius);
-  background: color-mix(in srgb, var(--accent) 6%, transparent);
-}
-
-.about-result + .about-result {
-  margin-top: 14px;
-}
-
-/* Page 2's figures keep their reference height when a wide window widens the columns */
-.about-result .about-svg {
-  max-height: 145px;
-}
-
-#about-design .group-release .about-svg {
-  max-height: 430px;
-}
-
-.about-result > h4 {
-  margin: 0 0 10px;
-  color: var(--accent);
-  font-size: 14px;
-  font-weight: 600;
+.about-quantization .about-svg {
+  max-height: 150px;
 }
 
 .about-facts {
-  margin: 10px 0;
+  margin: 0;
   display: flex;
   gap: 24px;
   color: var(--text-muted);
@@ -1861,51 +1907,147 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
   white-space: nowrap;
 }
 
-.chart-head {
-  margin-bottom: 8px;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 6px 12px;
-  white-space: nowrap;
+/* The evaluation shows its three steps side by side */
+.about-steps {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 24px;
 }
 
-.chart-head h4 {
-  margin: 0;
-}
-
-.chart-legend {
+.about-step {
   display: flex;
-  gap: 10px;
-  color: var(--text-muted);
-  font-size: 11px;
-}
-
-.chart-key {
-  display: flex;
-  align-items: center;
+  flex-direction: column;
   gap: 6px;
 }
 
-.chart-swatch {
-  width: 10px;
-  height: 10px;
-  border-radius: 2px;
-  background: var(--accent);
+.about-step h5 {
+  margin: 0;
+  color: var(--text-faint);
+  font-weight: 500;
 }
 
-.chart-bar {
+.about-step .about-figure {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+}
+
+.about-step .about-svg {
+  max-height: 96px;
+}
+
+.about-step p {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+/* The serving's parts share the stages' rows, in two columns of their own */
+.about-serving {
+  grid-column: 3;
+  grid-row: 3 / 11;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: subgrid;
+  column-gap: 32px;
+}
+
+.about-node {
+  padding: 6px 10px;
+  border: 1px solid rgb(255 255 255 / 20%);
+  border-radius: 4px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  background: rgb(255 255 255 / 4%);
+  font-size: 12px;
+  line-height: 1.3;
+}
+
+.about-node-name {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.about-node-text {
+  color: var(--text-muted);
+}
+
+.about-node.accent {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.about-node.dashed {
+  border-style: dashed;
+}
+
+/* Narrow parts leave room on the right for the deploy line */
+.about-node.narrow {
+  margin-right: 24px;
+}
+
+/* Lines between the parts of a page lie over it and let clicks through */
+.about-links {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.link {
+  fill: none;
+  stroke-width: 1.4;
+}
+
+.link-flow {
+  stroke: var(--accent);
+  stroke-width: 1.6;
+}
+
+.link-detail {
+  stroke: color-mix(in srgb, var(--accent) 70%, transparent);
+  stroke-dasharray: 2 3;
+}
+
+.link-serving {
+  stroke: rgb(255 255 255 / 45%);
+}
+
+.link-deploy {
+  stroke: rgb(255 255 255 / 38%);
+  stroke-dasharray: 4 3;
+}
+
+.link-head-flow {
   fill: var(--accent);
 }
 
-/* The three kinds of selection share the accent at falling strength, as their F1 falls */
-.series-1 {
-  opacity: 0.62;
+.link-head-detail {
+  fill: color-mix(in srgb, var(--accent) 70%, transparent);
 }
 
-.series-2 {
-  opacity: 0.34;
+.link-head-serving,
+.link-head-deploy {
+  fill: rgb(233 237 240 / 60%);
+}
+
+.link-label {
+  fill: var(--text-muted);
+  font-size: 11px;
+}
+
+.link-label-across {
+  text-anchor: middle;
+}
+
+.link-label-beside {
+  dominant-baseline: middle;
 }
 
 .chart-grid {
@@ -1920,12 +2062,12 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
 .chart-value {
   fill: var(--text-faint);
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 8px;
 }
 
 .chart-label {
   fill: var(--text-muted);
-  font-size: 11.5px;
+  font-size: 10px;
 }
 
 /* Shapes and labels of the About figures */
@@ -1941,20 +2083,15 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
   text-transform: uppercase;
 }
 
-.fig-caption {
+.about-figure .fig-formula {
   fill: var(--text-muted);
-  font-size: 12px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
 }
 
 .fig-small {
   fill: var(--text-muted);
   font-size: 11px;
-}
-
-.fig-title {
-  fill: var(--text);
-  font-size: 12.5px;
-  font-weight: 500;
 }
 
 .fig-line,
@@ -2003,6 +2140,13 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
   fill: var(--text);
 }
 
+/* A cluster's mean is a white dot ringed by the background */
+.fig-mean {
+  fill: var(--text);
+  stroke: var(--background);
+  stroke-width: 1.5;
+}
+
 .fig-box {
   fill: rgb(255 255 255 / 4%);
   stroke: rgb(255 255 255 / 20%);
@@ -2011,6 +2155,10 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
 .fig-box-accent {
   fill: color-mix(in srgb, var(--accent) 8%, transparent);
   stroke: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.fig-box-strong {
+  stroke: rgb(233 237 240 / 70%);
 }
 
 .fig-card {
@@ -2025,18 +2173,6 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
 
 .fig-faded {
   opacity: 0.3;
-}
-
-.sig-0 {
-  fill: var(--signature-0);
-}
-
-.sig-1 {
-  fill: var(--signature-1);
-}
-
-.sig-2 {
-  fill: var(--signature-2);
 }
 
 /* Land of the sketched map, close to the imagery's own colours */

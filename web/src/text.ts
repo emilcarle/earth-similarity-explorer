@@ -180,32 +180,38 @@ export const ABOUT = {
   pages: [
     "What is the Signature Atlas?",
     "How is the Signature Atlas built?",
-    "Sources",
+    "Attribution",
   ],
   description:
     "The Signature Atlas turns land-cover classes into signatures in an embedding space instead of areas on a map. Query them for similar pixels, combine them into new land-cover maps, or search for land cover no existing signature captures.",
   whyColumns: ["The Signature Atlas", "Land-cover products"],
   whyRows: [
     [
-      "A signature is defined by <b>what characterizes it</b>",
-      "A class is defined by <b>where it is</b>",
+      "A signature is <b>what characterizes it</b>",
+      "A class is <b>where it is</b>",
     ],
     [
-      "Signatures from every source dataset exist together and can be combined freely",
-      "Each product holds one fixed set of classes",
+      "All signatures unified, combined freely",
+      "One fixed set of classes each",
     ],
-    [
-      "Every pixel has a probability for every signature",
-      "Most products give each pixel exactly one class",
-    ],
-    ["The user sets the boundary on-the-fly", "Class boundaries are fixed"],
-    [
-      "Shows both the spatial distribution and the relationships between signatures",
-      "Shows the spatial distribution of classes",
-    ],
+    ["A probability for every signature", "One class per pixel"],
+    ["Boundaries set by you", "Fixed boundaries"],
+    ["Distribution and relationships", "Distribution only"],
   ],
-  searchHeading: "How a search works",
-  functionsHeading: "Beyond a search",
+  features: [
+    "Select examples",
+    "Derive signature",
+    "Score pixels",
+    "Highlight matches",
+    "Blend selections",
+    "Compose maps",
+    "Understand association",
+    "Inspect pixels",
+    "Assess quality",
+    "Delimit classes",
+    "Explore embeddings",
+    "See relationships",
+  ],
   termsHeading: "Terms",
   terms: [
     [
@@ -232,41 +238,74 @@ export const ABOUT = {
   designLead:
     "An offline pipeline and an online system that serves its output.",
   pipelineHeading: "Offline · the DVC pipeline",
-  pipelineStages: [
-    ["Inputs", "Config, boundary, source datasets", ""],
-    ["Export", "Earth Engine embeddings as int8 tiles", ""],
-    ["Sampling", "Held-out pixels, rarity-weighted sample", ""],
-    ["Training", "Sweep of 15 two-stage k-means codebooks", "codebook"],
-    ["Assignment", "Two codes per pixel", "codebook"],
-    ["Labels", "Signatures and their F1 from source datasets", "labels"],
-    ["Evaluation", "Metrics on held-out pixels", "evaluation"],
-    ["Release", "Files the API and the page serve", "release"],
-  ],
   pipelineNote:
-    "dvc.lock records the code, parameters and outputs of every stage, so dvc repro only reruns what changed. Tuned variables live in params.yaml, the data in a DVC remote in Google Drive.",
-  resultsHeading: "What the pipeline produces",
-  servingHeading: "Online · serving the release",
-  compressionHeading: "Compression: a two-stage codebook",
-  compressionStats: [
-    ["11.2 GB → 66 MB", "in memory, −99.42 %"],
-    ["6.23 GB → 422 MB", "in storage, −93.23 %"],
+    "dvc.lock records every stage's code, parameters and outputs, so dvc repro reruns only what changed.",
+  pipelineStages: [
+    ["Inputs", "Config, boundary, source datasets"],
+    ["Export", "Earth Engine embeddings as int8 tiles"],
+    ["Sampling", "Held-out pixels, rarity-weighted sample"],
+    ["Training", "Sweep of 15 two-stage k-means codebooks"],
+    ["Assignment", "Two codes per pixel"],
+    ["Labels", "Signatures and their F1 from source datasets"],
+    ["Evaluation", "Metrics on held-out pixels"],
+    ["Release", "Files the API and the page serve"],
   ],
-  evaluationHeading: "Evaluation",
-  evaluationStats: [
-    ["93.6 %", "variance explained by the codebook"],
-    ["96–98 %", "of the raw search's F1 reached"],
+  publish: "publish.sh",
+  quantizationHeading: "Residual vector quantization",
+  quantizationLead:
+    "Scoring 175 M pixels of 64 dimensions on every click is too slow, and too large to host for free. So every pixel stores two code IDs instead. The first points to the mean of a stage-1 cluster, the second to an offset that corrects what the mean misses.",
+  quantizationStats: [
+    ["175 M → 65,791", "vectors scored per search"],
+    ["11.2 GB → 66 MB", "in memory, −99.4 %"],
+    ["6.23 GB → 692 MB", "in storage, −88.9 %"],
   ],
-  chartHeading: "Median best F1",
-  chartSeries: ["Class signature", "Polygon", "Single pixel"],
+  evaluationHeading: "Signatures and evaluation",
+  evaluationSteps: [
+    [
+      "From class to signature",
+      "73 classes from 3 source datasets, each set against the whole area.",
+    ],
+    [
+      "Best F1",
+      "1 M held-out pixels ranked, F1 against the class map at the best threshold.",
+    ],
+    [
+      "Codebook accuracy",
+      "The codebook keeps 96–98 % of the raw F1 and explains 93.6 % of the variance.",
+    ],
+  ],
+  chartSeries: ["Raw search", "Codebook"],
   chartRows: [
-    ["LBM-DE", [0.514, 0.311, 0.245]],
-    ["CORINE", [0.493, 0.32, 0.275]],
-    ["Crop types", [0.355, 0.188, 0.148]],
+    ["LBM-DE", [0.524, 0.514]],
+    ["CORINE", [0.504, 0.493]],
+    ["Crop types", [0.351, 0.355]],
   ] as [string, number[]][],
-  sourcesLead:
-    'The code is released under the <a href="https://github.com/emilcarle/signature-atlas/blob/main/LICENSE">MIT License</a>. The data comes from third parties and keeps their licenses.',
+  servingHeading: "Online · serving the release",
+  servingNote:
+    "Always-free tiers, with a concurrency cap, alarms and a kill switch.",
+  servingNodes: [
+    ["pages", "GitHub Pages", "the page", 1, 1, ""],
+    ["actions", "GitHub Actions", "CI, deploy on merge", 1, 2, "dashed"],
+    ["browser", "Browser · deck.gl", "renders on the GPU", 3, 1, "accent"],
+    ["eox", "EOX", "Sentinel-2 imagery", 3, 2, "narrow"],
+    ["killswitch", "Kill switch", "stops the API", 4, 2, "dashed narrow"],
+    ["cloudfront", "CloudFront", "HTTPS and cache", 5, 1, ""],
+    ["lambda", "Lambda · FastAPI", "scores the codes", 5, 2, "accent"],
+    ["s3", "S3", "release files", 8, 1, ""],
+  ] as [string, string, string, number, number, string][],
+  servingLabels: {
+    codeTiles: "code tiles",
+    tilesAndScores: "tiles and scores",
+    page: "the page",
+  },
   sourcesColumns: ["Data", "License", "Attribution", "Changes"],
   sources: [
+    [
+      'The Signature Atlas, <a href="https://github.com/emilcarle/signature-atlas">its code</a>',
+      '<a href="https://github.com/emilcarle/signature-atlas/blob/main/LICENSE">MIT License</a>',
+      "Copyright (c) 2026 Emil Dietrich",
+      "None",
+    ],
     [
       "AlphaEarth Foundations Satellite Embedding, 2024, read through Earth Engine",
       '<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>',
