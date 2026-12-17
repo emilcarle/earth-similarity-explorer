@@ -240,8 +240,5 @@ export const ABOUT_SIGNATURE_COLORS: Rgb[] = [
   OVERLAY_ACCENTS.classes,
 ];
 export const ABOUT_ASSOCIATION_COLOR = OVERLAY_ACCENTS.association;
-// On the page about the build, the two results carry the colour and the frame stays neutral
-export const ABOUT_QUANTIZATION_COLOR = OVERLAY_ACCENTS.similarity;
-export const ABOUT_EVALUATION_COLOR = OVERLAY_ACCENTS.classes;
 export const ABOUT_CHART_MAX_F1 = 0.6;
 export const ABOUT_CHART_TICKS = [0, 0.2, 0.4, 0.6];

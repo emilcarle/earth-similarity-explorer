@@ -115,8 +115,11 @@ function drawPoints(
 }
 
 /** Draw an arrowhead that lines of a figure can end in, by its id. */
-function drawArrowhead(id: string, className = "fig-text-fill"): string {
-  return `<marker id="${id}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path class="${className}" d="M0 0L10 5L0 10z"/></marker>`;
+function drawArrowhead(
+  id: string,
+  attributes = `class="fig-text-fill"`,
+): string {
+  return `<marker id="${id}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path ${attributes} d="M0 0L10 5L0 10z"/></marker>`;
 }
 
 /** Wrap figure markup in an SVG of the given size. */
@@ -437,6 +440,8 @@ export function drawFeatures(): string {
 /** Follow one pixel through both codebooks, then rebuild it and store its two codes. */
 export function drawQuantization(): string {
   const labels = ABOUT.quantizationLabels;
+  // The stage-1 means and the stage-2 offsets each have a colour, kept in every step
+  const [meanColor, offsetColor] = [getColor(0), getColor(1)];
   // The four steps are equally wide, with a chevron in the gap after each
   const starts = [0, 186, 372, 558];
   // Step 1 finds the pixel's nearest mean among the stage-1 codebook's means
@@ -450,11 +455,11 @@ export function drawQuantization(): string {
   const [meanX, meanY] = nearest;
   const [pixelX, pixelY] = [meanX + 15, meanY - 11];
   const stage1 = `${drawPoints(means, `class="fig-point"`, 3)}
-    <circle class="fig-accent" cx="${meanX}" cy="${meanY}" r="4"/>
+    <circle cx="${meanX}" cy="${meanY}" r="4" fill="${meanColor}"/>
     <path class="fig-strong-line fig-dashed" d="M${meanX} ${meanY}L${pixelX} ${pixelY}"/>
     <circle class="fig-point-strong" cx="${pixelX}" cy="${pixelY}" r="3.5"/>
     <text class="fig-small" x="${pixelX + 7}" y="${pixelY - 4}">${labels.pixel}</text>
-    <text class="fig-small fig-accent-text" x="${meanX}" y="${meanY + 16}" text-anchor="middle">${labels.mean}</text>`;
+    <text class="fig-small" style="fill: ${meanColor}" x="${meanX}" y="${meanY + 16}" text-anchor="middle">${labels.mean}</text>`;
   // Step 2 matches the leftover, pixel minus mean, to the nearest offset of the stage-2
   // codebook, which all means share
   const origin = [starts[1] + 60, 66];
@@ -476,7 +481,7 @@ export function drawQuantization(): string {
         origin[1] + length * Math.sin(radians),
       ];
       const chosen = angle === -45;
-      return `<path class="${chosen ? "fig-accent-line" : "fig-line"}" d="M${origin[0]} ${origin[1]}L${tip[0].toFixed(1)} ${tip[1].toFixed(1)}" marker-end="url(#${chosen ? "quantization-accent" : "quantization-arrow"})"/>`;
+      return `<path class="fig-line" ${chosen ? `style="stroke: ${offsetColor}; stroke-width: 1.7"` : ""} d="M${origin[0]} ${origin[1]}L${tip[0].toFixed(1)} ${tip[1].toFixed(1)}" marker-end="url(#${chosen ? "quantization-offset" : "quantization-arrow"})"/>`;
     })
     .join("");
   const leftover = [origin[0] + 36, origin[1] - 27];
@@ -484,26 +489,26 @@ export function drawQuantization(): string {
     <path class="fig-strong-line fig-dashed" d="M${origin[0]} ${origin[1]}L${leftover[0]} ${leftover[1]}"/>
     <circle class="fig-point-strong" cx="${leftover[0]}" cy="${leftover[1]}" r="2.5"/>
     <text class="fig-small" x="${leftover[0] + 6}" y="${leftover[1] + 2}">${labels.leftover}</text>
-    <text class="fig-small fig-accent-text" x="${origin[0] + 10}" y="${origin[1] - 38}">${labels.offset}</text>`;
+    <text class="fig-small" style="fill: ${offsetColor}" x="${origin[0] + 10}" y="${origin[1] - 38}">${labels.offset}</text>`;
   // Step 3 adds the offset to the mean, which lands close to the pixel
   const [x, y] = [starts[2] + 52, 80];
   const rebuild = `<path class="fig-strong-line fig-dashed" d="M${x} ${y}L${x + 32} ${y - 24}"/>
-    <circle class="fig-accent" cx="${x}" cy="${y}" r="4"/>
-    <path class="fig-accent-line" d="M${x} ${y}L${x + 27} ${y - 27}" marker-end="url(#quantization-accent)"/>
+    <circle cx="${x}" cy="${y}" r="4" fill="${meanColor}"/>
+    <path class="fig-line" style="stroke: ${offsetColor}; stroke-width: 1.7" d="M${x} ${y}L${x + 27} ${y - 27}" marker-end="url(#quantization-offset)"/>
     <circle class="fig-point-strong" cx="${x + 32}" cy="${y - 24}" r="3.5"/>
     <text class="fig-small" x="${x + 38}" y="${y - 28}">${labels.pixel}</text>
-    <text class="fig-small fig-accent-text" x="${x}" y="${y + 16}" text-anchor="middle">${labels.meanAlone}</text>
-    <text class="fig-small fig-accent-text" x="${x + 20}" y="${y - 4}">${labels.offsetAlone}</text>`;
+    <text class="fig-small" style="fill: ${meanColor}" x="${x}" y="${y + 16}" text-anchor="middle">${labels.meanAlone}</text>
+    <text class="fig-small" style="fill: ${offsetColor}" x="${x + 20}" y="${y - 4}">${labels.offsetAlone}</text>`;
   // Step 4 stores the two codes and the inverse length in the four bytes of a PNG pixel
   const bytes = [
-    [["R", "G"], "fig-box-strong"],
-    [["B"], "fig-box-accent"],
+    [["R", "G"], `style="stroke: ${meanColor}"`],
+    [["B"], `style="stroke: ${offsetColor}"`],
     [["A"], ""],
   ] as const;
   const storage = bytes
     .map(
       ([names, box], row) =>
-        `${names.map((name, i) => `<rect class="fig-box ${box}" x="${starts[3] + i * 18}" y="${26 + row * 24}" width="16" height="16" rx="2"/><text class="fig-byte" x="${starts[3] + 8 + i * 18}" y="${37 + row * 24}" text-anchor="middle">${name}</text>`).join("")}<text class="fig-small" x="${starts[3] + 40}" y="${38 + row * 24}">${ABOUT.quantizationBytes[row]}</text>`,
+        `${names.map((name, i) => `<rect class="fig-box" ${box} x="${starts[3] + i * 18}" y="${26 + row * 24}" width="16" height="16" rx="2"/><text class="fig-byte" x="${starts[3] + 8 + i * 18}" y="${37 + row * 24}" text-anchor="middle">${name}</text>`).join("")}<text class="fig-small" x="${starts[3] + 40}" y="${38 + row * 24}">${ABOUT.quantizationBytes[row]}</text>`,
     )
     .join("");
   const steps = ABOUT.quantizationSteps
@@ -520,7 +525,7 @@ export function drawQuantization(): string {
     720,
     118,
     ABOUT.quantizationHeading,
-    `<defs>${drawArrowhead("quantization-arrow")}${drawArrowhead("quantization-accent", "fig-accent")}</defs>
+    `<defs>${drawArrowhead("quantization-arrow")}${drawArrowhead("quantization-offset", `fill="${offsetColor}"`)}</defs>
     ${steps}${stage1}${stage2}${rebuild}${storage}${chevrons}`,
   );
 }
@@ -538,12 +543,12 @@ export function drawClassSignature(): string {
     220,
     150,
     ABOUT.evaluationSteps[0][0],
-    `<defs>${drawArrowhead("signature-arrow")}${drawArrowhead("signature-accent", "fig-accent")}</defs>
-    ${drawPixels(map, (letter) => (letter === "0" ? `class="fig-accent"` : paintLand(letter, true)), [0, 60, 14, 2])}
+    `<defs>${drawArrowhead("signature-arrow")}${drawArrowhead("signature-accent", `class="fig-accent"`)}</defs>
+    ${drawPixels(map, (letter) => (letter === "0" ? paint(0) : paintLand(letter, true)), [0, 60, 14, 2])}
     <text class="fig-small" x="39" y="146" text-anchor="middle">${ABOUT.signatureLabels.map}</text>
     <path class="fig-line" d="M84 91H102" marker-end="url(#signature-arrow)"/>
     ${drawPoints(area, `class="fig-point"`, 2.4)}
-    ${drawPoints(members, `class="fig-accent"`, 2.4)}
+    ${drawPoints(members, paint(0), 2.4)}
     <path class="fig-line fig-dashed" d="M160 94L200 40"/>
     <circle class="fig-mean" cx="160" cy="94" r="4"/>
     <circle class="fig-mean" cx="200" cy="40" r="4"/>
@@ -570,7 +575,7 @@ export function drawBestF1(): string {
   const bars = inClass
     .map(
       (count, i) =>
-        `<rect class="fig-point" x="${left + i * width}" y="${base - others[i] * 2.2}" width="${width - 2}" height="${others[i] * 2.2}" rx="1"/><rect x="${left + i * width + 3}" y="${base - count * 2.2}" width="${width - 8}" height="${count * 2.2}" rx="1" class="fig-accent"/>`,
+        `<rect class="fig-point" x="${left + i * width}" y="${base - others[i] * 2.2}" width="${width - 2}" height="${others[i] * 2.2}" rx="1"/><rect x="${left + i * width + 3}" y="${base - count * 2.2}" width="${width - 8}" height="${count * 2.2}" rx="1" ${paint(0)}/>`,
     )
     .join("");
   const toY = (f1: number) => 130 - f1 * 46;
@@ -612,7 +617,7 @@ export function drawCodebookF1(
   const toY = (f1: number) => base - (f1 / maxF1) * (base - top);
   const groupWidth = (right - left) / rows.length;
   const [barWidth, barGap] = [22, 3];
-  const fills = [`class="fig-point"`, `class="fig-accent"`];
+  const fills = [`class="fig-point"`, paint(1)];
   // Recessive grid lines with their F1 on the left
   const grid = ticks
     .map(
