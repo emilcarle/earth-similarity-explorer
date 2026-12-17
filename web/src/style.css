@@ -1579,9 +1579,9 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
   min-width: 0;
 }
 
-/* The first page puts its words on the left and the twelve features on the right */
+/* The first page puts its words on the left and a search and the features on the right */
 #about-atlas {
-  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
 }
 
 .about-column {
@@ -1610,26 +1610,38 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
   overflow: visible;
 }
 
-.about-comparison .about-svg {
-  max-height: 150px;
+/* The search takes one row of four steps and the features two rows, all equally tall */
+.about-search-section {
+  flex: 1;
 }
 
-/* Features stand in a grid of four columns and three rows, each a figure over its name */
+.about-features-section {
+  flex: 2;
+}
+
+.about-search-section,
+.about-features-section {
+  display: flex;
+  flex-direction: column;
+}
+
 .about-features {
+  flex: 1;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  grid-template-rows: repeat(3, minmax(0, 1fr));
+  grid-auto-rows: minmax(0, 1fr);
   gap: 12px;
 }
 
 .about-feature {
+  position: relative;
   margin: 0;
-  padding: 14px 14px 10px;
+  padding: 12px 12px 10px;
   border: 1px solid var(--panel-line);
   border-radius: var(--radius);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   background: rgb(255 255 255 / 3%);
 }
 
@@ -1646,51 +1658,148 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
   text-align: center;
 }
 
+.about-feature-number {
+  margin-right: 8px;
+  color: var(--accent);
+}
+
+/* A chevron in the gap after each step of the search shows its order */
+.about-search .about-feature:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: -10px;
+  width: 6px;
+  height: 6px;
+  border-top: 1.5px solid var(--text-faint);
+  border-right: 1.5px solid var(--text-faint);
+  transform: translate(0, -50%) rotate(45deg);
+}
+
+/* A feature with a legend marks it with a small i and shows it when hovered or focused */
+.about-feature[data-legend] {
+  cursor: help;
+}
+
+.about-feature[data-legend]::before {
+  content: "i";
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--text-faint);
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+  font-size: 9px;
+}
+
+.about-legend {
+  position: absolute;
+  z-index: 1;
+  left: 8px;
+  right: 8px;
+  bottom: 36px;
+  padding: 10px 12px;
+  border: 1px solid var(--tip-line);
+  border-radius: var(--radius);
+  background: var(--tip-fill);
+  font-size: 12px;
+  line-height: 1.4;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--fast);
+}
+
+.about-feature:is(:hover, :focus-visible) .about-legend {
+  opacity: 1;
+}
+
+.about-feature:focus-visible {
+  outline: 1px solid var(--accent);
+}
+
+.about-legend p {
+  margin: 0 0 6px;
+  color: var(--text-muted);
+}
+
+.about-legend ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.about-legend-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.about-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+
+/* The association's ramp runs from a dim to a bright accent */
+.about-ramp {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-muted);
+}
+
+.about-ramp i {
+  flex: 1;
+  height: 8px;
+  border-radius: 2px;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--accent) 15%, transparent),
+    var(--accent)
+  );
+}
+
 /* The second page has a row per pipeline stage that the results and the serving share */
 #about-design {
   position: relative;
   grid-template-columns: minmax(0, 3fr) minmax(0, 6fr) minmax(0, 3fr);
-  grid-template-rows: auto auto repeat(8, minmax(min-content, 1fr));
+  grid-template-rows: auto repeat(8, minmax(min-content, 1fr));
   gap: 8px 44px;
 }
 
-/* The attribution table fills the page */
+/* The attribution table keeps the height its rows need, at the top of the page */
 #about-attribution {
-  grid-template-rows: minmax(0, 1fr);
+  align-content: start;
 }
 
-.about-headline {
-  margin: 0;
-  font-family: var(--font-title);
-  font-size: 20px;
-  font-weight: 600;
-  line-height: 1.3;
-}
-
-#about-design > .about-headline {
-  grid-column: 1 / -1;
-}
-
-.about-section h3,
-.about-column-head h3 {
+.about-section h3 {
   margin: 0 0 10px;
   color: var(--text-faint);
   font-weight: 500;
 }
 
+/* Each column of the second page opens with one sentence in the title font */
 .about-column-head {
-  grid-row: 2;
-  padding-bottom: 4px;
-}
-
-.about-column-head h3 {
-  margin-bottom: 4px;
-}
-
-.about-column-head p {
+  grid-row: 1;
   margin: 0;
-  color: var(--text-muted);
-  font-size: var(--body-size);
+  padding-bottom: 6px;
+  font-family: var(--font-title);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.about-column-head b {
+  color: var(--accent);
 }
 
 .about-pipeline-head {
@@ -1716,43 +1825,53 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
   vertical-align: top;
 }
 
-/* The comparison leads with the atlas in large type and the accent colour */
+/* The comparison leads with the atlas in the accent colour, each column under its figure */
 .about-why th {
   font-family: var(--font-title);
   font-size: 15px;
   font-weight: 600;
-  color: var(--accent);
+  color: var(--text-muted);
 }
 
 .about-why th:last-child {
-  color: var(--text-muted);
+  color: var(--accent);
 }
 
 .about-why td {
   width: 50%;
   padding: 5px 16px 5px 0;
+  color: var(--text-muted);
   font-size: var(--body-size);
 }
 
 .about-why td:last-child {
+  color: var(--text);
+}
+
+/* Both figures share one height, so their maps share one scale */
+.about-why .about-svg {
+  width: auto;
+  max-width: 100%;
+  height: 78px;
+  margin-top: 6px;
+}
+
+.about-why figcaption {
+  margin-top: 6px;
   color: var(--text-muted);
+  font-size: 12px;
 }
 
 .about-why b {
-  color: var(--accent);
+  color: var(--text);
   font-weight: 600;
 }
 
 .about-why td:last-child b {
-  color: var(--text);
-}
-
-.about-sources-table {
-  height: 100%;
+  color: var(--accent);
 }
 
 .about-sources-table th {
-  height: 1px;
   color: var(--text-faint);
   font-family: var(--font-mono);
   font-size: 10px;
@@ -1762,9 +1881,8 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
 }
 
 .about-sources-table td {
-  padding: 10px 24px 10px 0;
+  padding: 12px 24px 12px 0;
   font-size: var(--body-size);
-  vertical-align: middle;
   overflow-wrap: anywhere;
 }
 
@@ -1810,16 +1928,18 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
   display: contents;
 }
 
+/* Stages are outlined like the parts of the serving */
 .about-stage {
   grid-column: 1;
   padding: 6px 10px;
+  border: 1px solid rgb(255 255 255 / 20%);
   border-radius: 4px;
   display: flex;
   align-items: center;
   gap: 12px;
-  background: rgb(255 255 255 / 3%);
-  font-size: 12.5px;
-  line-height: 1.35;
+  background: rgb(255 255 255 / 4%);
+  font-size: 12px;
+  line-height: 1.3;
 }
 
 .about-stage.linked {
@@ -1864,11 +1984,11 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
 }
 
 .about-quantization {
-  grid-row: 2 / 7;
+  grid-row: 1 / 5;
 }
 
 .about-evaluation {
-  grid-row: 7 / 10;
+  grid-row: 5 / 9;
 }
 
 .about-result > h4 {
@@ -1886,7 +2006,7 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
 }
 
 .about-quantization .about-svg {
-  max-height: 150px;
+  max-height: 128px;
 }
 
 .about-facts {
@@ -1938,7 +2058,7 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
 }
 
 .about-step .about-svg {
-  max-height: 96px;
+  max-height: 170px;
 }
 
 .about-step p {
@@ -1951,7 +2071,7 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
 /* The serving's parts share the stages' rows, in two columns of their own */
 .about-serving {
   grid-column: 3;
-  grid-row: 3 / 11;
+  grid-row: 2 / 10;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   grid-template-rows: subgrid;
@@ -2086,12 +2206,6 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
   text-transform: uppercase;
 }
 
-.about-figure .fig-formula {
-  fill: var(--text-muted);
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-}
-
 .fig-small {
   fill: var(--text-muted);
   font-size: 11px;
@@ -2141,6 +2255,30 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
 
 .fig-point-strong {
   fill: var(--text);
+}
+
+/* A step's title inside a figure */
+.about-figure .fig-step {
+  fill: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.about-figure .fig-byte {
+  fill: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+}
+
+/* A mapped polygon is tinted by its class's colour and outlined in it */
+.fig-polygon {
+  fill-opacity: 0.3;
+  stroke-width: 1.6;
+}
+
+/* The pixels above the threshold lie in a faint accent band */
+.fig-retrieved {
+  fill: color-mix(in srgb, var(--accent) 8%, transparent);
 }
 
 /* A cluster's mean is a white dot ringed by the background */

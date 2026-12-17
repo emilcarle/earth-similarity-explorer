@@ -2,9 +2,11 @@ import {
   drawBestF1,
   drawClassSignature,
   drawCodebookF1,
-  drawComparison,
   drawFeatures,
   drawQuantization,
+  drawSearchSteps,
+  drawWhatCharacterizesIt,
+  drawWhereItIs,
 } from "./aboutFigures";
 import { createElement, getElement, initPanelButton } from "./feedback";
 import type { LabelSet } from "./release";
@@ -129,17 +131,31 @@ function buildAtlasPage(): HTMLElement {
         `<div class="about-term"><dt>${name}</dt><dd>${text}</dd></div>`,
     )
     .join("");
-  // The words stand on the left, the twelve features fill the right
+  // The comparison shows each column's idea in a figure above its rows
+  const comparison = buildTable(
+    ABOUT.whyColumns,
+    [
+      [drawWhereItIs(), drawWhatCharacterizesIt()].map(
+        (figure, i) =>
+          `<figure class="about-figure">${figure}<figcaption>${ABOUT.whyCaptions[i]}</figcaption></figure>`,
+      ),
+      ...ABOUT.whyRows,
+    ],
+    "about-why",
+  );
+  // The words stand on the left, a search and the features fill the right
   const page = buildPage(
     "about-atlas",
     `
     <div class="about-column">
       <p class="about-description">${ABOUT.description}</p>
-      <figure class="about-figure about-comparison">${drawComparison()}</figure>
-      ${buildTable(ABOUT.whyColumns, ABOUT.whyRows, "about-why")}
+      ${comparison}
       ${buildSection(ABOUT.termsHeading, `<dl class="about-terms">${terms}</dl>`)}
     </div>
-    <div class="about-features">${drawFeatures(ABOUT.features)}</div>`,
+    <div class="about-column">
+      ${buildSection(ABOUT.searchHeading, `<div class="about-features about-search">${drawSearchSteps()}</div>`, "about-search-section")}
+      ${buildSection(ABOUT.featuresHeading, `<div class="about-features">${drawFeatures()}</div>`, "about-features-section")}
+    </div>`,
   );
   fillSignatures(page);
   return page;
@@ -151,7 +167,7 @@ function buildDesignPage(): HTMLElement {
   const stages = ABOUT.pipelineStages
     .map(
       ([name, text], index) =>
-        `<li class="about-stage" data-node="stage-${index}" style="grid-row: ${index + 3}"><span class="about-stage-number mono" data-node="number-${index}">${index}</span><div><b class="about-stage-name">${name}</b><span class="about-stage-text">${text}</span></div></li>`,
+        `<li class="about-stage" data-node="stage-${index}" style="grid-row: ${index + 2}"><span class="about-stage-number mono" data-node="number-${index}">${index}</span><div><b class="about-stage-name">${name}</b><span class="about-stage-text">${text}</span></div></li>`,
     )
     .join("");
   const quantizationFacts = ABOUT.quantizationStats
@@ -184,10 +200,7 @@ function buildDesignPage(): HTMLElement {
   const page = buildPage(
     "about-design",
     `
-    <p class="about-headline">${ABOUT.designLead}</p>
-    <header class="about-column-head about-pipeline-head">
-      <h3 class="mono">${ABOUT.pipelineHeading}</h3><p>${ABOUT.pipelineNote}</p>
-    </header>
+    <p class="about-column-head about-pipeline-head"><b>${ABOUT.offline[0]}</b> ${ABOUT.offline[1]}</p>
     <ol class="about-stages">${stages}</ol>
     <section class="about-result about-quantization" data-node="quantization">
       <h4>${ABOUT.quantizationHeading}</h4>
@@ -199,9 +212,7 @@ function buildDesignPage(): HTMLElement {
       <h4>${ABOUT.evaluationHeading}</h4>
       <div class="about-steps">${evaluationSteps}</div>
     </section>
-    <header class="about-column-head about-serving-head">
-      <h3 class="mono">${ABOUT.servingHeading}</h3><p>${ABOUT.servingNote}</p>
-    </header>
+    <p class="about-column-head about-serving-head"><b>${ABOUT.online[0]}</b> ${ABOUT.online[1]}</p>
     <div class="about-serving">${servingNodes}</div>`,
   );
   fillSignatures(page);
@@ -380,7 +391,8 @@ type Box = Record<"left" | "top" | "right" | "bottom" | "x" | "y", number>;
 /**
  * Find the corners of a line from one part to another and where its label goes.
  *
- * Parts side by side are joined across, parts above each other up or down, and a corner
+ * Parts side by side are joined across, parts above each other up or down, and parts in
+ * different rows and columns through the gap between the columns. A corner
  * line goes across first, then up or down.
  *
  * Returns:
@@ -423,11 +435,29 @@ function getLinkPoints(
       [(startX + endX) / 2, y - 6, "across"],
     ];
   }
-  // Parts above each other are joined at a place in their shared width
   const [left, right] = [
     Math.max(from.left, to.left),
     Math.min(from.right, to.right),
   ];
+  // Parts in different rows and columns are joined through the gap between the columns
+  if (right <= left) {
+    const [startX, endX] =
+      to.left >= from.right
+        ? [from.right, to.left - gap]
+        : [from.left, to.right + gap];
+    const middle = (startX + endX) / 2;
+    const y = to.top > from.y ? to.top + 16 : to.bottom - 16;
+    return [
+      [
+        [startX, from.y],
+        [middle, from.y],
+        [middle, y],
+        [endX, y],
+      ],
+      [middle + 6, (from.y + y) / 2, "beside"],
+    ];
+  }
+  // Parts above each other are joined at a place in their shared width
   const x = left + (right - left) * (link.at ?? 0.5);
   const start = to.top > from.y ? from.bottom : from.top;
   const end = verticalEnd(x);

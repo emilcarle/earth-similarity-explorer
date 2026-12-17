@@ -184,76 +184,129 @@ export const ABOUT = {
   ],
   description:
     "The Signature Atlas turns land-cover classes into signatures in an embedding space instead of areas on a map. Query them for similar pixels, combine them into new land-cover maps, or search for land cover no existing signature captures.",
-  whyColumns: ["The Signature Atlas", "Land-cover products"],
+  whyColumns: ["Land-cover products", "The Signature Atlas"],
+  whyCaptions: [
+    "Arable land is the polygons it was mapped in",
+    "Arable land's signature finds it anywhere",
+  ],
   whyRows: [
     [
-      "A signature is <b>what characterizes it</b>",
-      "A class is <b>where it is</b>",
+      "A class is defined by <b>where it is</b>",
+      "A signature is defined by <b>what characterizes it</b>",
     ],
     [
-      "All signatures unified, combined freely",
-      "One fixed set of classes each",
+      "Each product holds one fixed set of classes",
+      "Signatures from every source dataset exist together and can be combined freely",
     ],
-    ["A probability for every signature", "One class per pixel"],
-    ["Boundaries set by you", "Fixed boundaries"],
-    ["Distribution and relationships", "Distribution only"],
+    [
+      "Most products give each pixel exactly one class",
+      "Every pixel has a probability for every signature",
+    ],
+    ["Class boundaries are fixed", "The user sets the boundary on-the-fly"],
+    [
+      "Shows the spatial distribution of classes",
+      "Shows both the spatial distribution and the relationships between signatures",
+    ],
   ],
-  features: [
+  // The example signatures of the figures, in the order of their colour slots
+  exampleSignatures: ["Arable land", "Maize", "Grassland"],
+  searchHeading: "How a search works",
+  searchSteps: [
     "Select examples",
     "Derive signature",
     "Score pixels",
     "Highlight matches",
-    "Blend selections",
+  ],
+  featuresHeading: "Features",
+  features: [
+    "Blend signatures",
     "Compose maps",
     "Understand association",
     "Inspect pixels",
-    "Assess quality",
+    "Understand quality",
     "Delimit classes",
-    "Explore embeddings",
+    "Follow pixels",
     "See relationships",
   ],
+  legends: {
+    compose: "Each pixel takes the colour of its strongest active signature.",
+    association:
+      "Brightness is the probability of a pixel's most probable active signature. Pixels where signatures meet stay dim.",
+    associationEnds: ["low", "high"],
+    relationships:
+      "Pixels in the 3D cloud, coloured by their strongest signature. Clouds that overlap belong to signatures that look alike.",
+  },
   termsHeading: "Terms",
   terms: [
     [
-      "Signature",
-      "A direction in embedding space. It points to what sets the selection apart from the area.",
+      "Embedding space",
+      "Google's AlphaEarth embeddings contain 64-dimensional vectors in a 10 m spatial resolution learned from a year of satellite observations. Pixels with similar land cover have similar vectors.",
     ],
     [
-      "Similarity score",
-      "A pixel's position along the signature, from 100 % (most similar) to 0 % (least similar).",
+      "Signature",
+      "The vector that best separates a pixel or a group of pixels from the rest of the area. A pixel's similarity is its projection onto the signature.",
     ],
     [
       "Threshold",
-      "The slider's similarity score. Every pixel above it lights up. A marker above the slider shows the threshold where the highlight best matches an active signature, with the F1 it reaches there.",
+      "The slider's similarity score. Every pixel above it lights up.",
     ],
     [
       "Association",
       "A pixel's probability for its most probable active signature.",
     ],
     [
-      "F1",
-      "Always the best F1. It is the harmonic mean of precision and recall against the signature's class in the source dataset, at the threshold where the signature performs best. 0–1, higher is better.",
+      "Best F1",
+      "The harmonic mean of precision and recall against the signature's class in the source dataset, at the similarity threshold for which the signature performed best. 0–1, higher is better.",
     ],
   ],
-  designLead:
-    "An offline pipeline and an online system that serves its output.",
-  pipelineHeading: "Offline · the DVC pipeline",
-  pipelineNote:
-    "dvc.lock records every stage's code, parameters and outputs, so dvc repro reruns only what changed.",
+  offline: ["Offline:", "A DVC pipeline prepares files for release."],
+  online: [
+    "Online:",
+    "The app is served via an API on AWS Lambda and deck.gl in the browser.",
+  ],
   pipelineStages: [
-    ["Inputs", "Config, boundary, source datasets"],
-    ["Export", "Earth Engine embeddings as int8 tiles"],
-    ["Sampling", "Held-out pixels, rarity-weighted sample"],
-    ["Training", "Sweep of 15 two-stage k-means codebooks"],
-    ["Assignment", "Two codes per pixel"],
-    ["Labels", "Signatures and their F1 from source datasets"],
-    ["Evaluation", "Metrics on held-out pixels"],
-    ["Release", "Files the API and the page serve"],
+    [
+      "Inputs",
+      "A config file, a boundary (GeoJSON) and source datasets (a map plus a YAML file with source, license, attribution and classes).",
+    ],
+    [
+      "Export",
+      "Download embeddings from Google Earth Engine as int8 GeoTIFFs in 20 km tiles.",
+    ],
+    [
+      "Sampling",
+      "Random pixels held out for evaluation. Training samples are drawn with weight based on rarity.",
+    ],
+    [
+      "Training",
+      "A sweep trains 15 two-stage k-means codebooks (5 bit splits × 3 sample weightings) in parallel.",
+    ],
+    [
+      "Assignment",
+      "Each pixel is assigned two codes based on the winning codebook.",
+    ],
+    [
+      "Labels",
+      "Each class gets a signature (from its mean), its quality (best F1) and a probability curve.",
+    ],
+    [
+      "Evaluation",
+      "Creates evaluation metrics for the best codebook based on the held-out pixels.",
+    ],
+    ["Release", "Writes the files the API and page serve."],
   ],
   publish: "publish.sh",
   quantizationHeading: "Residual vector quantization",
   quantizationLead:
-    "Scoring 175 M pixels of 64 dimensions on every click is too slow, and too large to host for free. So every pixel stores two code IDs instead. The first points to the mean of a stage-1 cluster, the second to an offset that corrects what the mean misses.",
+    "The raw embeddings are too large to be hostable and instantly queryable at scale, especially within free-tier limits. Each pixel's 64 bytes (int8) become 4: two codes and an inverse length.",
+  quantizationSteps: [
+    ["1 · Group pixels", "K₁ = 65,535 means"],
+    ["2 · Subtract the mean", "Residuals around zero"],
+    ["3 · Group residuals", "K₂ = 256 shared offsets"],
+    ["4 · Rebuild a pixel", "Mean + offset ≈ pixel"],
+    ["5 · Store two codes", "4 bytes instead of 64"],
+  ],
+  quantizationBytes: ["mean, 16 bits", "offset, 8 bits", "length, 8 bits"],
   quantizationStats: [
     ["175 M → 65,791", "vectors scored per search"],
     ["11.2 GB → 66 MB", "in memory, −99.4 %"],
@@ -263,34 +316,44 @@ export const ABOUT = {
   evaluationSteps: [
     [
       "From class to signature",
-      "73 classes from 3 source datasets, each set against the whole area.",
+      "Each signature is built from the mean of all of the class's pixels, calculated with Fisher's linear discriminant.",
     ],
     [
       "Best F1",
-      "1 M held-out pixels ranked, F1 against the class map at the best threshold.",
+      "The signature searches the held-out pixels, and a precision-recall curve identifies the best F1.",
     ],
     [
-      "Codebook accuracy",
-      "96–98 % of the raw F1 kept, 93.6 % of the variance explained.",
+      "Codebook fidelity",
+      "93.6 % of the variance explained. The codebook search reaches 96–98 % of the raw search's F1.",
     ],
   ],
+  signatureLabels: {
+    map: "source map",
+    space: "class vs area",
+    signature: "signature",
+  },
+  f1Labels: { retrieved: "retrieved", best: "best F1", legend: "similarity" },
   chartSeries: ["Raw search", "Codebook"],
   chartRows: [
     ["LBM-DE", [0.524, 0.514]],
     ["CORINE", [0.504, 0.493]],
     ["Crop types", [0.351, 0.355]],
   ] as [string, number[]][],
-  servingHeading: "Online · serving the release",
-  servingNote:
-    "Always-free tiers, with a concurrency cap, alarms and a kill switch.",
   servingNodes: [
-    ["pages", "GitHub Pages", "the page", 1, 1, ""],
-    ["actions", "GitHub Actions", "CI, deploy on merge", 1, 2, "dashed"],
-    ["browser", "Browser · deck.gl", "renders on the GPU", 3, 1, "accent"],
+    ["pages", "GitHub Pages", "hosts the page", 1, 1, ""],
+    ["actions", "GitHub Actions", "tests and deploys", 1, 2, "dashed"],
+    [
+      "browser",
+      "Browser · deck.gl",
+      "the GPU renders the visuals",
+      3,
+      1,
+      "accent",
+    ],
     ["eox", "EOX", "Sentinel-2 imagery", 3, 2, "narrow"],
-    ["killswitch", "Kill switch", "stops the API", 4, 2, "dashed narrow"],
-    ["cloudfront", "CloudFront", "HTTPS and cache", 5, 1, ""],
-    ["lambda", "Lambda · FastAPI", "scores the codes", 5, 2, "accent"],
+    ["killswitch", "Kill switch", "stops a usage spike", 4, 2, "dashed narrow"],
+    ["cloudfront", "CloudFront", "delivers the release files", 5, 1, ""],
+    ["lambda", "Lambda · FastAPI", "calculates the scores", 5, 2, "accent"],
     ["s3", "S3", "release files", 8, 1, ""],
   ] as [string, string, string, number, number, string][],
   servingLabels: {

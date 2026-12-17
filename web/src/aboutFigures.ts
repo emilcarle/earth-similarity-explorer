@@ -1,5 +1,6 @@
 import { toCssColor } from "./feedback";
-import { ASSOCIATION_RAMP, CLASS_COLORS, type Rgb } from "./settings";
+import { CLASS_COLORS, type Rgb } from "./settings";
+import { ABOUT } from "./text";
 
 // A sketched map of land cover, one letter per pixel, read by the feature figures
 const LAND_MAP = [
@@ -14,15 +15,21 @@ const LAND_MAP = [
 const SIGNATURE_MAP = [
   "000112200",
   "000112200",
-  "2211ww222",
-  "111ww2002",
+  "221111222",
+  "111122002",
   "002222001",
   "002211111",
+];
+// Greens of a transition from forest to grassland
+const FOREST_TO_GRASSLAND: Rgb[] = [
+  [38, 72, 44],
+  [92, 122, 66],
+  [170, 184, 104],
 ];
 
 // BUILDING BLOCKS
 
-/** Give the fill of a colour slot of the map's signatures. */
+/** Give the fill of a colour slot of the example signatures. */
 function paint(slot: number): string {
   return `fill="${toCssColor(CLASS_COLORS[slot])}"`;
 }
@@ -65,11 +72,6 @@ function paintLand(letter: string, faded = false): string {
   return `class="land-${letter}${faded ? " fig-faded" : ""}"`;
 }
 
-/** Give a signature letter of the sketched map its colour, with water left faded. */
-function paintSignature(letter: string): string {
-  return letter === "w" ? paintLand(letter, true) : paint(Number(letter));
-}
-
 /**
  * Scatter points around a centre on a sunflower spiral, so they look random but stay even.
  *
@@ -104,6 +106,11 @@ function drawPoints(
     .join("");
 }
 
+/** Draw an arrowhead that lines of a figure can end in, by its id. */
+function drawArrowhead(id: string, className = "fig-text-fill"): string {
+  return `<marker id="${id}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path class="${className}" d="M0 0L10 5L0 10z"/></marker>`;
+}
+
 /** Wrap figure markup in an SVG of the given size. */
 function wrapFigure(
   width: number,
@@ -114,65 +121,64 @@ function wrapFigure(
   return `<svg xmlns="http://www.w3.org/2000/svg" class="about-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="${label}">${markup}</svg>`;
 }
 
+/** List colour swatches with the names of what they stand for. */
+function drawSwatches(fills: string[], names: readonly string[]): string {
+  return names
+    .map(
+      (name, i) =>
+        `<li class="about-legend-item"><i class="about-swatch" style="background: ${fills[i]}"></i>${name}</li>`,
+    )
+    .join("");
+}
+
 // THE ATLAS AGAINST LAND-COVER PRODUCTS
 
-/** Draw a land-cover product's fixed classes beside the atlas's signatures and their probabilities. */
-export function drawComparison(): string {
-  const productMap = [
-    "00011222",
-    "00011222",
-    "22110222",
-    "11112200",
-    "00222200",
-  ];
-  // The probability of one signature, high in two patches and falling off around them
-  const probabilities = productMap.map((letters, row) =>
-    [...letters].map((_, column) =>
-      Math.max(
-        Math.exp(-((column - 1) ** 2 + (row - 0.5) ** 2) / 5),
-        Math.exp(-((column - 6.5) ** 2 + (row - 3.5) ** 2) / 3),
-      ),
-    ),
-  );
-  const threshold = 0.45;
-  const signatures = [
-    ["LBM-DE", 0, 0],
-    ["Crop types", 1, 1.3],
-    ["Your own", 2, 2.6],
-  ] as const;
-  const signatureRows = signatures
+// The sketched land of the comparison, one letter per pixel
+const COMPARISON_MAP = [
+  "aaabbccaab",
+  "aaabbccaab",
+  "ccbbwwccca",
+  "bbbwwcaaca",
+  "aaccccaabb",
+];
+
+/** Draw arable land as the polygons a land-cover product mapped it in. */
+export function drawWhereItIs(): string {
+  // Two patches of arable land are mapped, the others were missed
+  const polygons = [
+    [0, 0, 3, 2],
+    [0, 4, 2, 1],
+  ]
     .map(
-      ([name, slot, phase], i) =>
-        `<circle cx="226" cy="${30 + i * 30}" r="3.5" ${paint(slot)}/><text class="fig-tiny" x="234" y="${33 + i * 30}">${name}</text><g data-signature="296 ${20 + i * 30} 70 20 ${phase}" data-color="${toCssColor(CLASS_COLORS[slot])}"></g>`,
+      ([column, row, columns, rows]) =>
+        `<rect class="fig-polygon" x="${column * 16 - 2}" y="${row * 16 - 2}" width="${columns * 16 + 2}" height="${rows * 16 + 2}" rx="3" style="stroke: ${toCssColor(CLASS_COLORS[0])}; fill: ${toCssColor(CLASS_COLORS[0])}"/>`,
     )
     .join("");
   return wrapFigure(
-    600,
-    132,
-    "A land-cover product gives each pixel one fixed class, the atlas a probability for every signature",
-    `<text class="fig-mono" x="0" y="8">Land-cover product</text>
-    ${drawPixels(productMap, (letter) => paint(Number(letter)), [0, 18, 16, 2])}
-    <text class="fig-small" x="0" y="126">One class per pixel, fixed where it is</text>
-    <path class="fig-line" d="M194 16V118"/>
-    <text class="fig-mono fig-accent-text" x="220" y="8">Signature Atlas</text>
-    ${signatureRows}
-    <text class="fig-small" x="220" y="126">What each class is, from any source</text>
-    <path class="fig-line" d="M374 62H394" marker-end="url(#comparison-arrow)"/>
-    <defs><marker id="comparison-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path class="fig-text-fill" d="M0 0L10 5L0 10z"/></marker></defs>
-    ${drawPixels(
-      productMap,
-      (_, column, row) =>
-        `${paint(0)} opacity="${(probabilities[row][column] >= threshold ? 1 : 0.12 + 0.6 * probabilities[row][column]).toFixed(2)}"`,
-      [404, 18, 16, 2],
-    )}
-    <path class="fig-line" d="M566 18V106"/>
-    <path class="fig-accent-line" d="M566 52V106"/>
-    <circle class="fig-point-strong" cx="566" cy="52" r="5"/>
-    <text class="fig-small" x="404" y="126">A probability for every pixel, the boundary yours</text>`,
+    158,
+    78,
+    ABOUT.whyCaptions[0],
+    `${drawPixels(COMPARISON_MAP, (letter) => paintLand(letter), [0, 0, 14, 2])}${polygons}`,
   );
 }
 
-// FEATURES
+/** Draw arable land's signature lighting up every pixel by its similarity. */
+export function drawWhatCharacterizesIt(): string {
+  // Similarity of each land to arable land's signature
+  const similarities: Record<string, number> = { a: 1, c: 0.35, b: 0.12, w: 0 };
+  return wrapFigure(
+    280,
+    78,
+    ABOUT.whyCaptions[1],
+    `<defs>${drawArrowhead("comparison-arrow")}</defs>
+    <g data-signature="0 14 92 50 0" data-color="${toCssColor(CLASS_COLORS[0])}"></g>
+    <path class="fig-line" d="M98 39H114" marker-end="url(#comparison-arrow)"/>
+    ${drawPixels(COMPARISON_MAP, (letter) => paintLand(letter, true), [122, 0, 14, 2])}
+    ${drawPixels(COMPARISON_MAP, (letter) => `${paint(0)} opacity="${similarities[letter]}"`, [122, 0, 14, 2])}`,
+  );
+}
+
+// HOW A SEARCH WORKS
 
 /** Draw a selection of a polygon and a pixel on the sketched map. */
 function drawSelect(): string {
@@ -210,6 +216,8 @@ function drawHighlight(): string {
   );
 }
 
+// FEATURES
+
 /** Draw a pixel, a polygon and a signature joining into one signature. */
 function drawBlend(): string {
   return `<g transform="translate(0 -14)">
@@ -223,37 +231,36 @@ function drawBlend(): string {
 
 /** Draw each pixel in the colour of its strongest signature. */
 function drawCompose(): string {
-  return drawPixels(SIGNATURE_MAP, paintSignature);
+  return drawPixels(SIGNATURE_MAP, (letter) => paint(Number(letter)));
 }
 
 /** Draw each pixel's probability for its strongest signature, low where signatures meet. */
 function drawAssociation(): string {
   const at = (column: number, row: number) => SIGNATURE_MAP[row]?.[column];
-  return `${drawPixels(SIGNATURE_MAP, (letter, column, row) => {
-    if (letter === "w") {
-      return paintLand(letter, true);
-    }
+  return drawPixels(SIGNATURE_MAP, (letter, column, row) => {
     // The share of a pixel's neighbours that have its signature stands in for its probability
     const neighbours = [-1, 0, 1].flatMap((down) =>
       [-1, 0, 1].map((right) => at(column + right, row + down)),
     );
     const known = neighbours.filter((neighbour) => neighbour !== undefined);
     const alike = known.filter((neighbour) => neighbour === letter).length - 1;
-    return `fill="${mixRamp(ASSOCIATION_RAMP, alike / (known.length - 1))}"`;
-  })}`;
+    const probability = alike / (known.length - 1);
+    return `class="fig-accent" opacity="${(0.15 + 0.85 * probability).toFixed(2)}"`;
+  });
 }
 
 /** Draw a pixel's likeliest signatures in a card beside it. */
 function drawInspect(): string {
+  // The signatures in order of probability, by colour slot, with the length of their bar
   const signatures = [
-    ["Arable land", 0, 60.8],
-    ["Grassland", 2, 34.2],
-    ["Maize", 1, 15.2],
-  ] as const;
+    [0, 60.8],
+    [2, 34.2],
+    [1, 15.2],
+  ];
   const rows = signatures
     .map(
-      ([name, slot, length], i) =>
-        `<circle cx="82" cy="${54 + i * 28}" r="3.5" ${paint(slot)}/><text class="fig-tiny" x="90" y="${57 + i * 28}">${name}</text><rect x="90" y="${62 + i * 28}" width="${length}" height="3" rx="1.5" ${paint(slot)}/>`,
+      ([slot, length], i) =>
+        `<circle cx="82" cy="${54 + i * 28}" r="3.5" ${paint(slot)}/><text class="fig-tiny" x="90" y="${57 + i * 28}">${ABOUT.exampleSignatures[slot]}</text><rect x="90" y="${62 + i * 28}" width="${length}" height="3" rx="1.5" ${paint(slot)}/>`,
     )
     .join("");
   return `<g transform="translate(0 -13)">
@@ -264,15 +271,15 @@ function drawInspect(): string {
 }
 
 /** Draw two signatures' best thresholds on the slider, each with its F1. */
-function drawAssess(): string {
+function drawQuality(): string {
   const marks = [
-    ["Arable land", 0, 44, "0.90"],
-    ["Maize", 1, 132, "0.84"],
+    [0, 44, "0.90"],
+    [1, 132, "0.84"],
   ] as const;
   const cards = marks
     .map(
-      ([name, slot, x, f1]) =>
-        `<rect class="fig-card" x="${x - 38}" y="40" width="76" height="34" rx="4"/><text class="fig-tiny" x="${x}" y="54" text-anchor="middle">${name}</text><text class="fig-mono fig-accent-text" x="${x}" y="68" text-anchor="middle">F1 ${f1}</text><path class="fig-line" d="M${x} 74V114"/><circle cx="${x}" cy="120" r="3.5" ${paint(slot)}/>`,
+      ([slot, x, f1]) =>
+        `<rect class="fig-card" x="${x - 38}" y="40" width="76" height="34" rx="4"/><text class="fig-tiny" x="${x}" y="54" text-anchor="middle">${ABOUT.exampleSignatures[slot]}</text><text class="fig-mono fig-accent-text" x="${x}" y="68" text-anchor="middle">F1 ${f1}</text><path class="fig-line" d="M${x} 74V114"/><circle cx="${x}" cy="120" r="3.5" ${paint(slot)}/>`,
     )
     .join("");
   return `<g transform="translate(0 -14)">
@@ -290,14 +297,7 @@ function drawDelimit(): string {
   const pixels = drawPixels(
     strip,
     (_, column, row) =>
-      `fill="${mixRamp(
-        [
-          [38, 72, 44],
-          [92, 122, 66],
-          [170, 184, 104],
-        ],
-        Math.min(Math.max((column + leads[row]) / 8, 0), 1),
-      )}"`,
+      `fill="${mixRamp(FOREST_TO_GRASSLAND, Math.min(Math.max((column + leads[row]) / 8, 0), 1))}"`,
     [1, 6, 18, 2],
   );
   // Similarity along the transition falls from the forest to the grassland
@@ -318,7 +318,7 @@ function drawDelimit(): string {
 }
 
 /** Draw pixels in three dimensions with the most similar ones lit. */
-function drawExplore(): string {
+function drawFollow(): string {
   const lit = [
     [38.6, 74],
     [51.4, 57.5],
@@ -372,163 +372,246 @@ function drawRelationships(): string {
     <path class="fig-line" d="M24 120H176M24 120V36M24 120l22 -18"/>${outlines}${points}</g>`;
 }
 
-/** Draw the twelve features, each a figure and a name of two words. */
-export function drawFeatures(names: readonly string[]): string {
-  const figures = [
-    drawSelect,
-    drawDerive,
-    drawScore,
-    drawHighlight,
-    drawBlend,
-    drawCompose,
-    drawAssociation,
-    drawInspect,
-    drawAssess,
-    drawDelimit,
-    drawExplore,
-    drawRelationships,
-  ];
+/** Explain the colours of the three signatures, for the features that colour by them. */
+function drawSignatureLegend(text: string): string {
+  const fills = [0, 1, 2].map((slot) => toCssColor(CLASS_COLORS[slot]));
+  return `<p>${text}</p><ul>${drawSwatches(fills, ABOUT.exampleSignatures)}</ul>`;
+}
+
+/** Explain the brightness of the association, from a low to a high probability. */
+function drawAssociationLegend(): string {
+  const [low, high] = ABOUT.legends.associationEnds;
+  return `<p>${ABOUT.legends.association}</p><div class="about-ramp"><span>${low}</span><i></i><span>${high}</span></div>`;
+}
+
+/** Wrap a feature's figure with its name, a number for a search step, and a legend. */
+function buildFeature(
+  name: string,
+  figure: string,
+  number = "",
+  legend = "",
+): string {
+  const numbered = number
+    ? `<span class="about-feature-number mono">${number}</span>`
+    : "";
+  // A feature with a legend shows it when hovered or focused
+  const attributes = legend ? ` tabindex="0" data-legend` : "";
+  const legendBox = legend
+    ? `<div class="about-legend" role="tooltip">${legend}</div>`
+    : "";
+  return `<figure class="about-figure about-feature"${attributes}>${wrapFigure(180, 140, name, figure)}<figcaption>${numbered}${name}</figcaption>${legendBox}</figure>`;
+}
+
+/** Draw the four steps of a search, numbered in their order. */
+export function drawSearchSteps(): string {
+  const figures = [drawSelect, drawDerive, drawScore, drawHighlight];
   return figures
-    .map(
-      (draw, i) =>
-        `<figure class="about-figure about-feature">${wrapFigure(180, 140, names[i], draw())}<figcaption>${names[i]}</figcaption></figure>`,
+    .map((draw, i) =>
+      buildFeature(
+        ABOUT.searchSteps[i],
+        draw(),
+        String(i + 1).padStart(2, "0"),
+      ),
     )
     .join("");
 }
 
+/** Draw the eight features beyond a search, three of them with a legend of their colours. */
+export function drawFeatures(): string {
+  const [blend, compose, association, inspect, quality, delimit, follow, see] =
+    ABOUT.features;
+  return [
+    buildFeature(blend, drawBlend()),
+    buildFeature(
+      compose,
+      drawCompose(),
+      "",
+      drawSignatureLegend(ABOUT.legends.compose),
+    ),
+    buildFeature(association, drawAssociation(), "", drawAssociationLegend()),
+    buildFeature(inspect, drawInspect()),
+    buildFeature(quality, drawQuality()),
+    buildFeature(delimit, drawDelimit()),
+    buildFeature(follow, drawFollow()),
+    buildFeature(
+      see,
+      drawRelationships(),
+      "",
+      drawSignatureLegend(ABOUT.legends.relationships),
+    ),
+  ].join("");
+}
+
 // RESIDUAL VECTOR QUANTIZATION
 
-/** Draw the two k-means stages, how a pixel is approximated and how its codes are stored. */
+/** Draw the two k-means stages step by step, then how a pixel is rebuilt and stored. */
 export function drawQuantization(): string {
-  // Stage 1 groups the pixels into clusters, each with its mean
-  const means = [
-    [30, 48],
-    [78, 36],
-    [128, 52],
-    [52, 92],
-    [108, 94],
-  ];
-  const stage1 = means
-    .map(
-      ([x, y], slot) =>
-        `${drawPoints(scatterPoints([x, y], [17, 13], 11), paint(slot + 2), 2.4)}<circle class="fig-mean" cx="${x}" cy="${y}" r="4"/>`,
-    )
-    .join("");
-  // Stage 2 groups what is left of every pixel, around zero, into offsets
+  // What is left of each pixel after its mean is subtracted lies in four groups around
+  // zero, and each residual belongs to a pixel of one of the three stage-1 clusters
   const offsets = [
-    [-20, -14],
-    [18, -16],
-    [-16, 18],
-    [20, 15],
+    [-16, -11],
+    [15, -12],
+    [-14, 12],
+    [16, 11],
   ];
-  const stage2 = offsets
+  const residuals = offsets.flatMap(([x, y], group) =>
+    scatterPoints([x, y], [6, 5], 7).map(
+      ([dx, dy], i): [number, number, number] => [dx, dy, (i + group) % 3],
+    ),
+  );
+  // Step 1 groups the pixels into clusters around their means
+  const means = [
+    [28, 42],
+    [102, 36],
+    [66, 82],
+  ];
+  const pixels = residuals
     .map(
-      ([x, y], slot) =>
-        `${drawPoints(scatterPoints([290 + x, 70 + y], [12, 10], 9), paint(slot + 7), 2.4)}<circle class="fig-mean" cx="${290 + x}" cy="${70 + y}" r="4"/>`,
+      ([dx, dy, cluster]) =>
+        `<circle cx="${(means[cluster][0] + dx).toFixed(1)}" cy="${(means[cluster][1] + dy).toFixed(1)}" r="2.4" ${paint(cluster)}/>`,
     )
     .join("");
-  // The bytes of one pixel of a code tile
-  const bytes = [
-    ["R", `class="fig-box fig-box-strong"`],
-    ["G", `class="fig-box fig-box-strong"`],
-    ["B", `class="fig-box" style="stroke: ${toCssColor(CLASS_COLORS[7])}"`],
-    ["A", `class="fig-box"`],
-  ]
+  const meanDots = means
+    .map(([x, y]) => `<circle class="fig-mean" cx="${x}" cy="${y}" r="3.5"/>`)
+    .join("");
+  // Step 2 moves every pixel by its mean, so all clusters pile up around zero
+  const centred = residuals
     .map(
-      ([name, attributes], i) =>
-        `<rect ${attributes} x="${568 + i * 38}" y="24" width="36" height="30" rx="3"/><text class="fig-mono" x="${586 + i * 38}" y="43" text-anchor="middle">${name}</text>`,
+      ([dx, dy, cluster]) =>
+        `<circle cx="${(212 + dx).toFixed(1)}" cy="${(58 + dy).toFixed(1)}" r="2.4" ${paint(cluster)}/>`,
     )
+    .join("");
+  // Step 3 groups the residuals of all clusters into shared offsets
+  const grouped = residuals
+    .map(
+      ([dx, dy]) =>
+        `<circle class="fig-point" cx="${(360 + dx).toFixed(1)}" cy="${(58 + dy).toFixed(1)}" r="2.4"/>`,
+    )
+    .join("");
+  const offsetArrows = offsets
+    .map(
+      ([x, y]) =>
+        `<path class="fig-accent-line" d="M360 58L${360 + x * 0.85} ${58 + y * 0.85}" marker-end="url(#quantization-accent)"/>`,
+    )
+    .join("");
+  // Step 5 stores the two codes and the inverse length in the four bytes of a PNG pixel
+  const bytes = [
+    [["R", "G"], "fig-box-strong", ABOUT.quantizationBytes[0]],
+    [["B"], "fig-box-accent", ABOUT.quantizationBytes[1]],
+    [["A"], "", ABOUT.quantizationBytes[2]],
+  ] as const;
+  const storage = bytes
+    .map(
+      ([names, box], row) =>
+        `${names.map((name, i) => `<rect class="fig-box ${box}" x="${592 + i * 18}" y="${24 + row * 24}" width="16" height="16" rx="2"/><text class="fig-byte" x="${600 + i * 18}" y="${35 + row * 24}" text-anchor="middle">${name}</text>`).join("")}<text class="fig-small" x="632" y="${36 + row * 24}">${bytes[row][2]}</text>`,
+    )
+    .join("");
+  const [step1, step2, step3, step4, step5] = ABOUT.quantizationSteps;
+  const chevrons = [130, 278, 426, 574]
+    .map((x) => `<path class="fig-line" d="M${x} 52l6 6-6 6"/>`)
     .join("");
   return wrapFigure(
     720,
-    134,
-    "Two k-means stages approximate each pixel by a mean and an offset, stored as two codes in one PNG pixel",
-    `<defs><marker id="quantization-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path class="fig-text-fill" d="M0 0L10 5L0 10z"/></marker></defs>
-    <text class="fig-mono" x="80" y="8" text-anchor="middle">Stage 1 · K₁ 65,535</text>
-    ${stage1}
-    <text class="fig-small" x="80" y="130" text-anchor="middle">k-means on the pixels</text>
-    <path class="fig-line" d="M168 70H206" marker-end="url(#quantization-arrow)"/>
-    <text class="fig-small" x="187" y="62" text-anchor="middle">− mean</text>
-    <text class="fig-mono" x="290" y="8" text-anchor="middle">Stage 2 · K₂ 256</text>
-    <path class="fig-line" d="M250 70H330M290 30V110"/>
-    ${stage2}
-    <text class="fig-small" x="290" y="130" text-anchor="middle">k-means on the residuals</text>
-    <path class="fig-line" d="M346 70H384" marker-end="url(#quantization-arrow)"/>
-    <text class="fig-mono" x="460" y="8" text-anchor="middle">One pixel</text>
-    <path class="fig-line" d="M400 112H520M400 112V24"/>
-    <path class="fig-strong-line" d="M400 112L470 60" marker-end="url(#quantization-arrow)"/>
-    <path stroke="${toCssColor(CLASS_COLORS[7])}" stroke-width="1.8" d="M472 58L500 36" marker-end="url(#quantization-arrow)"/>
-    <circle class="fig-point-strong" cx="504" cy="33" r="3.5"/>
-    <text class="fig-small" x="440" y="100">mean</text>
-    <text class="fig-small" x="490" y="62">+ offset</text>
-    <text class="fig-small" x="460" y="130" text-anchor="middle">pixel ≈ mean + offset</text>
-    <path class="fig-line" d="M528 70H562" marker-end="url(#quantization-arrow)"/>
-    <text class="fig-mono" x="643" y="8" text-anchor="middle">One PNG pixel</text>
-    ${bytes}
-    <path class="fig-line" d="M569 62v4h72v-4M645 62v4h34v-4M683 62v4h34v-4"/>
-    <text class="fig-small" x="605" y="80" text-anchor="middle">mean</text>
-    <text class="fig-small" x="605" y="94" text-anchor="middle">16 bits</text>
-    <text class="fig-small" x="662" y="80" text-anchor="middle">offset</text>
-    <text class="fig-small" x="662" y="94" text-anchor="middle">8 bits</text>
-    <text class="fig-small" x="700" y="80" text-anchor="middle">length</text>
-    <text class="fig-small" x="700" y="94" text-anchor="middle">8 bits</text>
-    <text class="fig-small" x="643" y="130" text-anchor="middle">4 bytes instead of 64</text>`,
+    116,
+    ABOUT.quantizationHeading,
+    `<defs>${drawArrowhead("quantization-arrow")}${drawArrowhead("quantization-accent", "fig-accent")}</defs>
+    <text class="fig-step" x="0" y="9">${step1[0]}</text>
+    ${pixels}${meanDots}
+    <text class="fig-small" x="0" y="112">${step1[1]}</text>
+    <text class="fig-step" x="148" y="9">${step2[0]}</text>
+    <path class="fig-line" d="M168 58H256M212 20V96"/>
+    ${centred}
+    <text class="fig-small" x="148" y="112">${step2[1]}</text>
+    <text class="fig-step" x="296" y="9">${step3[0]}</text>
+    ${grouped}${offsetArrows}
+    <text class="fig-small" x="296" y="112">${step3[1]}</text>
+    <text class="fig-step" x="444" y="9">${step4[0]}</text>
+    <path class="fig-line" d="M448 96H568M448 96V20"/>
+    <path d="M448 96L514 52" stroke="${toCssColor(CLASS_COLORS[0])}" stroke-width="1.8" marker-end="url(#quantization-arrow)"/>
+    <path class="fig-accent-line" d="M516 50L534 38" marker-end="url(#quantization-accent)"/>
+    <circle class="fig-point-strong" cx="537" cy="36" r="3.5"/>
+    <text class="fig-small" x="486" y="86">mean</text>
+    <text class="fig-small fig-accent-text" x="528" y="58">offset</text>
+    <text class="fig-small" x="444" y="112">${step4[1]}</text>
+    <text class="fig-step" x="592" y="9">${step5[0]}</text>
+    ${storage}
+    <text class="fig-small" x="592" y="112">${step5[1]}</text>
+    ${chevrons}`,
   );
 }
 
 // SIGNATURES AND EVALUATION
 
-/** Draw a class's pixels on a map turning into the class's signature. */
+/** Draw a class's pixels on its source map and in embedding space, where they set its signature. */
 export function drawClassSignature(): string {
-  const map = ["aabb00", "ab000c", "bb00cc", "cbbccc"];
+  const map = ["aab00", "ab000", "bb0cc", "cbbcc"];
+  // The area's pixels spread wide across and little up, the class's pixels lie apart
+  const area = scatterPoints([160, 94], [50, 22], 50);
+  const members = scatterPoints([200, 40], [14, 11], 14);
+  // The signature leans away from the direction the area spreads most in
   return wrapFigure(
     220,
-    84,
-    "A class's mapped pixels become its signature",
-    `<defs><marker id="signature-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path class="fig-text-fill" d="M0 0L10 5L0 10z"/></marker></defs>
-    ${drawPixels(map, (letter) => (letter === "0" ? paint(0) : paintLand(letter, true)), [0, 4, 12, 2])}
-    <path class="fig-line" d="M90 32H112" marker-end="url(#signature-arrow)"/>
-    <g data-signature="120 6 100 52 0.7" data-color="${toCssColor(CLASS_COLORS[0])}"></g>
-    <text class="fig-formula" x="0" y="80">w = (S + αI)⁻¹ (μ_class − μ_area)</text>`,
+    150,
+    ABOUT.evaluationSteps[0][0],
+    `<defs>${drawArrowhead("signature-arrow")}${drawArrowhead("signature-accent", "fig-accent")}</defs>
+    ${drawPixels(map, (letter) => (letter === "0" ? paint(0) : paintLand(letter, true)), [0, 60, 14, 2])}
+    <text class="fig-small" x="39" y="146" text-anchor="middle">${ABOUT.signatureLabels.map}</text>
+    <path class="fig-line" d="M84 91H102" marker-end="url(#signature-arrow)"/>
+    ${drawPoints(area, `class="fig-point"`, 2.4)}
+    ${drawPoints(members, paint(0), 2.4)}
+    <path class="fig-line fig-dashed" d="M160 94L200 40"/>
+    <circle class="fig-mean" cx="160" cy="94" r="4"/>
+    <circle class="fig-mean" cx="200" cy="40" r="4"/>
+    <path class="fig-accent-line" d="M160 94L169 32" marker-end="url(#signature-accent)"/>
+    <text class="fig-small fig-accent-text" x="164" y="22" text-anchor="end">${ABOUT.signatureLabels.signature}</text>
+    <text class="fig-small" x="160" y="146" text-anchor="middle">${ABOUT.signatureLabels.space}</text>`,
   );
 }
 
-/** Draw held-out pixels ranked by similarity and the F1 at every threshold, best one marked. */
+/** Draw how many pixels of the class and of the rest reach each similarity, and the F1 at each threshold. */
 export function drawBestF1(): string {
-  // Pixels from most to least similar, 1 where the class map has the class
-  const inClass = [1, 1, 1, 0, 1, 1, 0, 1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0];
-  const positives = inClass.filter(Boolean).length;
-  const step = 11;
-  // F1 of the pixels down to each threshold, against the class map
+  // Pixels of the class and of the rest of the area, from most to least similar
+  const inClass = [2, 5, 9, 12, 10, 7, 4, 2, 1, 0, 0, 0, 0, 0];
+  const others = [0, 0, 1, 2, 4, 7, 11, 16, 22, 26, 24, 18, 10, 4];
+  const total = inClass.reduce((sum, count) => sum + count, 0);
+  // F1 of the pixels above each threshold, against the class map
   const f1s = inClass.map((_, i) => {
-    const found = inClass.slice(0, i + 1).filter(Boolean).length;
-    return (2 * found) / (i + 1 + positives);
+    const found = inClass.slice(0, i + 1).reduce((sum, count) => sum + count);
+    const wrong = others.slice(0, i + 1).reduce((sum, count) => sum + count);
+    return (2 * found) / (found + wrong + total);
   });
   const best = f1s.indexOf(Math.max(...f1s));
-  const toY = (f1: number) => 58 - f1 * 50;
+  const [left, width, base] = [12, 14, 70];
+  const bars = inClass
+    .map(
+      (count, i) =>
+        `<rect class="fig-point" x="${left + i * width}" y="${base - others[i] * 2.2}" width="${width - 2}" height="${others[i] * 2.2}" rx="1"/><rect x="${left + i * width + 3}" y="${base - count * 2.2}" width="${width - 8}" height="${count * 2.2}" rx="1" ${paint(0)}/>`,
+    )
+    .join("");
+  const toY = (f1: number) => 130 - f1 * 46;
   const curve = f1s
     .map(
-      (f1, i) => `${i === 0 ? "M" : "L"}${6 + i * step} ${toY(f1).toFixed(1)}`,
+      (f1, i) =>
+        `${i === 0 ? "M" : "L"}${left + (i + 1) * width - 1} ${toY(f1).toFixed(1)}`,
     )
     .join("");
-  const pixels = inClass
-    .map(
-      (positive, i) =>
-        `<circle cx="${6 + i * step}" cy="68" r="3.5" ${positive ? paint(0) : `class="fig-point"`}/>`,
-    )
-    .join("");
+  const threshold = left + (best + 1) * width - 1;
   return wrapFigure(
     220,
-    84,
-    "The F1 at each threshold along the ranked pixels, highest at the best threshold",
-    `<path class="fig-line" d="M0 58H220"/>
+    150,
+    ABOUT.evaluationSteps[1][0],
+    `<rect class="fig-retrieved" x="${left}" y="4" width="${threshold - left}" height="${base - 4}"/>
+    <text class="fig-small fig-accent-text" x="${left + 2}" y="14">${ABOUT.f1Labels.retrieved}</text>
+    ${bars}
+    <path class="fig-line" d="M${left} ${base}H208"/>
     <path class="fig-strong-line" d="${curve}"/>
-    <path class="fig-accent-line fig-dashed" d="M${6 + best * step} ${toY(f1s[best])}V74"/>
-    <circle class="fig-point-strong" cx="${6 + best * step}" cy="${toY(f1s[best])}" r="3.5"/>
-    <text class="fig-mono fig-accent-text" x="${12 + best * step}" y="${toY(f1s[best]) - 2}">best F1 ${f1s[best].toFixed(2)}</text>
-    ${pixels}
-    <text class="fig-small" x="0" y="84">most similar</text>
-    <text class="fig-small" x="220" y="84" text-anchor="end">least</text>`,
+    <path class="fig-accent-line fig-dashed" d="M${threshold} 4V134"/>
+    <circle class="fig-point-strong" cx="${threshold}" cy="${toY(f1s[best])}" r="3.5"/>
+    <text class="fig-mono fig-accent-text" x="${threshold + 6}" y="${toY(f1s[best]) - 8}">${ABOUT.f1Labels.best} ${f1s[best].toFixed(2)}</text>
+    <text class="fig-small" x="0" y="${toY(0.5) + 4}">F1</text>
+    <text class="fig-small" x="${left}" y="147">100 %</text>
+    <text class="fig-small" x="110" y="147" text-anchor="middle">${ABOUT.f1Labels.legend}</text>
+    <text class="fig-small" x="208" y="147" text-anchor="end">0 %</text>`,
   );
 }
 
@@ -540,7 +623,7 @@ export function drawCodebookF1(
   ticks: number[],
 ): string {
   // Plot area in the chart's own units
-  const [left, right, top, base] = [24, 220, 10, 64];
+  const [left, right, top, base] = [24, 220, 14, 112];
   const toY = (f1: number) => base - (f1 / maxF1) * (base - top);
   const groupWidth = (right - left) / rows.length;
   const [barWidth, barGap] = [22, 3];
@@ -572,13 +655,13 @@ export function drawCodebookF1(
   const legend = series
     .map(
       (name, i) =>
-        `<rect x="${left + i * 84}" y="${base + 20}" width="8" height="8" rx="2" ${fills[i]}/><text class="fig-small" x="${left + 12 + i * 84}" y="${base + 27}">${name}</text>`,
+        `<rect x="${left + i * 84}" y="${base + 22}" width="8" height="8" rx="2" ${fills[i]}/><text class="fig-small" x="${left + 12 + i * 84}" y="${base + 30}">${name}</text>`,
     )
     .join("");
   return wrapFigure(
     220,
-    94,
-    "Median best F1 of raw and codebook search per source dataset",
+    150,
+    ABOUT.evaluationSteps[2][0],
     `${grid}<path class="chart-baseline" d="M${left} ${base}H${right}"/>${groups}${legend}`,
   );
 }
