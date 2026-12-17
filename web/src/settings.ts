@@ -232,5 +232,13 @@ export const TOAST_DURATION_MS = 5000;
 export const MARQUEE_SPEED_PX_S = 40;
 export const MARQUEE_PAUSE_S = 1.2;
 
+// The About figures draw only with the overlays' accents and the colours of the land.
+// Three accents colour the example signatures, the Association accent its probability.
+export const ABOUT_SIGNATURE_COLORS: Rgb[] = [
+  OVERLAY_ACCENTS.desaturated,
+  OVERLAY_ACCENTS.similarity,
+  OVERLAY_ACCENTS.classes,
+];
+export const ABOUT_ASSOCIATION_COLOR = OVERLAY_ACCENTS.association;
 export const ABOUT_CHART_MAX_F1 = 0.6;
 export const ABOUT_CHART_TICKS = [0, 0.2, 0.4, 0.6];

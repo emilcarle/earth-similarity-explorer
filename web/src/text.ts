@@ -186,27 +186,22 @@ export const ABOUT = {
     "The Signature Atlas turns land-cover classes into signatures in an embedding space instead of areas on a map. Query them for similar pixels, combine them into new land-cover maps, or search for land cover no existing signature captures.",
   whyColumns: ["Land-cover products", "The Signature Atlas"],
   whyCaptions: [
-    "Arable land is the polygons it was mapped in",
+    "One fixed class per pixel, where it was mapped",
     "Arable land's signature finds it anywhere",
   ],
+  productClasses: ["Arable land", "Grassland", "Forest"],
   whyRows: [
     [
-      "A class is defined by <b>where it is</b>",
-      "A signature is defined by <b>what characterizes it</b>",
+      "A class is <b>where it is</b>",
+      "A signature is <b>what characterizes it</b>",
     ],
     [
-      "Each product holds one fixed set of classes",
-      "Signatures from every source dataset exist together and can be combined freely",
+      "One fixed set of classes each",
+      "All signatures unified, combined freely",
     ],
-    [
-      "Most products give each pixel exactly one class",
-      "Every pixel has a probability for every signature",
-    ],
-    ["Class boundaries are fixed", "The user sets the boundary on-the-fly"],
-    [
-      "Shows the spatial distribution of classes",
-      "Shows both the spatial distribution and the relationships between signatures",
-    ],
+    ["One class per pixel", "A probability for every signature"],
+    ["Fixed boundaries", "Boundaries set by you"],
+    ["Distribution only", "Distribution and relationships"],
   ],
   // The example signatures of the figures, in the order of their colour slots
   exampleSignatures: ["Arable land", "Maize", "Grassland"],
@@ -228,14 +223,7 @@ export const ABOUT = {
     "Follow pixels",
     "See relationships",
   ],
-  legends: {
-    compose: "Each pixel takes the colour of its strongest active signature.",
-    association:
-      "Brightness is the probability of a pixel's most probable active signature. Pixels where signatures meet stay dim.",
-    associationEnds: ["low", "high"],
-    relationships:
-      "Pixels in the 3D cloud, coloured by their strongest signature. Clouds that overlap belong to signatures that look alike.",
-  },
+  associationCard: ["low", "high"],
   termsHeading: "Terms",
   terms: [
     [
@@ -244,19 +232,23 @@ export const ABOUT = {
     ],
     [
       "Signature",
-      "The vector that best separates a pixel or a group of pixels from the rest of the area. A pixel's similarity is its projection onto the signature.",
+      "A direction in embedding space. It points to what sets the selection apart from the area.",
+    ],
+    [
+      "Similarity score",
+      "A pixel's position along the signature, from 100 % (most similar) to 0 % (least similar).",
     ],
     [
       "Threshold",
-      "The slider's similarity score. Every pixel above it lights up.",
+      "The slider's similarity score. Every pixel above it lights up. A marker above the slider shows the threshold where the highlight best matches an active signature, with the F1 it reaches there.",
     ],
     [
       "Association",
       "A pixel's probability for its most probable active signature.",
     ],
     [
-      "Best F1",
-      "The harmonic mean of precision and recall against the signature's class in the source dataset, at the similarity threshold for which the signature performed best. 0–1, higher is better.",
+      "F1",
+      "Always the best F1. It is the harmonic mean of precision and recall against the signature's class in the source dataset, at the threshold where the signature performs best. 0–1, higher is better.",
     ],
   ],
   offline: ["Offline:", "A DVC pipeline prepares files for release."],
@@ -300,13 +292,20 @@ export const ABOUT = {
   quantizationLead:
     "The raw embeddings are too large to be hostable and instantly queryable at scale, especially within free-tier limits. Each pixel's 64 bytes (int8) become 4: two codes and an inverse length.",
   quantizationSteps: [
-    ["1 · Group pixels", "K₁ = 65,535 means"],
-    ["2 · Subtract the mean", "Residuals around zero"],
-    ["3 · Group residuals", "K₂ = 256 shared offsets"],
-    ["4 · Rebuild a pixel", "Mean + offset ≈ pixel"],
-    ["5 · Store two codes", "4 bytes instead of 64"],
+    ["1 · Find the nearest mean", "Stage 1 · K₁ = 65,535 means"],
+    ["2 · Match the leftover", "Stage 2 · K₂ = 256 offsets"],
+    ["3 · Rebuild the pixel", "Mean + offset ≈ pixel"],
+    ["4 · Store two codes", "4 bytes instead of 64"],
   ],
-  quantizationBytes: ["mean, 16 bits", "offset, 8 bits", "length, 8 bits"],
+  quantizationLabels: {
+    pixel: "pixel",
+    mean: "mean #4,172",
+    leftover: "leftover",
+    offset: "offset #37",
+    meanAlone: "mean",
+    offsetAlone: "offset",
+  },
+  quantizationBytes: ["mean #4,172", "offset #37", "inverse length"],
   quantizationStats: [
     ["175 M → 65,791", "vectors scored per search"],
     ["11.2 GB → 66 MB", "in memory, −99.4 %"],

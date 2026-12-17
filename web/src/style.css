@@ -1676,98 +1676,6 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
   transform: translate(0, -50%) rotate(45deg);
 }
 
-/* A feature with a legend marks it with a small i and shows it when hovered or focused */
-.about-feature[data-legend] {
-  cursor: help;
-}
-
-.about-feature[data-legend]::before {
-  content: "i";
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  width: 14px;
-  height: 14px;
-  border: 1px solid var(--text-faint);
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-faint);
-  font-family: var(--font-mono);
-  font-size: 9px;
-}
-
-.about-legend {
-  position: absolute;
-  z-index: 1;
-  left: 8px;
-  right: 8px;
-  bottom: 36px;
-  padding: 10px 12px;
-  border: 1px solid var(--tip-line);
-  border-radius: var(--radius);
-  background: var(--tip-fill);
-  font-size: 12px;
-  line-height: 1.4;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--fast);
-}
-
-.about-feature:is(:hover, :focus-visible) .about-legend {
-  opacity: 1;
-}
-
-.about-feature:focus-visible {
-  outline: 1px solid var(--accent);
-}
-
-.about-legend p {
-  margin: 0 0 6px;
-  color: var(--text-muted);
-}
-
-.about-legend ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-}
-
-.about-legend-item {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.about-swatch {
-  width: 10px;
-  height: 10px;
-  border-radius: 2px;
-}
-
-/* The association's ramp runs from a dim to a bright accent */
-.about-ramp {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--text-muted);
-}
-
-.about-ramp i {
-  flex: 1;
-  height: 8px;
-  border-radius: 2px;
-  background: linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--accent) 15%, transparent),
-    var(--accent)
-  );
-}
-
 /* The second page has a row per pipeline stage that the results and the serving share */
 #about-design {
   position: relative;
@@ -1848,12 +1756,18 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
   color: var(--text);
 }
 
-/* Both figures share one height, so their maps share one scale */
+/* Both figures share one height, so their maps share one scale, and stand centred */
+.about-why .about-figure {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
 .about-why .about-svg {
   width: auto;
   max-width: 100%;
-  height: 78px;
-  margin-top: 6px;
+  height: 96px;
+  margin-top: 4px;
 }
 
 .about-why figcaption {
@@ -2255,6 +2169,14 @@ body:has(#about:not([hidden], .leaving)) #about-backdrop {
 
 .fig-point-strong {
   fill: var(--text);
+}
+
+/* A value read off a figure, such as a pixel's probability */
+.about-figure .fig-value {
+  fill: var(--text);
+  font-family: var(--font-title);
+  font-size: 16px;
+  font-weight: 600;
 }
 
 /* A step's title inside a figure */
