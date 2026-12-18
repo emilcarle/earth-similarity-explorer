@@ -450,6 +450,40 @@ export function drawFeatures(): string {
     .join("");
 }
 
+// ALPHAEARTH EMBEDDINGS
+
+/** Draw a pixel of the sketched map and the 64 values of its embedding in a row. */
+export function drawEmbedding(): string {
+  const labels = ABOUT.embeddingsLabels;
+  const [cellWidth, vectorLeft] = [7.2, 162];
+  const vectorRight = vectorLeft + 64 * cellWidth;
+  // Each dimension's value from −1 to 1 sets how bright its cell is
+  const cells = Array.from({ length: 64 }, (_, dimension) => {
+    const value =
+      0.6 * Math.sin(dimension * 2.7 + 1) + 0.4 * Math.sin(dimension * 0.9);
+    return `<rect class="fig-text-fill" x="${(vectorLeft + dimension * cellWidth).toFixed(1)}" y="4" width="${cellWidth - 1}" height="18" rx="1" opacity="${(0.1 + 0.4 * (value + 1)).toFixed(2)}"/>`;
+  }).join("");
+  return wrapFigure(
+    720,
+    42,
+    ABOUT.embeddingsHeading,
+    `<defs>${drawArrowhead("embedding-arrow")}</defs>
+    ${drawPixels(
+      LAND_MAP.slice(0, 3).map((row) => row.slice(0, 5)),
+      (letter) => paintLand(letter),
+      [0, 4, 10, 1.5],
+    )}
+    <rect class="fig-accent-line" x="21" y="13.5" width="14" height="14" rx="2"/>
+    <text class="fig-small" x="70" y="25">${labels.pixel}</text>
+    <path class="fig-line" d="M134 21H152" marker-end="url(#embedding-arrow)"/>
+    ${cells}
+    <text class="fig-mono" x="${vectorLeft}" y="38">${labels.first}</text>
+    <text class="fig-mono" x="${(vectorLeft + vectorRight) / 2}" y="38" text-anchor="middle">${labels.dimensions}</text>
+    <text class="fig-mono" x="${vectorRight}" y="38" text-anchor="end">${labels.last}</text>
+    <text class="fig-small" x="${vectorRight + 14}" y="17">${labels.bytes}</text>`,
+  );
+}
+
 // RESIDUAL VECTOR QUANTIZATION
 
 /** Follow one pixel through both codebooks, then rebuild it and store its two codes. */
@@ -539,8 +573,8 @@ export function drawQuantization(): string {
   // Each step is numbered like the steps of a search
   const steps = ABOUT.quantizationSteps
     .map(
-      ([title, caption], i) =>
-        `<text class="fig-step" x="${starts[i]}" y="10"><tspan class="fig-step-number">${String(i + 1).padStart(2, "0")}</tspan><tspan dx="7">${title}</tspan></text><text class="fig-small" x="${starts[i]}" y="128">${caption}</text>`,
+      (title, i) =>
+        `<text class="fig-step" x="${starts[i]}" y="10"><tspan class="fig-step-number">${String(i + 1).padStart(2, "0")}</tspan><tspan dx="7">${title}</tspan></text>`,
     )
     .join("");
   const chevrons = starts
@@ -549,7 +583,7 @@ export function drawQuantization(): string {
     .join("");
   return wrapFigure(
     720,
-    132,
+    118,
     ABOUT.quantizationHeading,
     `<defs>${drawArrowhead("quantization-arrow")}${drawArrowhead("quantization-offset", `fill="${offsetColor}"`)}${drawArrowhead("quantization-inverse", `fill="${inverseLengthColor}"`)}</defs>
     ${steps}${stage1}${stage2}${rebuild}${storage}${chevrons}`,
@@ -562,25 +596,25 @@ export function drawQuantization(): string {
 export function drawClassSignature(): string {
   const map = ["aab00", "ab000", "bb0cc", "cbbcc"];
   // The area's pixels spread wide across and little up, the class's pixels lie apart
-  const area = scatterPoints([160, 94], [50, 22], 50);
-  const members = scatterPoints([200, 40], [14, 11], 14);
+  const area = scatterPoints([160, 62], [50, 18], 50);
+  const members = scatterPoints([200, 22], [14, 9], 14);
   // The signature leans away from the direction the area spreads most in
   return wrapFigure(
     220,
-    150,
+    104,
     ABOUT.evaluationSteps[0][0],
     `<defs>${drawArrowhead("signature-arrow")}${drawArrowhead("signature-accent", `class="fig-accent"`)}</defs>
-    ${drawPixels(map, (letter) => (letter === "0" ? paint(0) : paintLand(letter, true)), [0, 60, 14, 2])}
-    <text class="fig-small" x="39" y="146" text-anchor="middle">${ABOUT.signatureLabels.map}</text>
-    <path class="fig-line" d="M84 91H102" marker-end="url(#signature-arrow)"/>
+    ${drawPixels(map, (letter) => (letter === "0" ? paint(0) : paintLand(letter, true)), [0, 12, 14, 2])}
+    <text class="fig-small" x="39" y="100" text-anchor="middle">${ABOUT.signatureLabels.map}</text>
+    <path class="fig-line" d="M84 43H102" marker-end="url(#signature-arrow)"/>
     ${drawPoints(area, `class="fig-point"`, 2.4)}
     ${drawPoints(members, paint(0), 2.4)}
-    <path class="fig-line fig-dashed" d="M160 94L200 40"/>
-    <circle class="fig-mean" cx="160" cy="94" r="4"/>
-    <circle class="fig-mean" cx="200" cy="40" r="4"/>
-    <path class="fig-accent-line" d="M160 94L169 32" marker-end="url(#signature-accent)"/>
-    <text class="fig-small fig-accent-text" x="164" y="22" text-anchor="end">${ABOUT.signatureLabels.signature}</text>
-    <text class="fig-small" x="160" y="146" text-anchor="middle">${ABOUT.signatureLabels.space}</text>`,
+    <path class="fig-line fig-dashed" d="M160 62L200 22"/>
+    <circle class="fig-mean" cx="160" cy="62" r="4"/>
+    <circle class="fig-mean" cx="200" cy="22" r="4"/>
+    <path class="fig-accent-line" d="M160 62L167 14" marker-end="url(#signature-accent)"/>
+    <text class="fig-small fig-accent-text" x="162" y="8" text-anchor="end">${ABOUT.signatureLabels.signature}</text>
+    <text class="fig-small" x="160" y="100" text-anchor="middle">${ABOUT.signatureLabels.space}</text>`,
   );
 }
 
@@ -598,14 +632,14 @@ export function drawBestF1(): string {
     return (2 * found) / (found + wrong + total);
   });
   const best = f1s.indexOf(Math.max(...f1s));
-  const [left, width, base] = [12, 14, 70];
+  const [left, width, base, scale] = [12, 14, 40, 1.5];
   const bars = inClass
     .map(
       (count, i) =>
-        `<rect class="fig-point" x="${left + i * width}" y="${base - others[i] * 2.2}" width="${width - 2}" height="${others[i] * 2.2}" rx="1"/><rect x="${left + i * width + 3}" y="${base - count * 2.2}" width="${width - 8}" height="${count * 2.2}" rx="1" class="fig-accent"/>`,
+        `<rect class="fig-point" x="${left + i * width}" y="${base - others[i] * scale}" width="${width - 2}" height="${others[i] * scale}" rx="1"/><rect x="${left + i * width + 3}" y="${base - count * scale}" width="${width - 8}" height="${count * scale}" rx="1" class="fig-accent"/>`,
     )
     .join("");
-  const toY = (f1: number) => 130 - f1 * 46;
+  const toY = (f1: number) => 88 - f1 * 38;
   const curve = f1s
     .map(
       (f1, i) =>
@@ -615,20 +649,20 @@ export function drawBestF1(): string {
   const threshold = left + (best + 1) * width - 1;
   return wrapFigure(
     220,
-    150,
+    104,
     ABOUT.evaluationSteps[1][0],
     `<g style="--accent: ${toCssColor(ABOUT_BEST_F1_COLOR)}"><rect class="fig-retrieved" x="${left}" y="4" width="${threshold - left}" height="${base - 4}"/>
     <text class="fig-small fig-accent-text" x="${left + 2}" y="14">${ABOUT.f1Labels.retrieved}</text>
     ${bars}
     <path class="fig-line" d="M${left} ${base}H208"/>
     <path class="fig-strong-line" d="${curve}"/>
-    <path class="fig-accent-line fig-dashed" d="M${threshold} 4V134"/>
+    <path class="fig-accent-line fig-dashed" d="M${threshold} 4V90"/>
     <circle class="fig-point-strong" cx="${threshold}" cy="${toY(f1s[best])}" r="3.5"/>
-    <text class="fig-mono fig-accent-text" x="${threshold + 6}" y="${toY(f1s[best]) - 8}">${ABOUT.f1Labels.best} ${f1s[best].toFixed(2)}</text>
+    <text class="fig-mono fig-accent-text" x="${threshold + 8}" y="${toY(f1s[best]) - 4}">${ABOUT.f1Labels.best} ${f1s[best].toFixed(2)}</text>
     <text class="fig-small" x="0" y="${toY(0.5) + 4}">F1</text>
-    <text class="fig-small" x="${left}" y="147">100 %</text>
-    <text class="fig-small" x="110" y="147" text-anchor="middle">${ABOUT.f1Labels.legend}</text>
-    <text class="fig-small" x="208" y="147" text-anchor="end">0 %</text></g>`,
+    <text class="fig-small" x="${left}" y="102">100 %</text>
+    <text class="fig-small" x="110" y="102" text-anchor="middle">${ABOUT.f1Labels.legend}</text>
+    <text class="fig-small" x="208" y="102" text-anchor="end">0 %</text></g>`,
   );
 }
 
@@ -640,7 +674,7 @@ export function drawCodebookF1(
   ticks: number[],
 ): string {
   // Plot area in the chart's own units
-  const [left, right, top, base] = [24, 220, 14, 112];
+  const [left, right, top, base] = [24, 220, 12, 68];
   const toY = (f1: number) => base - (f1 / maxF1) * (base - top);
   const groupWidth = (right - left) / rows.length;
   const [barWidth, barGap] = [22, 3];
@@ -677,7 +711,7 @@ export function drawCodebookF1(
     .join("");
   return wrapFigure(
     220,
-    150,
+    104,
     ABOUT.evaluationSteps[2][0],
     `${grid}<path class="chart-baseline" d="M${left} ${base}H${right}"/>${groups}${legend}`,
   );
