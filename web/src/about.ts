@@ -2,6 +2,7 @@ import {
   drawBestF1,
   drawClassSignature,
   drawCodebookF1,
+  drawEmbedding,
   drawFeatures,
   drawQuantization,
   drawSearchSteps,
@@ -26,7 +27,7 @@ type Link = {
   corner?: boolean;
 };
 
-// The pipeline's stages run into each other, three stages lead to their results and the
+// The pipeline's stages run into each other, four stages lead to their results and the
 // release leads into the serving
 const DESIGN_LINKS: Link[] = [
   ...ABOUT.pipelineStages.slice(1).map(
@@ -36,6 +37,7 @@ const DESIGN_LINKS: Link[] = [
       kind: "flow",
     }),
   ),
+  { from: "stage-1", to: "embeddings", kind: "detail" },
   { from: "stage-3", to: "quantization", kind: "detail" },
   { from: "stage-5", to: "evaluation", kind: "detail" },
   { from: "stage-6", to: "evaluation", kind: "detail" },
@@ -202,6 +204,11 @@ function buildDesignPage(): HTMLElement {
     `
     <p class="about-column-head about-pipeline-head"><b>${ABOUT.offline[0]}</b> ${ABOUT.offline[1]}</p>
     <ol class="about-stages">${stages}</ol>
+    <div class="about-results">
+    <section class="about-result about-embeddings" data-node="embeddings">
+      <h4>${ABOUT.embeddingsHeading}</h4>
+      <figure class="about-figure">${drawEmbedding()}</figure>
+    </section>
     <section class="about-result about-quantization" data-node="quantization">
       <h4>${ABOUT.quantizationHeading}</h4>
       <p>${ABOUT.quantizationLead}</p>
@@ -212,6 +219,7 @@ function buildDesignPage(): HTMLElement {
       <h4>${ABOUT.evaluationHeading}</h4>
       <div class="about-steps">${evaluationSteps}</div>
     </section>
+    </div>
     <p class="about-column-head about-serving-head"><b>${ABOUT.online[0]}</b> ${ABOUT.online[1]}</p>
     <div class="about-serving">${servingNodes}</div>`,
   );

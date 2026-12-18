@@ -72,8 +72,7 @@ export const TEXT = {
   emptyView: "The view is empty",
   noCanvas: "The browser has no 2D canvas",
   similarityAxis: "Similarity",
-  introSubtitle:
-    "Defining land cover as signatures in an embedding space instead of coverage on a map",
+  introSubtitle: "Representing land cover by what it is instead of where it is",
   introEnter: "Enter the atlas with this signature",
 } as const;
 
@@ -275,14 +274,22 @@ export const ABOUT = {
     ["Release", "Writes the files the API and page serve."],
   ],
   publish: "publish",
+  embeddingsHeading: "Google AlphaEarth embeddings",
+  embeddingsLabels: {
+    pixel: "1 pixel, 10 m",
+    first: "A00",
+    last: "A63",
+    dimensions: "64-dimensional vector",
+    bytes: "64 bytes (int8)",
+  },
   quantizationHeading: "Residual vector quantization",
   quantizationLead:
     "The raw embeddings are too large to be hostable and instantly queryable at scale. Each pixel's 64 bytes (int8) become 4: two codes and an inverse length.",
   quantizationSteps: [
-    ["Calculate the means", "Stage 1 K₁ = 65,535 means"],
-    ["Calculate the offsets", "Stage 2 K₂ = 256 offsets"],
-    ["Approximate the pixel", "Mean + offset, scaled to length 1"],
-    ["Store the approximation", "4 bytes instead of 64"],
+    "Calculate K₁ = 65,535 means",
+    "Calculate K₂ = 256 offsets",
+    "Approximate the pixels",
+    "Store the approximation",
   ],
   quantizationLabels: {
     pixel: "pixel",
